@@ -39,8 +39,6 @@ vi.mock("@/i18n/navigation", () => ({
 }));
 
 import { GuardAlertsBell, TeacherGuardAlertsProvider } from "./teacher-guard-alerts";
-import { BentoFeatures } from "@/components/marketing/bento-features";
-import { HeroShowcase } from "@/components/marketing/hero-showcase";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -148,24 +146,5 @@ describe("TeacherGuardAlertsProvider & GuardAlertsBell", () => {
     });
     expect(host.querySelector('[data-testid="guard-alerts-bell"]')).toBeNull();
     expect(apiMock.get).not.toHaveBeenCalled();
-  });
-});
-
-describe("Landing HeroShowcase & BentoFeatures", () => {
-  it("switches preview tabs and renders all six bento cards", async () => {
-    await act(async () => {
-      root.render(
-        React.createElement("div", null, React.createElement(HeroShowcase), React.createElement(BentoFeatures)),
-      );
-    });
-    expect(host.textContent).toContain("Reading · Passage 1");
-    const teacherTab = [...host.querySelectorAll('[role="tab"]')].find((el) =>
-      el.textContent?.includes("Teacher Workspace"),
-    ) as HTMLButtonElement;
-    expect(teacherTab).toBeTruthy();
-    await act(async () => teacherTab.click());
-    expect(host.textContent).toContain("IELTS Advanced · Live Guard & Grading");
-    expect(host.textContent).toContain("Live Exam Guard 5.0");
-    expect(host.textContent).toContain("Universal Classroom");
   });
 });

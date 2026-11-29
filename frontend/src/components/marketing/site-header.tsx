@@ -1,259 +1,172 @@
 "use client";
 
 import * as React from "react";
-import { Menu, MonitorDown, X } from "lucide-react";
+import Image from "next/image";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { Menu, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
-import { Brand } from "@/components/brand";
-import { Button } from "@/components/ui/button";
-import { buttonVariants } from "@/components/ui/button-variants";
 import { LanguageSwitcher } from "@/components/language-switcher";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { Avatar } from "@/components/ui/avatar";
-import { Skeleton } from "@/components/ui/feedback";
 import { useMe } from "@/hooks/use-me";
-import { cn } from "@/lib/utils";
 import { homePathForRole } from "@/lib/role-routing";
+import { cn } from "@/lib/utils";
 
-const SECTIONS = [
-  { hash: "exams", key: "navExams" },
-  { hash: "courses", key: "navCourses" },
-  { hash: "teachers", key: "navTeachers" },
-  { hash: "why", key: "navWhy" },
-  { hash: "news", key: "navNews" },
-  { hash: "faq", key: "navFaq" },
-  { hash: "contact", key: "navContact" },
+const NAV = [
+  { hash: "courses", key: "courses" },
+  { hash: "exams", key: "exams" },
+  { hash: "parents", key: "parents" },
+  { hash: "faq", key: "faq" },
+  { hash: "contact", key: "contact" },
 ] as const;
 
-/** rAF-throttled scroll subscription for useSyncExternalStore (header shade). */
-function subscribeScrollPosition(onChange: () => void) {
-  let ticking = false;
-  const onScroll = () => {
-    if (ticking) return;
-    ticking = true;
-    requestAnimationFrame(() => {
-      ticking = false;
-      onChange();
-    });
-  };
-  window.addEventListener("scroll", onScroll, { passive: true });
-  return () => window.removeEventListener("scroll", onScroll);
-}
+const pill =
+  "inline-flex min-h-11 items-center justify-center rounded-full px-5 text-[15px] font-bold transition-colors";
+const greenPill = cn(pill, "bg-brand text-bw-on-green hover:bg-brand-hover hover:text-bw-on-green");
 
-/** `hidden`: landing sections with nothing to show (no teacher profiles, no news) — no menu link to them. */
-export function SiteHeader({ hidden = [] }: { hidden?: string[] }) {
-  const hiddenKey = hidden.join(",");
-  const sections = React.useMemo(() => SECTIONS.filter((s) => !hiddenKey.split(",").includes(s.hash)), [hiddenKey]);
-  const t = useTranslations("marketing");
-  const { data: me, isLoading: meLoading } = useMe();
-  const isLoggedIn = !!me?.user;
+/**
+ * Marketing header (design/bestway-home.html). Below 860px the inline links and "Sign in" move into an
+ * accessible full-screen menu (Radix Dialog: focus trap, Esc closes, body scroll locked).
+ * `themeClass` is the landing theme, re-applied to the portalled menu so it renders dark too.
+ */
+export function SiteHeader({ themeClass }: { themeClass: string }) {
+  const t = useTranslations("home.nav");
+  const { data: me } = useMe();
   const [open, setOpen] = React.useState(false);
-  // Scroll position is external browser state: useSyncExternalStore keeps the
-  // SSR HTML (not scrolled) and the client in sync with no hydration mismatch.
-  const scrolled = React.useSyncExternalStore(
-    subscribeScrollPosition,
-    () => window.scrollY > 8,
-    () => false,
-  );
-  const [activeIdx, setActiveIdx] = React.useState(0);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  // Section to scroll to once the menu has closed: while it is open the scroll lock swallows the jump,
+  // and returning focus to the burger would scroll back up.
+  const [pendingHash, setPendingHash] = React.useState<string | null>(null);
 
-  // Sync active pill with URL hash and visible section (scroll spy).
-  // Position-based (not IntersectionObserver): the active item is the last
-  // section whose top is above 40% of the viewport. Above the first section
-  // (hero) this yields index 0 instead of a stale section — the observer
-  // version never cleared, so scrolling back to hero kept e.g. "Benefits".
-  // Off the home page (no section elements in DOM) there is no selection.
+  function onMenuLink(e: React.MouseEvent, hash: string) {
+    setOpen(false);
+    if (!document.getElementById(hash)) return; // another page: the link navigates to /#hash
+    e.preventDefault();
+    setPendingHash(hash);
+  }
+
   React.useEffect(() => {
-    const fromHash = () => {
-      const hash = window.location.hash.replace(/^#/, "");
-      const idx = sections.findIndex((s) => s.hash === hash);
-      if (idx >= 0) setActiveIdx(idx);
-    };
-    fromHash();
-    window.addEventListener("hashchange", fromHash);
-
-    let ticking = false;
-    const update = () => {
-      ticking = false;
-      const existing = sections.filter((s) => document.getElementById(s.hash));
-      if (existing.length === 0) {
-        setActiveIdx(-1);
-        return;
-      }
-      const line = window.scrollY + window.innerHeight * 0.4;
-      let idx = 0;
-      existing.forEach((s) => {
-        const el = document.getElementById(s.hash);
-        if (el && el.getBoundingClientRect().top + window.scrollY <= line) {
-          idx = sections.indexOf(s);
-        }
+    if (open || !pendingHash) return;
+    // Two frames: the dialog's scroll lock is released only after it unmounts.
+    let raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => {
+        document.getElementById(pendingHash)?.scrollIntoView({ block: "start" });
+        window.history.pushState(null, "", `#${pendingHash}`);
+        setPendingHash(null);
       });
-      setActiveIdx(idx);
-    };
-    const onScroll = () => {
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(update);
-    };
-    update();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [open, pendingHash]);
 
-    return () => {
-      window.removeEventListener("hashchange", fromHash);
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-    };
-  }, [sections]);
+  const account = me?.user
+    ? { href: homePathForRole(me.user.role), label: t("dashboard") }
+    : { href: "/login", label: t("signIn") };
 
   return (
-    <header
-      className={cn(
-        "sticky top-0 z-40 border-b transition-colors duration-300",
-        scrolled ? "border-border" : "border-transparent",
-      )}
-    >
-      {/* Persistent frosted layer gated by opacity (never toggles backdrop-filter:
-          dynamically adding backdrop-filter to a sticky header during a locale
-          re-render leaves Chromium with an unpainted layer until the next
-          invalidation — header "disappears" until any click repaints it). */}
-      <div
-        aria-hidden
-        className={cn(
-          "absolute inset-0 bg-bg/80 backdrop-blur-md supports-[backdrop-filter]:bg-bg/70 transition-opacity duration-300",
-          scrolled ? "opacity-100" : "opacity-0",
-        )}
-      />
-      <div
-        aria-hidden
-        className={cn(
-          "absolute inset-x-0 bottom-0 h-px bg-border transition-opacity duration-300",
-          scrolled ? "opacity-100" : "opacity-0",
-        )}
-      />
-      <div className="relative mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-4 sm:px-6 lg:gap-4">
-        <Link
-          href="/"
-          aria-label="Best Way"
-          className="shrink-0"
-        >
-          <Brand size="md" />
+    <header className="border-b border-border">
+      <nav
+        aria-label={t("main")}
+        className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-5 py-[18px] min-[860px]:px-8"
+      >
+        <Link href="/" aria-label={t("home")} className="shrink-0 rounded-md">
+          <Image
+            src="/logo-transparent.png"
+            alt="BestWay"
+            width={1024}
+            height={367}
+            preload
+            sizes="134px"
+            className="block h-10 w-auto min-[400px]:h-12"
+          />
         </Link>
 
-        {/* Desktop navigation: plain links, the current section underlined. */}
-        <nav aria-label={t("mainNav")} className="hidden min-w-0 flex-1 justify-center xl:flex">
-          <ul className="flex items-center gap-1">
-            {sections.map((section, i) => (
-              <li key={section.hash}>
-                <Link
-                  href={`/#${section.hash}`}
-                  onClick={() => setActiveIdx(i)}
-                  aria-current={i === activeIdx ? "true" : undefined}
-                  className={cn(
-                    "relative inline-flex min-h-10 items-center rounded-control px-3 text-sm font-medium transition-colors duration-fast hover:bg-surface-hover hover:text-fg",
-                    i === activeIdx ? "text-fg after:absolute after:inset-x-3 after:bottom-1 after:h-0.5 after:rounded-full after:bg-brand" : "text-fg-muted",
-                  )}
-                >
-                  {t(section.key)}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button variant="ghost" size="icon-sm" asChild title={t("desktopApp")}>
-            <Link href="/desktop" aria-label={t("desktopApp")}>
-              <MonitorDown />
-            </Link>
-          </Button>
-          <div className="hidden items-center gap-1.5 sm:flex">
-            <LanguageSwitcher />
-            <ThemeToggle />
-          </div>
-          {meLoading ? (
-            <Skeleton className="hidden size-9 rounded-full sm:inline-flex" />
-          ) : isLoggedIn ? (
-            <Link
-              href={homePathForRole(me.user.role)}
-              aria-label={me.user.name}
-              className="hidden items-center gap-2 sm:inline-flex rounded-full p-1 transition-colors hover:bg-surface-hover"
-            >
-              <Avatar name={me.user.name} size="sm" />
-            </Link>
-          ) : (
-            <div className="hidden items-center gap-1.5 sm:flex">
-              <Link href="/login" className={buttonVariants({ variant: "ghost", size: "sm" })}>{t("login")}</Link>
-              <Link href="/#placement-test" className={buttonVariants({ size: "sm" })}>{t("heroCta")}</Link>
-            </div>
-          )}
-
-          {/* Mobil menyu tugmasi */}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="xl:hidden"
-            aria-label={t("menu")}
-            aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
-          >
-            {open ? <X /> : <Menu />}
-          </Button>
-        </div>
-      </div>
-
-      {/* Mobil ochiladigan panel */}
-      {open && (
-        <div className="anim-fade relative max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-border bg-bg/95 backdrop-blur-md xl:hidden" data-state="open">
-          <nav className="mx-auto flex max-w-6xl flex-col gap-1 px-4 py-3 sm:px-6">
-            <Link
-              href="/desktop"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-control px-3 py-2.5 text-sm font-medium text-fg-muted hover:bg-surface-hover hover:text-fg"
-            >
-              <MonitorDown className="size-4 shrink-0 text-brand" aria-hidden />
-              {t("desktopApp")}
-            </Link>
-            {sections.map((s) => (
-              <Link
-                key={s.hash}
-                href={`/#${s.hash}`}
-                onClick={() => setOpen(false)}
-                className="rounded-control px-3 py-2.5 text-sm font-medium text-fg-muted hover:bg-surface-hover hover:text-fg"
-              >
-                {t(s.key)}
+        <ul className="hidden items-center gap-8 text-[15px] font-semibold min-[860px]:flex">
+          {NAV.map((item) => (
+            <li key={item.hash}>
+              <Link href={`/#${item.hash}`} className="inline-flex min-h-11 items-center hover:text-brand-hover">
+                {t(item.key)}
               </Link>
-            ))}
-            <div className="my-2 h-px bg-border" />
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5">
-                <LanguageSwitcher />
-                <ThemeToggle />
-              </div>
-              <div className="flex items-center gap-2">
-                {meLoading ? (
-                  <Skeleton className="size-9 rounded-full" />
-                ) : isLoggedIn ? (
-                  <Link
-                    href={homePathForRole(me.user.role)}
-                    aria-label={me.user.name}
-                    onClick={() => setOpen(false)}
-                    className="inline-flex items-center gap-2 rounded-full p-1 transition-colors hover:bg-surface-hover"
-                  >
-                    <Avatar name={me.user.name} size="sm" />
-                    <span className="pr-2 text-sm font-medium text-fg">{me.user.name}</span>
-                  </Link>
-                ) : (
-                  <>
-                    <Link href="/login" onClick={() => setOpen(false)} className={buttonVariants({ variant: "outline", size: "sm" })}>{t("login")}</Link>
-                    <Link href="/#placement-test" onClick={() => setOpen(false)} className={buttonVariants({ size: "sm" })}>{t("heroCta")}</Link>
-                  </>
+            </li>
+          ))}
+        </ul>
+
+        <div className="flex items-center gap-3">
+          <div className="hidden min-[480px]:block">
+            <LanguageSwitcher variant="landing" contentClassName={themeClass} />
+          </div>
+          <Link
+            href={account.href}
+            className="hidden min-h-11 items-center px-3.5 text-[15px] font-semibold hover:text-brand-hover min-[860px]:inline-flex"
+          >
+            {account.label}
+          </Link>
+
+          <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
+            <DialogPrimitive.Trigger
+              ref={triggerRef}
+              aria-label={t("openMenu")}
+              className="inline-flex size-11 items-center justify-center rounded-xl border border-border-strong text-fg min-[860px]:hidden"
+            >
+              <Menu className="size-5" aria-hidden />
+            </DialogPrimitive.Trigger>
+            <DialogPrimitive.Portal>
+              <DialogPrimitive.Overlay className="anim-fade fixed inset-0 z-50 bg-black/60" />
+              <DialogPrimitive.Content
+                aria-describedby={undefined}
+                onCloseAutoFocus={(e) => {
+                  // Return focus to the burger without scrolling: the default focus() jumps the page back
+                  // to the header and cancels the scroll to the section the visitor just picked.
+                  e.preventDefault();
+                  triggerRef.current?.focus({ preventScroll: true });
+                }}
+                className={cn(
+                  themeClass,
+                  "anim-fade fixed inset-y-0 right-0 z-50 flex w-full max-w-sm flex-col overflow-y-auto overscroll-contain border-l border-border px-5 pt-[18px] pb-8",
                 )}
-              </div>
-            </div>
-          </nav>
+              >
+                <div className="flex items-center justify-between">
+                  <DialogPrimitive.Title className="lbl-landing">{t("menuTitle")}</DialogPrimitive.Title>
+                  <DialogPrimitive.Close
+                    aria-label={t("closeMenu")}
+                    className="inline-flex size-11 items-center justify-center rounded-xl border border-border-strong"
+                  >
+                    <X className="size-5" aria-hidden />
+                  </DialogPrimitive.Close>
+                </div>
+                <ul className="mt-6 border-t border-border">
+                  {NAV.map((item) => (
+                    <li key={item.hash} className="border-b border-border">
+                      <Link
+                        href={`/#${item.hash}`}
+                        onClick={(e) => onMenuLink(e, item.hash)}
+                        className="font-display flex min-h-14 items-center text-2xl font-bold hover:text-brand-hover"
+                      >
+                        {t(item.key)}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-8 flex flex-col gap-3">
+                  <LanguageSwitcher variant="landing" contentClassName={themeClass} />
+                  <Link
+                    href={account.href}
+                    onClick={() => setOpen(false)}
+                    className={cn(pill, "border border-bw-line-strong")}
+                  >
+                    {account.label}
+                  </Link>
+                  <Link href="/#test" onClick={(e) => onMenuLink(e, "test")} className={greenPill}>
+                    {t("freeTest")}
+                  </Link>
+                </div>
+              </DialogPrimitive.Content>
+            </DialogPrimitive.Portal>
+          </DialogPrimitive.Root>
+
+          <Link href="/#test" className={cn(greenPill, "hidden min-[400px]:inline-flex")}>
+            {t("freeTest")}
+          </Link>
         </div>
-      )}
+      </nav>
     </header>
   );
 }

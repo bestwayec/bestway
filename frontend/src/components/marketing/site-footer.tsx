@@ -1,106 +1,87 @@
-import { Mail, MapPin, Phone } from "lucide-react";
+import Image from "next/image";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
-import { Brand } from "@/components/brand";
 import { CENTER } from "@/lib/config";
 import { formatPhone } from "@/lib/utils";
-import TextType from "@/components/ui/text-type";
 
+/** Marketing footer + contact block (design/bestway-home.html), ending in the "BEST WAY" wordmark. */
 export function SiteFooter() {
-  const t = useTranslations("marketing");
+  const t = useTranslations("home.footer");
   const year = new Date().getFullYear();
+  const link = "inline-flex min-h-11 items-center hover:text-brand-hover";
 
   return (
-    <footer className="marketing-footer relative overflow-hidden border-t border-border/60">
-      <div className="mx-auto max-w-6xl px-4 pt-14 pb-8 sm:px-6">
-        <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="lg:col-span-2">
-            <Link href="/" aria-label={CENTER.name} className="inline-flex transition-transform hover:scale-[1.02]">
-              <Brand size="lg" />
-            </Link>
-            <div className="mt-4 max-w-sm min-h-[1.4em]">
-              <TextType
-                text="Do your best, forget the rest!"
-                typingSpeed={40}
-                initialDelay={300}
-                pauseDuration={2500}
-                deletingSpeed={30}
-                loop={true}
-                showCursor={true}
-                cursorCharacter="▎"
-                cursorBlinkDuration={0.5}
-                className="block text-sm leading-relaxed text-fg-muted"
-              />
-            </div>
-            <p className="mt-3 text-xs text-fg-subtle">
-              {t("founderLabel")}: <span className="font-medium text-fg-muted">{CENTER.founder}</span>{" "}
-              · {t("foundedLabel")} {CENTER.established}
+    <footer id="contact" className="scroll-mt-4 overflow-hidden border-t border-border">
+      <div className="mx-auto max-w-[1200px] px-5 pt-20 min-[860px]:px-8 min-[860px]:pt-24">
+        <div className="flex flex-wrap justify-between gap-12">
+          <div className="min-w-0 flex-[1_1_420px]">
+            <Image
+              src="/logo-transparent.png"
+              alt="BestWay"
+              width={1024}
+              height={367}
+              sizes="179px"
+              className="mb-8 block h-16 w-auto"
+            />
+            <p className="lbl-landing mb-4">{t("contactLabel")}</p>
+            <p className="font-display mb-2 text-[clamp(32px,4vw,48px)] leading-[1.1] font-bold">
+              <a href={`tel:${CENTER.phone.replace(/\s/g, "")}`} className="hover:text-brand-hover">
+                {formatPhone(CENTER.phone)}
+              </a>
+            </p>
+            <p className="mb-1 text-xl">
+              <a href={`mailto:${CENTER.email}`} className={link}>
+                {CENTER.email}
+              </a>
+            </p>
+            <p className="text-fg-muted">
+              <a href={CENTER.mapUrl} target="_blank" rel="noopener noreferrer" className={link}>
+                {CENTER.address}
+              </a>
             </p>
           </div>
 
-          <div>
-            <h3 className="text-sm font-semibold text-fg">{t("coursesTitle")}</h3>
-            <ul className="mt-3 space-y-2 text-sm text-fg-muted">
-              <li>IELTS</li>
-              <li>Multilevel</li>
-              <li>SAT</li>
-            </ul>
-          </div>
-
-          <div>
-            <h3 className="text-sm font-semibold text-fg">{t("contactTitle")}</h3>
-            <ul className="mt-3 space-y-2.5 text-sm text-fg-muted">
-              <li className="flex items-center gap-2.5">
-                <Phone className="size-4 shrink-0 text-brand" />
-                <a href={`tel:${CENTER.phone.replace(/\s/g, "")}`} className="hover:text-fg">
-                  {formatPhone(CENTER.phone)}
-                </a>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <Mail className="size-4 shrink-0 text-brand" />
-                <a href={`mailto:${CENTER.email}`} className="hover:text-fg">
-                  {CENTER.email}
-                </a>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <MapPin className="mt-0.5 size-4 shrink-0 text-brand" />
-                <a
-                  href={CENTER.mapUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-fg"
-                >
-                  {CENTER.address}
-                </a>
-              </li>
-            </ul>
+          <div className="flex flex-[1_1_420px] flex-wrap gap-x-12 gap-y-8">
+            <FooterColumn label={t("coursesLabel")}>
+              <Link href="/#courses" className={link}>IELTS</Link>
+              <Link href="/#courses" className={link}>Multilevel</Link>
+              <Link href="/#courses" className={link}>SAT</Link>
+            </FooterColumn>
+            <FooterColumn label={t("platformLabel")}>
+              <Link href="/login" className={link}>{t("signIn")}</Link>
+              <Link href="/desktop" className={link}>{t("desktopApp")}</Link>
+              <Link href="/#test" className={link}>{t("freeTest")}</Link>
+              <Link href="/news" className={link}>{t("news")}</Link>
+            </FooterColumn>
+            <FooterColumn label={t("brandLabel")}>
+              <span className="text-fg-muted">{t("founder", { name: CENTER.founder })}</span>
+              <span className="text-fg-muted">{t("established", { year: CENTER.established })}</span>
+            </FooterColumn>
           </div>
         </div>
 
-        <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-border pt-6 text-xs text-fg-subtle sm:flex-row">
-          <p>
-            © {year} {CENTER.name}. {t("footerRights")}
-          </p>
-          <div className="flex items-center gap-4">
-            <Link href="/desktop" className="hover:text-fg">
-              {t("desktopApp")}
-            </Link>
-            <Link href="/login" className="hover:text-fg">
-              {t("login")}
-            </Link>
-            <Link href="/register" className="hover:text-fg">
-              {t("heroCta")}
-            </Link>
-          </div>
+        <div className="mt-[72px] flex flex-wrap justify-between gap-4 border-t border-border py-6 text-sm text-fg-subtle">
+          <span>{t("rights", { year })}</span>
+          <span>{t("slogan")}</span>
         </div>
       </div>
 
-      {/* Katta so'z belgisi — bir qatorda, zamonaviy saytlardagidek */}
-      <div aria-hidden className="relative flex justify-center overflow-hidden select-none">
-        <p className="translate-y-[16%] bg-gradient-to-r from-brand/30 via-accent/25 to-orange/30 bg-clip-text text-[18.5vw] leading-none font-black whitespace-nowrap tracking-tighter text-transparent">
-          {CENTER.name}
-        </p>
-      </div>
+      {/* Sized in vw so the whole word always fits the viewport; capped at the design's 290px. */}
+      <p
+        aria-hidden
+        className="font-display m-0 pt-2 pb-8 text-center text-[min(18vw,290px)] leading-[0.9] font-extrabold tracking-[-0.03em] whitespace-nowrap text-brand select-none"
+      >
+        BEST <span className="text-bw-gold">WAY</span>
+      </p>
     </footer>
+  );
+}
+
+function FooterColumn({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex min-w-[140px] flex-[1_1_140px] flex-col">
+      <p className="lbl-landing mb-3">{label}</p>
+      {children}
+    </div>
   );
 }
