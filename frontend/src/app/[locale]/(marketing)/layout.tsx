@@ -1,9 +1,12 @@
 import { setRequestLocale } from "next-intl/server";
 import { SiteHeader } from "@/components/marketing/site-header";
 import { SiteFooter } from "@/components/marketing/site-footer";
-import ParticleBackdrop from "@/components/marketing/particle-backdrop-dynamic";
-import { getGalleryImages, getLatestArticles, getTeachersPublic } from "@/lib/public-api";
+import { LANDING_THEME_CLASS } from "@/lib/landing-fonts";
 
+/**
+ * Marketing pages (home, /news, /demo, /desktop, /download) always render on the dark landing theme,
+ * whatever the visitor chose for the app: `.dark` + `.bw-landing` scope the tokens to this subtree.
+ */
 export default async function MarketingLayout({
   children,
   params,
@@ -13,24 +16,11 @@ export default async function MarketingLayout({
 }) {
   const { locale } = await params;
   setRequestLocale(locale);
-  // The landing page hides its Teachers and News sections when there is nothing real to show;
-  // the menu must not link to them then. Same cached public requests as the page (5 min).
-  const [articles, gallery] = await Promise.all([getLatestArticles(3), getGalleryImages()]);
-  const hasTeachers = gallery.length > 0 || (await getTeachersPublic()).length > 0;
-  const hidden = [...(hasTeachers ? [] : ["teachers"]), ...(articles.length > 0 ? [] : ["news"])];
 
   return (
-    <div className="flex min-h-dvh flex-col overflow-x-clip">
-      {/* Ambient particle field — fixed above the gradient base (body::before),
-          below all content. pointer-events-none so it never blocks taps. */}
-      <div
-        aria-hidden
-        className="pointer-events-none fixed inset-0 -z-[1] opacity-40 sm:opacity-55"
-      >
-        <ParticleBackdrop />
-      </div>
+    <div className={`${LANDING_THEME_CLASS} flex min-h-dvh flex-col overflow-x-clip`}>
       <div className="mobile-app-hide">
-        <SiteHeader hidden={hidden} />
+        <SiteHeader themeClass={LANDING_THEME_CLASS} />
       </div>
       <main className="flex-1 overflow-x-clip">{children}</main>
       <div className="mobile-app-hide">

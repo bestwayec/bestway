@@ -134,6 +134,88 @@
   color-scheme: dark;
 }
 
+/*
+ * Marketing pages (home, /news, /demo, /desktop, /download) — always dark, BestWay landing palette
+ * (design/bestway-home.html). Applied together with `.dark` on the marketing layout wrapper, so the
+ * semantic tokens below override the app's dark theme only inside that subtree; the app and dashboard keep
+ * the light/dark toggle. Contrast (computed): fg 16.1:1, fg-muted 10.3:1, fg-subtle 7.0:1 on bg;
+ * fg-subtle 6.4:1 on surface; brand-fg on brand 9.6:1.
+ */
+.bw-landing {
+  --bg: #0a0f0c;
+  --bg-subtle: #0e1511;
+  --surface: #111814;
+  --surface-hover: #16201a;
+  --surface-elevated: #141c17;
+
+  --fg: #e8efea;
+  --fg-muted: #b4c1b9;
+  --fg-subtle: #8fa197;
+
+  --border: #1c2620;
+  --border-strong: #26332b;
+  --input-border: #5e6f65;
+
+  --brand: #22c55e;
+  --brand-hover: #4ade80;
+  --brand-fg: #04130a;
+  --brand-subtle: #16301f;
+  --brand-subtle-fg: #4ade80;
+
+  --accent: #22c55e;
+  --accent-fg: #04130a;
+  --accent-subtle: #16301f;
+
+  --orange: #f5b83d;
+  --orange-fg: #1a1408;
+  --orange-subtle: #1a1408;
+
+  /* Landing-only tokens */
+  --bw-line-strong: #2e3d34;
+  --bw-dim: #5e6f65;
+  --bw-gold: #f5b83d;
+  --bw-gold-surface: #1a1408;
+  --bw-gold-border: #3a2c10;
+  --bw-gold-text: #c9bfa8;
+  --bw-on-green: #04130a;
+
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-landing-body), "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+  font-size: 17px;
+  line-height: 1.6;
+  color-scheme: dark;
+}
+
+/* Small uppercase section label from the landing design. */
+@layer components {
+  .lbl-landing {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--fg-subtle);
+  }
+}
+
+@layer base {
+  .bw-landing .font-display,
+  .bw-landing h1,
+  .bw-landing h2,
+  .bw-landing h3 {
+    letter-spacing: -0.02em;
+  }
+}
+
+/* Overscroll / rubber-band area behind the always-dark marketing pages. */
+html:has(.bw-landing),
+body:has(.bw-landing) {
+  background: #0a0f0c;
+  color-scheme: dark;
+}
+
 @theme {
   --color-emerald-50: #f0fdf4;  --color-emerald-100: #dcfce7; --color-emerald-200: #bbf7d0;
   --color-emerald-300: #86efac; --color-emerald-400: #4ade80; --color-emerald-500: #22c55e;
@@ -210,6 +292,17 @@
   --color-info-border: var(--info-border);
 
   --font-sans: var(--font-inter), "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-landing-display), "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-landing: var(--font-landing-body), "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+
+  /* Landing palette utilities (bg-bw-*, text-bw-*, border-bw-*) — defined on .bw-landing only. */
+  --color-bw-line-strong: var(--bw-line-strong);
+  --color-bw-dim: var(--bw-dim);
+  --color-bw-gold: var(--bw-gold);
+  --color-bw-gold-surface: var(--bw-gold-surface);
+  --color-bw-gold-border: var(--bw-gold-border);
+  --color-bw-gold-text: var(--bw-gold-text);
+  --color-bw-on-green: var(--bw-on-green);
 
   /* Type scale (DIRECTION.md §3.1): reading text never below 14 px. */
   --text-xs: 14px;
@@ -234,6 +327,7 @@
   --radius-control: 10px;
   --radius-card: 14px;
   --radius-dialog: 18px;
+  --radius-bw-card: 20px; /* landing cards (design/bestway-home.html) */
 
   /* Elevation: the Tailwind shadow scale follows the calm tokens, so every shadow-* in the app is
      neutral and soft in both themes (coloured glows are removed by the shape codemod). */
