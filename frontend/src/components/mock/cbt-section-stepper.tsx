@@ -105,6 +105,8 @@ export function CbtSectionStepper({
 
   const flaggedQuestions = externalFlags ?? internalFlags;
 
+  const unitLabelKey = skill === "reading" ? "passageN" : skill === "writing" ? "taskN" : "partN";
+
   // Flatten questions. `label` is the authored question number the student
   // sees next to the question (e.g. 9 when a part is absent); the sequential
   // position is only a fallback for items without a number.
@@ -119,10 +121,10 @@ export function CbtSectionStepper({
         groupIndex: groupIdx,
         groupTitle:
           group.title ||
-          (skill === "reading" ? `Passage ${groupIdx + 1}` : `Part ${groupIdx + 1}`),
+          t(unitLabelKey, { n: unit.number }),
       })))
     );
-  }, [units, skill]);
+  }, [units, t, unitLabelKey]);
 
   // A shorter section (or a resumed one) never keeps a part number it does not have.
   React.useEffect(() => {
@@ -183,7 +185,7 @@ export function CbtSectionStepper({
       const element = document.getElementById(`q-${q.id}`);
       if (!element) return;
       const focusQuestion = () => {
-        element.scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth", block: "center" });
+        element.scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth", block: "center", inline: "nearest" });
         const target = element.querySelector<HTMLElement>("input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select, [role=radio], button:not([disabled])");
         if (target) target.focus({ preventScroll: true });
         else { element.tabIndex = -1; element.focus({ preventScroll: true }); }
@@ -203,19 +205,19 @@ export function CbtSectionStepper({
       const totalCount = qs.reduce((total, q) => total + objectivePositionCount(q), 0);
       const answeredCount = qs.reduce((total, q) => total + filledPositions(q, answers, audioSet), 0);
       const isComplete = totalCount > 0 && answeredCount === totalCount;
+      const partNo = number;
       const label =
         group?.title ||
-        t(skill === "reading" ? "passageN" : "partN", { n: idx + 1 });
-      const partNo = number;
+        t(unitLabelKey, { n: partNo || idx + 1 });
       return {
         label,
-        shortLabel: t(skill === "reading" ? "passageN" : "partN", { n: partNo }),
+        shortLabel: t(unitLabelKey, { n: partNo }),
         answeredCount,
         totalCount,
         isComplete,
       };
     });
-  }, [units, skill, answers, audioSet, t]);
+  }, [units, unitLabelKey, answers, audioSet, t]);
 
   const currentFlagged = activeQuestionId
     ? flaggedQuestions.has(activeQuestionId)
@@ -295,8 +297,8 @@ export function CbtSectionStepper({
           isAns ? ` - ${t("stateAnswered")}` : ""
         }${isFlag ? ` - ${t("stateFlagged")}` : ""}`}
         className={cn(
-          "relative flex h-11 min-w-11 shrink-0 px-1 items-center justify-center overflow-hidden rounded-field text-sm font-bold tabular-nums transition-colors duration-fast touch-manipulation md:h-9 md:min-w-9",
-          isCurrent && "ring-2 ring-fg ring-offset-2 ring-offset-surface",
+          "relative flex h-11 min-w-11 shrink-0 items-center justify-center overflow-hidden rounded-field px-1 text-sm font-bold tabular-nums transition-colors duration-fast touch-manipulation md:h-8 md:min-w-[30px] md:px-1 md:text-xs",
+          isCurrent && "ring-2 ring-fg ring-offset-1 ring-offset-surface",
           isDtm
             ? isFlag
               ? "bg-warning text-warning-fg border border-warning shadow-xs"
@@ -313,11 +315,14 @@ export function CbtSectionStepper({
           // Not yet confirmed by the server: dashed edge and a dot (not colour alone).
           isPending && "border-2 border-dashed border-brand-fg/80",
         )}
+        data-answered={isAns || undefined}
+        data-flagged={isFlag || undefined}
         data-pending={isPending || undefined}
       >
         {q.displayLabel}
-        {isPending && <span className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-current" aria-hidden />}
-        {isFlag && <span className="absolute right-0 top-0 size-0 border-l-[10px] border-t-[10px] border-l-transparent border-t-warning" aria-hidden />}
+        {isAns && !isPending && <span className="absolute bottom-0.5 left-1/2 h-0.5 w-3 -translate-x-1/2 rounded-full bg-current opacity-80" aria-hidden />}
+        {isPending && <span className="absolute bottom-0.5 left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-current" aria-hidden />}
+        {isFlag && <span className="absolute right-0 top-0 size-0 border-l-[9px] border-t-[9px] border-l-transparent border-t-warning" aria-hidden />}
       </button>
     );
   };
@@ -348,7 +353,7 @@ export function CbtSectionStepper({
       <span className="flex items-center gap-1.5"><span className="size-3 rounded-[3px] border-2 border-dashed border-brand bg-brand/40" />{t("legendSaving")}</span>
     </div>
   );
-  const iconButton = "min-h-11 min-w-11 px-2 touch-manipulation md:min-h-10 md:min-w-10";
+  const iconButton = "min-h-11 min-w-11 px-2 touch-manipulation md:min-h-8 md:min-w-8 md:h-8 md:w-8 md:px-0";
 
   return (
     // Bounded flex column on desktop (no outer scroll); min-h on mobile so the bar sits at the bottom.
@@ -366,7 +371,7 @@ export function CbtSectionStepper({
         </div>
       )}
 
-      {/* Persistent bottom navigation: shrink-0 on desktop bounded shell, sticky bottom on mobile. */}
+      {/* Persistent bottom navigation: single crisp bar at xl+ (1280/1366+), clean 2-row at md..lg, mobile drawer on phones. */}
       <div
         data-runner-bottom
         className={cn(
@@ -374,7 +379,7 @@ export function CbtSectionStepper({
           isDtm ? "border-border-strong bg-surface" : "border-border/80 bg-surface/95",
         )}
       >
-        <nav className="flex flex-col gap-1.5 md:flex-row md:items-center md:gap-3" aria-label={t("navigatorLabel")}>
+        <nav className="flex flex-col gap-1.5 xl:flex-row xl:items-center xl:gap-2.5" aria-label={t("navigatorLabel")}>
           {/* Screen readers hear which question is open and its state. */}
           {activeQuestion && (
             <p className="sr-only" aria-live="polite" aria-atomic="true">
@@ -387,100 +392,105 @@ export function CbtSectionStepper({
             </p>
           )}
 
-          {units.length > 1 && !focus && (
-            <div className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto md:max-w-[50%]" role="tablist" aria-label={t("partsLabel")}>
-              {partStats.map((part, idx) => {
-                const isActive = idx === activePartIndex;
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    aria-label={`${part.label}: ${part.answeredCount}/${part.totalCount}`}
-                    title={part.label}
-                    onClick={() => setActivePartIndex(idx)}
-                    className={cn(
-                      "flex min-h-10 shrink-0 items-center gap-1.5 rounded-control px-3 text-sm font-semibold transition-colors duration-fast touch-manipulation",
-                      isActive ? "bg-brand text-brand-fg" : "text-fg-muted hover:bg-surface-hover hover:text-fg",
-                    )}
-                  >
-                    <span>{part.shortLabel}</span>
-                    <span
+          {/* Row 1 on phones/tablets, unboxed into single flex row at xl+ */}
+          <div className="flex flex-col gap-1.5 md:flex-row md:items-center md:justify-between md:gap-2 xl:contents">
+            {units.length > 1 && !focus && (
+              <div className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto xl:order-1" role="tablist" aria-label={t("partsLabel")}>
+                {partStats.map((part, idx) => {
+                  const isActive = idx === activePartIndex;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-label={`${part.label}: ${part.answeredCount}/${part.totalCount}`}
+                      title={part.label}
+                      onClick={() => setActivePartIndex(idx)}
                       className={cn(
-                        "flex items-center gap-0.5 rounded-full px-1.5 text-xs font-bold tabular-nums",
-                        isActive ? "bg-black/20 text-brand-fg dark:bg-fg/25" : "bg-bg-subtle text-fg-muted",
-                        // Phones: the count on the open part only, so every part tab fits on one row.
-                        !isActive && !part.isComplete && "max-sm:hidden",
+                        "flex min-h-10 shrink-0 items-center gap-1 rounded-control px-2.5 text-sm font-semibold transition-colors duration-fast touch-manipulation md:min-h-8 md:px-2 md:text-xs xl:px-2.5",
+                        isActive ? "bg-brand text-brand-fg" : "text-fg-muted hover:bg-surface-hover hover:text-fg",
                       )}
                     >
-                      {part.isComplete ? <CheckCircle2 className="size-3" aria-hidden /> : null}
-                      <span className={cn(!isActive && "max-sm:hidden")}>{part.answeredCount}/{part.totalCount}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            {/* The open part's questions (wide screens); every question is in the sheet. */}
-            {partQuestions.length > 0 && !focus && (
-              <div
-                data-testid="part-palette"
-                className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto px-0.5 py-1 md:flex"
-                role="toolbar"
-                aria-label={t("partQuestions", { part: partStats[activePartIndex]?.label ?? "" })}
-                onKeyDown={onPaletteKeyDown}
-                onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setRovingId(null); }}
-              >
-                {partQuestions.map((q) => paletteButton(q, partTabStop))}
+                      <span className="whitespace-nowrap">{part.shortLabel}</span>
+                      <span
+                        className={cn(
+                          "flex items-center gap-0.5 rounded-full px-1.5 text-[11px] font-bold tabular-nums leading-4",
+                          isActive ? "bg-black/20 text-brand-fg dark:bg-fg/25" : "bg-bg-subtle text-fg-muted",
+                          // Phones: the count on the open part only, so every part tab fits on one row.
+                          !isActive && !part.isComplete && "max-sm:hidden",
+                        )}
+                      >
+                        {part.isComplete ? <CheckCircle2 className="size-3" aria-hidden /> : null}
+                        <span className={cn(!isActive && "max-sm:hidden")}>{part.answeredCount}/{part.totalCount}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-haspopup="dialog"
-              aria-expanded={sheetOpen}
-              onClick={() => setSheetOpen(true)}
-              className="min-h-11 flex-1 justify-start gap-1.5 px-3 text-sm font-semibold md:min-h-10 md:flex-none"
-              title={t("allQuestions")}
-            >
-              <LayoutGrid className="size-4" aria-hidden />
-              <span className="md:sr-only">{t("allQuestions")}</span>
-              <span className="tabular-nums text-fg-muted">{answeredTotal}/{totalPositions}</span>
-            </Button>
-            {activeQuestionId && (
+
+            {/* Right controls cluster (Overview, Flag, Prev, Next; mobile-only section CTA since md+ header already shows Next section / Finish) */}
+            <div className="flex shrink-0 items-center gap-1.5 md:gap-1 xl:order-3">
               <Button
                 type="button"
-                variant={currentFlagged ? "subtle" : "ghost"}
+                variant="outline"
                 size="sm"
-                aria-pressed={currentFlagged}
-                aria-label={currentFlagged ? t("flagged") : t("flag")}
-                title={currentFlagged ? t("flagged") : t("flag")}
-                onClick={() => toggleFlag(activeQuestionId)}
-                className={cn(iconButton, currentFlagged ? "border border-warning/50 bg-warning/25 text-warning" : "text-fg-muted")}
+                aria-haspopup="dialog"
+                aria-expanded={sheetOpen}
+                onClick={() => setSheetOpen(true)}
+                className="min-h-11 flex-1 justify-start gap-1.5 px-2.5 text-sm font-semibold md:h-8 md:min-h-8 md:flex-none md:px-2 md:text-xs"
+                title={t("allQuestions")}
               >
-                <Flag className={cn("size-4", currentFlagged && "fill-warning text-warning")} aria-hidden />
+                <LayoutGrid className="size-3.5 shrink-0" aria-hidden />
+                <span className="md:sr-only">{t("allQuestions")}</span>
+                <span className="tabular-nums text-fg-muted">{answeredTotal}/{totalPositions}</span>
               </Button>
-            )}
-            <Button type="button" variant="outline" size="sm" className={iconButton} disabled={currentIndex <= 0} onClick={() => goTo(currentIndex - 1)} aria-label={t("previousQuestion")} title={t("previousQuestion")}>
-              <ArrowLeft className="size-4" aria-hidden />
-            </Button>
-            <Button type="button" variant="outline" size="sm" className={iconButton} disabled={onLastQuestion} onClick={() => goTo(currentIndex + 1)} aria-label={t("nextQuestion")} title={t("nextQuestion")}>
-              <ArrowRight className="size-4" aria-hidden />
-            </Button>
-            {onLastPart && (isFullTest && !isLastSection && onNextSection ? (
-              <Button type="button" size="sm" onClick={onNextSection} className="min-h-11 px-3 text-sm font-semibold touch-manipulation md:min-h-10">
-                {t("nextSection")} →
+              {activeQuestionId && (
+                <Button
+                  type="button"
+                  variant={currentFlagged ? "subtle" : "ghost"}
+                  size="sm"
+                  aria-pressed={currentFlagged}
+                  aria-label={currentFlagged ? t("flagged") : t("flag")}
+                  title={currentFlagged ? t("flagged") : t("flag")}
+                  onClick={() => toggleFlag(activeQuestionId)}
+                  className={cn(iconButton, currentFlagged ? "border border-warning/50 bg-warning/25 text-warning" : "text-fg-muted")}
+                >
+                  <Flag className={cn("size-4", currentFlagged && "fill-warning text-warning")} aria-hidden />
+                </Button>
+              )}
+              <Button type="button" variant="outline" size="sm" className={iconButton} disabled={currentIndex <= 0} onClick={() => goTo(currentIndex - 1)} aria-label={t("previousQuestion")} title={t("previousQuestion")}>
+                <ArrowLeft className="size-4" aria-hidden />
               </Button>
-            ) : onSubmitSection ? (
-              <Button type="button" size="sm" onClick={onSubmitSection} className="min-h-11 px-3 text-sm font-semibold touch-manipulation md:min-h-10">
-                {t("submitSection")}
+              <Button type="button" variant="outline" size="sm" className={iconButton} disabled={onLastQuestion} onClick={() => goTo(currentIndex + 1)} aria-label={t("nextQuestion")} title={t("nextQuestion")}>
+                <ArrowRight className="size-4" aria-hidden />
               </Button>
-            ) : null)}
+              {onLastPart && (isFullTest && !isLastSection && onNextSection ? (
+                <Button type="button" size="sm" onClick={onNextSection} className="min-h-11 px-3 text-sm font-semibold touch-manipulation md:hidden">
+                  {t("nextSection")} →
+                </Button>
+              ) : onSubmitSection ? (
+                <Button type="button" size="sm" onClick={onSubmitSection} className="min-h-11 px-3 text-sm font-semibold touch-manipulation md:hidden">
+                  {t("submitSection")}
+                </Button>
+              ) : null)}
+            </div>
           </div>
+
+          {/* Active part's question numbers: wraps cleanly at md..lg so nothing clips; single spacious strip at xl+ */}
+          {partQuestions.length > 0 && !focus && (
+            <div
+              data-testid="part-palette"
+              className="hidden min-w-0 flex-1 flex-wrap items-center gap-1 px-0.5 py-0.5 md:flex xl:order-2 xl:flex-nowrap xl:overflow-x-auto"
+              role="toolbar"
+              aria-label={t("partQuestions", { part: partStats[activePartIndex]?.label ?? "" })}
+              onKeyDown={onPaletteKeyDown}
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setRovingId(null); }}
+            >
+              {partQuestions.map((q) => paletteButton(q, partTabStop))}
+            </div>
+          )}
         </nav>
       </div>
 

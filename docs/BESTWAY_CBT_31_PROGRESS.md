@@ -2,8 +2,8 @@
 
 - **Branch**: `fix/bestway-cbt-3.1-layout`
 - **Base `origin/main` SHA**: `3d7ad7671a9d9991ffd20affe98b98709598e296`
-- **Current Phase**: Phase 1 — Exam Viewport Architecture (completed)
-- **Visual reference note**: Owner screenshots were not attached in `/home/antigravity/upload` for this session; all explicitly described production defects were independently reproduced and captured on the real local Django + Next.js stack against synthetic IELTS Academic (`ielts-academic-mock-01`) and Multilevel (`MOCK-RECORD-01`) fixtures.
+- **Current Phase**: Phase 2 — Smart Bottom Question Navigation 3.1 (completed)
+- **Latest pushed checkpoint**: Phase 1 (`1b53d14`)
 
 ## Confirmed Root Causes (Measured at 1366×768 Before Repair)
 
@@ -25,6 +25,7 @@
 
 - [x] **Step 0 & Environment Setup**: Verified clean `origin/main` (`3d7ad76`), created `fix/bestway-cbt-3.1-layout`, configured local PostgreSQL 17 + Redis 8, seeded `bestway_local` (`seed_local_dev`, `seed_ielts_mock1_academic`, synthetic Writing Task 1 bar chart PNG), persisted idempotent `/home/antigravity/env-setup.sh`, captured before screenshots under `docs/screenshots/cbt31/before/`.
 - [x] **Phase 1 — Exam Viewport Architecture**: Bounded desktop flex viewport shell (`h-screen h-dvh`, `data-exam-shell`, `min-h-0 flex-1`, natural full-height `ReadingSplitDivider`, independent panel scrolling for Reading/Writing/Listening/Speaking, flex-bounded Writing textarea + visible stats bar).
+- [x] **Phase 2 — Smart Bottom Question Navigation 3.1**: Skill-specific labels (`Passage 1–3`, `Part 1–4`, `Task 1–2` / `1-topshiriq`, `2-topshiriq`), compact `30px` desktop question buttons, removed duplicate desktop submit/next CTA from bottom bar, single-row `xl+` bar & clean 2-row `md..lg` wrap so Passage 3 Q39 and Q40 stay simultaneously visible at `1366×768` and `1024×768`, non-color state marks, independent answered/flagged/pending states, unit tests passing (107/107).
 
 ## Screenshots
 
@@ -32,7 +33,6 @@
 
 ## Remaining Phases
 
-- [ ] Phase 2 — Smart Bottom Question Navigation 3.1
 - [ ] Phase 3 — Professional Reading Workspace 3.1
 - [ ] Phase 4 — Professional Writing Workspace 3.1
 - [ ] Phase 5 — Listening and Speaking Workspace Refinement

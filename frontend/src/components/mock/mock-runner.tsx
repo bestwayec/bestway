@@ -963,7 +963,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   const openPartIndex = clearGroups.findIndex((g) => (g?.questions || []).some((q) => (q.displayNumber ?? q.number) === activeQuestionNumber));
   const clearPart = sectionEditable && clearGroups.length > 1 && openPartIndex >= 0
     ? {
-        name: clearGroups[openPartIndex]?.title || ts(section?.skill === "reading" ? "passageN" : "partN", { n: openPartIndex + 1 }),
+        name: clearGroups[openPartIndex]?.title || ts(section?.skill === "reading" ? "passageN" : section?.skill === "writing" ? "taskN" : "partN", { n: openPartIndex + 1 }),
         ids: (clearGroups[openPartIndex]?.questions || []).map((q) => q.id).filter((id) => (answers[id] ?? "") !== ""),
       }
     : null;
