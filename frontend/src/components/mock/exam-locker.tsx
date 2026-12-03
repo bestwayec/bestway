@@ -352,8 +352,63 @@ export function ExamLocker({
     };
   }, [active, emitGuardEvent]);
 
+  const showNotice = active && !noticeOpen && (warningModalOpen || (!isFullscreen && fullscreenSupported));
+  const [slotCount, setSlotCount] = React.useState(0);
+  const registerSlot = React.useCallback(() => {
+    setSlotCount((c) => c + 1);
+    return () => setSlotCount((c) => Math.max(0, c - 1));
+  }, []);
+
+  const noticeElement = showNotice ? (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="exam-integrity-notice"
+      className="-mx-4 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-warning-border bg-warning-bg px-3 py-1.5 text-xs text-fg sm:text-sm lg:-mx-5 lg:px-5"
+    >
+      <ShieldAlert className="size-4 shrink-0 text-warning" aria-hidden />
+      <p className="min-w-0 flex-1 leading-snug">
+        {warningModalOpen ? t("recorded", { count: warningsCount }) : t("notFullscreen")}
+      </p>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {!isFullscreen && fullscreenSupported && (
+          <Button
+            type="button"
+            size="sm"
+            className="min-h-9 px-2.5 text-xs md:h-8 md:min-h-8"
+            onClick={() => {
+              setWarningModalOpen(false);
+              lastViolationTimeRef.current = Date.now();
+              void requestFullscreenSafe();
+            }}
+          >
+            <Maximize2 className="mr-1 size-3.5" aria-hidden />
+            {t("returnFullscreen")}
+          </Button>
+        )}
+        {warningModalOpen && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="min-h-9 px-2.5 text-xs md:h-8 md:min-h-8"
+            onClick={() => setWarningModalOpen(false)}
+          >
+            {t("dismiss")}
+          </Button>
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  const ctxValue = React.useMemo(
+    () => ({ notice: noticeElement, registerSlot }),
+    [noticeElement, registerSlot],
+  );
+
   return (
-    <>
+    <ExamIntegrityContext.Provider value={ctxValue}>
+      {slotCount === 0 && noticeElement}
       {children}
 
       {active && noticeOpen && (
@@ -375,34 +430,19 @@ export function ExamLocker({
           </div>
         </div>
       )}
-
-      {/* Non-blocking notices: the exam always stays usable; every exit is only recorded. */}
-      {active && !noticeOpen && (warningModalOpen || (!isFullscreen && fullscreenSupported)) && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="exam-integrity-notice"
-          className="fixed inset-x-3 top-3 z-[9998] mx-auto flex max-w-xl flex-col gap-2 rounded-card border border-warning-border bg-surface p-3 text-sm text-fg shadow-lg sm:flex-row sm:items-center"
-        >
-          <ShieldAlert className="size-5 shrink-0 text-warning" aria-hidden />
-          <p className="flex-1">
-            {warningModalOpen ? t("recorded", { count: warningsCount }) : t("notFullscreen")}
-          </p>
-          <div className="flex gap-2">
-            {!isFullscreen && fullscreenSupported && (
-              <Button size="sm" className="min-h-[44px]" onClick={() => { setWarningModalOpen(false); lastViolationTimeRef.current = Date.now(); void requestFullscreenSafe(); }}>
-                <Maximize2 className="size-4" aria-hidden />
-                {t("returnFullscreen")}
-              </Button>
-            )}
-            {warningModalOpen && (
-              <Button size="sm" variant="outline" className="min-h-[44px]" onClick={() => setWarningModalOpen(false)}>
-                {t("dismiss")}
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-    </>
+    </ExamIntegrityContext.Provider>
   );
+}
+
+const ExamIntegrityContext = React.createContext<{
+  notice: React.ReactNode;
+  registerSlot: () => () => void;
+} | null>(null);
+
+/** Places the ExamLocker integrity notice in-flow inside the exam shell (directly below the header). */
+export function ExamIntegrityBanner() {
+  const ctx = React.useContext(ExamIntegrityContext);
+  const registerSlot = ctx?.registerSlot;
+  React.useEffect(() => (registerSlot ? registerSlot() : undefined), [registerSlot]);
+  return <>{ctx?.notice ?? null}</>;
 }

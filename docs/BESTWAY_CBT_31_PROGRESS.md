@@ -2,8 +2,8 @@
 
 - **Branch**: `fix/bestway-cbt-3.1-layout`
 - **Base `origin/main` SHA**: `3d7ad7671a9d9991ffd20affe98b98709598e296`
-- **Current Phase**: Phase 5 — Listening and Speaking Workspace Refinement (completed)
-- **Latest pushed checkpoint**: Phase 4 (`a2c1aa5`)
+- **Current Phase**: Phase 6 — Header, Fullscreen Warning and Submission UX (completed)
+- **Latest pushed checkpoint**: Phase 5 (`bdc9776`)
 
 ## Confirmed Root Causes (Measured at 1366×768 Before Repair)
 
@@ -29,6 +29,7 @@
 - [x] **Phase 3 — Professional Reading Workspace 3.1**: Normal-weight readable passage typography (`font-normal`, `max-w-[68ch]`, `leading-[1.72]`), bounded independent passage & question scrolling with full-height `ReadingSplitDivider`, compact horizontal pill radio groups for `TRUE/FALSE/NOT GIVEN` and `YES/NO/NOT GIVEN` preserving exact scoring values, tightened choice/matching cards while preserving inline gap inputs and annotations (`objective-question-input.spec.ts` passing).
 - [x] **Phase 4 — Professional Writing Workspace 3.1**: Consistent `Task 1` / `Task 2` labels in footer, editor header, and preview; upgraded `GroupImage` with non-overlapping figure toolbar, uncropped full-aspect-ratio chart rendering, and accessible zoom/pan lightbox (`100%–300%`, keyboard `+`/`-`/`0`/`Escape`, drag pan); deduplicated Writing instructions/prompt (`distinctWritingTaskContent`), backend `sanitize_student_task_text` stripping internal authoring/publishing reminders for students only (`test_student_task_sanitization.py` passing), compact 2-row `WritingResponseGuide` stats bar staying visible at `1366×768` (121/121 frontend + 2/2 backend tests passing).
 - [x] **Phase 5 — Listening and Speaking Workspace Refinement**: Compact pinned Listening audio bar (`listening-engine.tsx`) sitting above scrollable questions so instructions are never clipped behind audio controls; bounded scrollable Speaking cue card region keeping native `SpeakingRecorder` and `MultilevelRecorder` controls always accessible while preserving all playback restrictions, 8 Multilevel Speaking positions, and upload receipts (50/50 tests passing).
+- [x] **Phase 6 — Header, Fullscreen Warning and Submission UX**: Compact `48px` desktop exam header (`mock-runner.tsx`, `runner-tools.tsx`) keeping title, timer, status chips, and actions crisp at `1366×768`; replaced `fixed` overlay fullscreen warning in `exam-locker.tsx` with an in-flow `<ExamIntegrityBanner />` slot directly below `<header>` (zero header/content overlap, preserves Writing textarea focus, preserves anomaly reporting and `Return to full screen` / `Continue`); placed `AnswerQueueBanner` in-flow inside `[data-exam-shell]`, bounded `infoOpen`/`timeUp` banners with `shrink-0`, and added accurate section vs overall exam timer scope tooltips (`timerSectionHint`/`timerExamHint`) without altering server timing rules (`tsc --noEmit` clean, 193/193 Vitest tests passing).
 
 ## Screenshots
 
@@ -36,6 +37,5 @@
 
 ## Remaining Phases
 
-- [ ] Phase 6 — Header, Fullscreen Warning and Submission UX
 - [ ] Phase 7 — Real Browser Visual QA and Regression (8 viewports, light/dark, EN/UZ, zoom, Multilevel, after screenshots)
 - [ ] Phase 8 — Final Regression, GitHub Delivery and Manual Merge Readiness

@@ -12,7 +12,7 @@ vi.mock('next-intl', () => ({
     return node[key] ?? key;
   },
 }));
-import { ExamLocker, type ExamLockerProps } from './exam-locker';
+import { ExamIntegrityBanner, ExamLocker, type ExamLockerProps } from './exam-locker';
 
 // createElement takes the children as arguments; the props type requires them, so view it without.
 const Locker = ExamLocker as React.FC<React.PropsWithChildren<Omit<ExamLockerProps, 'children'>>>;
@@ -103,6 +103,36 @@ describe('ExamLocker records but never stops the exam', () => {
     const start = [...document.body.querySelectorAll('button')].find((b) => b.textContent === 'I understand, start')!;
     await act(async () => start.click());
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders the fullscreen warning in-flow inside ExamIntegrityBanner without stealing textarea focus', async () => {
+    await act(async () => {
+      root.render(
+        React.createElement(
+          Locker,
+          { active: true, attemptId: 'a1', onAnomaly },
+          React.createElement(
+            'div',
+            { 'data-exam-shell': '' },
+            React.createElement('header', { 'data-runner-header': '' }, 'Header'),
+            React.createElement(ExamIntegrityBanner, null),
+            React.createElement('textarea', { 'data-testid': 'essay-box' }),
+          ),
+        ),
+      );
+    });
+    const textarea = host.querySelector<HTMLTextAreaElement>('[data-testid="essay-box"]')!;
+    textarea.focus();
+    expect(document.activeElement).toBe(textarea);
+
+    await leaveFullscreen();
+
+    const notices = host.querySelectorAll('[data-testid="exam-integrity-notice"]');
+    expect(notices.length).toBe(1);
+    const notice = notices[0] as HTMLElement;
+    expect(notice.className).not.toContain('fixed');
+    expect(notice.previousElementSibling?.hasAttribute('data-runner-header')).toBe(true);
+    expect(document.activeElement).toBe(textarea);
   });
 });
 

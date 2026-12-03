@@ -1561,6 +1561,8 @@
       "zoomOut": "Zoom out",
       "zoomReset": "Reset zoom",
       "pictureClose": "Close image",
+      "timerSectionHint": "Time remaining for this section",
+      "timerExamHint": "Time remaining until the exam closes",
       "questionsRegion": "Questions",
       "listeningResume": "Continue listening",
       "listeningInterrupted": "The recording was interrupted. It continues from where the exam is now.",

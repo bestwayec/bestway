@@ -59,7 +59,7 @@ import { isPartialPractice, practiceExam } from '@/lib/mock-practice';
 import { ResponseProgress, WritingResponseGuide } from './exam-response-progress';
 import { multilevelQuestionAnswered } from '@/lib/multilevel-completeness';
 import { canSelectSpeakingPart, nextSpeakingTarget, requestSpeakingAutoStart } from '@/lib/speaking-sequence';
-import { ExamLocker } from "./exam-locker";
+import { ExamIntegrityBanner, ExamLocker } from "./exam-locker";
 import { ReadingSplitDivider, useReadingSplit, useWritingSplit } from "./reading-split-divider";
 import type { ListeningSchedule } from "@/lib/listening-schedule";
 import { ExamSessionGate, useExamSession } from "./exam-session-gate";
@@ -636,6 +636,10 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   React.useEffect(() => installHaptics(), []);
 
   // Timer (faqat vaqtli rejim; full-test da umumiy deadline)
+  const sectionScopedDeadline = Boolean(
+    (isSingleSection && targetSkill && attempt.sectionDeadlines?.[targetSkill]) ||
+    (isFullTest && attempt.currentSkill && attempt.sectionDeadlines?.[attempt.currentSkill]),
+  );
   const deadlineTs = isSingleSection && targetSkill && attempt.sectionDeadlines?.[targetSkill]
     ? attempt.sectionDeadlines[targetSkill]
     // Full test (Multilevel and IELTS): the server's deadline of the current section.
@@ -644,6 +648,10 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     : attempt.overallDeadlineAt ?? attempt.deadlineAt;
   const overallDeadline = attempt.overallDeadlineAt ? Date.parse(attempt.overallDeadlineAt) : Infinity;
   const deadline = deadlineTs ? Math.min(Date.parse(deadlineTs), overallDeadline) : null;
+  const timerScopeHint =
+    sectionScopedDeadline && (!Number.isFinite(overallDeadline) || (deadlineTs != null && Date.parse(deadlineTs) <= overallDeadline))
+      ? tr("timerSectionHint")
+      : tr("timerExamHint");
   const serverOffset = openingOffset;
   const [remaining, setRemaining] = React.useState<number | null>(
     () => (deadline ? deadline - Date.now() - serverOffset : null),
@@ -980,7 +988,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       aria-current={i === activeSection}
       className={cn(
         "inline-flex items-center justify-center rounded-md font-medium transition-colors touch-manipulation cursor-pointer disabled:cursor-not-allowed disabled:opacity-60",
-        kind === "compact" ? "min-h-[32px] px-2.5 text-xs" : "min-h-[40px] rounded-full px-4 text-sm",
+        kind === "compact" ? "min-h-[30px] px-2 text-xs" : "min-h-[40px] rounded-full px-4 text-sm",
         i === activeSection
           ? "bg-brand text-brand-fg"
           : kind === "compact" ? "text-fg-muted hover:bg-surface-hover hover:text-fg" : "bg-bg-subtle text-fg-muted hover:bg-surface-hover hover:text-fg",
@@ -1000,17 +1008,6 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       {examSession.state.status === "elsewhere" && (
         <ExamSessionGate claimedAt={examSession.state.claimedAt} onTakeOver={examSession.takeOver} />
       )}
-      <AnswerQueueBanner
-        queued={queuedCount}
-        failing={saveState === "error" || saveState === "offline"}
-        storageUnavailable={storageUnavailable}
-        conflicts={conflictCount}
-        lockedEdits={[...edits.current.keys()].filter((id) => !canSaveQuestion(id)).length}
-        onKeepLocal={() => resolveConflicts(true)}
-        onUseServer={() => resolveConflicts(false)}
-        submitUnconfirmed={submitUnconfirmed}
-        onRetrySubmit={() => void doSubmit(false, true)}
-      />
       <div
         data-exam-shell
         className={cn(
@@ -1025,19 +1022,19 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
         onContextMenu={blockClipboard}
         onDragStart={blockClipboard}
       >
-        {/* Header: one compact 52px/56px row. Everything else is one click away under Info. */}
+        {/* Header: one compact 48px/56px row. Everything else is one click away under Info. */}
         <header
           data-runner-header
-          className="sticky top-0 z-20 -mx-4 mb-1.5 flex h-14 shrink-0 items-center gap-1.5 border-b border-border bg-surface/95 px-3 backdrop-blur sm:gap-2 sm:px-4 lg:static lg:-mx-5 lg:mb-0 lg:h-[52px] lg:px-5"
+          className="sticky top-0 z-20 -mx-4 mb-1.5 flex h-14 shrink-0 items-center gap-1.5 border-b border-border bg-surface/95 px-3 backdrop-blur sm:gap-2 sm:px-4 lg:static lg:-mx-5 lg:mb-0 lg:h-12 lg:px-5"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="mr-0.5 hidden shrink-0 select-none text-base font-black tracking-wider text-brand sm:inline">BESTWAY</span>
+            <span className="mr-0.5 hidden shrink-0 select-none text-sm font-black tracking-wider text-brand sm:inline lg:text-base">BESTWAY</span>
             {isSingleSection && targetSkill && (
-              <span className="hidden shrink-0 whitespace-nowrap rounded-chip border border-brand/30 bg-brand-subtle px-2 py-0.5 text-sm font-semibold text-brand-subtle-fg md:inline">
+              <span className="hidden shrink-0 whitespace-nowrap rounded-chip border border-brand/30 bg-brand-subtle px-2 py-0.5 text-xs font-semibold text-brand-subtle-fg md:inline">
                 {tr(attempt.mode === "practice" ? "practiceBadge" : "examBadge", { skill: t(`skills.${targetSkill}`) })}
               </span>
             )}
-            <p className="min-w-0 truncate text-sm font-semibold text-fg sm:text-base" title={exam.title}>{exam.title}</p>
+            <p className="min-w-0 truncate text-sm font-semibold text-fg" title={exam.title}>{exam.title}</p>
             {/* Sections of a multi-section attempt: compact on wide screens, under Info on smaller ones. */}
             {!isSingleSection && exam.sections.length > 1 && (
               <div className="hidden shrink-0 items-center gap-0.5 rounded-lg bg-bg-subtle p-0.5 xl:flex" role="group" aria-label={tr("sectionsLabel")}>
@@ -1045,14 +1042,14 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
               </div>
             )}
           </div>
-          <span className="hidden lg:inline-flex">
-            <StatusChip>
+          <span className="hidden shrink-0 lg:inline-flex">
+            <StatusChip className="min-h-7 px-2 text-xs">
               {tr("confirmedAnswerCount", { count: confirmedCount, total })}
               {bulk.isPending && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
             </StatusChip>
           </span>
           <SaveStatusChip state={shownSaveState} compact label={tr(saveLabelKey(shownSaveState, storageUnavailable))} />
-          {(saveState === "error" || saveState === "offline") && <button type="button" className="hidden min-h-[40px] px-1 text-sm font-semibold text-brand underline-offset-2 hover:underline sm:inline" onClick={() => flush(true)}>{tr("saveRetry")}</button>}
+          {(saveState === "error" || saveState === "offline") && <button type="button" className="hidden min-h-[36px] shrink-0 px-1 text-xs font-semibold text-brand underline-offset-2 hover:underline sm:inline" onClick={() => flush(true)}>{tr("saveRetry")}</button>}
           <RunnerTools
             infoOpen={infoOpen}
             onInfo={() => setInfoOpen((open) => !open)}
@@ -1074,21 +1071,38 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
             />
           </RunnerTools>
           {remaining != null && (timeUp
-            ? <StatusChip tone="danger" className="h-9"><Clock className="size-4" aria-hidden />{tr("timeUpChip")}</StatusChip>
-            : <Timer ms={remaining} label={t("timeLeft")} warn />)}
+            ? <StatusChip tone="danger" className="h-8 text-xs"><Clock className="size-3.5" aria-hidden />{tr("timeUpChip")}</StatusChip>
+            : <Timer ms={remaining} label={t("timeLeft")} hint={timerScopeHint} warn />)}
           {isFullTest && activeSection < exam.sections.length - 1 ? (
-            <Button size="sm" variant="outline" className="hidden min-h-[40px] px-3 touch-manipulation md:inline-flex" loading={advance.isPending} onClick={() => (multilevelReview && missingWork ? setReview("advance") : setShowAdvanceConfirm(true))}>
+            <Button size="sm" variant="outline" className="hidden min-h-[40px] shrink-0 px-2.5 text-xs touch-manipulation md:inline-flex md:h-8 md:min-h-8" loading={advance.isPending} onClick={() => (multilevelReview && missingWork ? setReview("advance") : setShowAdvanceConfirm(true))}>
               {tr("nextSection")}
             </Button>
           ) : null}
-          <Button size="sm" aria-label={t("submit")} className="min-h-11 min-w-11 px-2.5 font-semibold touch-manipulation sm:px-4 md:min-h-10" loading={submit.isPending} onClick={() => (multilevelReview && missingWork ? setReview("submit") : doSubmit(false))}>
-            <Send className="size-4 sm:mr-1.5" aria-hidden />
+          <Button size="sm" aria-label={t("submit")} className="min-h-11 min-w-11 shrink-0 px-2.5 font-semibold touch-manipulation sm:px-3 md:h-8 md:min-h-8 md:min-w-0 md:text-xs" loading={submit.isPending} onClick={() => (multilevelReview && missingWork ? setReview("submit") : doSubmit(false))}>
+            <Send className="size-3.5 sm:mr-1.5" aria-hidden />
             <span className="hidden sm:inline">{t("submit")}</span>
           </Button>
         </header>
 
+        {/* Dedicated non-overlapping in-flow warning slot directly below the header */}
+        <ExamIntegrityBanner />
+
+        <div className="shrink-0">
+          <AnswerQueueBanner
+            queued={queuedCount}
+            failing={saveState === "error" || saveState === "offline"}
+            storageUnavailable={storageUnavailable}
+            conflicts={conflictCount}
+            lockedEdits={[...edits.current.keys()].filter((id) => !canSaveQuestion(id)).length}
+            onKeepLocal={() => resolveConflicts(true)}
+            onUseServer={() => resolveConflicts(false)}
+            submitUnconfirmed={submitUnconfirmed}
+            onRetrySubmit={() => void doSubmit(false, true)}
+          />
+        </div>
+
         {timeUp && attempt.status === "in_progress" && (
-          <div role="status" data-time-up className="mb-2 rounded-card border border-warning-border bg-warning-bg px-3 py-2 text-sm">
+          <div role="status" data-time-up className="my-1.5 shrink-0 rounded-card border border-warning-border bg-warning-bg px-3 py-2 text-sm">
             <p className="font-semibold text-warning">{tr("timeUpTitle")}</p>
             <p className="text-fg-muted">
               {tr(isFullTest && activeSection < exam.sections.length - 1 && serverNow < overallDeadline ? "timeUpNextSection" : section?.skill === "speaking" ? "timeUpSpeaking" : "timeUpFinalizing")}
@@ -1097,7 +1111,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
         )}
 
         {infoOpen && (
-          <section id="runner-info" aria-label={tr("infoTitle")} className="mb-3 space-y-3 rounded-card border border-border bg-surface p-3 text-sm sm:p-4">
+          <section id="runner-info" aria-label={tr("infoTitle")} className="my-2 max-h-[42dvh] shrink-0 space-y-3 overflow-y-auto rounded-card border border-border bg-surface p-3 text-sm sm:p-4 scrollbar-thin">
             <div className="flex flex-wrap items-center gap-2">
               {showQuestionPosition && <StatusChip>{tr("questionPosition", { number: activeQuestionNumber })}</StatusChip>}
               <span className="lg:hidden"><StatusChip>{tr("confirmedAnswerCount", { count: confirmedCount, total })}</StatusChip></span>
@@ -1397,24 +1411,25 @@ function formatClock(ms: number) {
 }
 
 /** Always visible. Flashes after 10:00 and 5:00 in Reading/Writing; danger colour in the last minute. */
-function Timer({ ms, label, warn }: { ms: number; label: string; warn: boolean }) {
+function Timer({ ms, label, hint, warn }: { ms: number; label: string; hint?: string; warn: boolean }) {
   const t = useTranslations("mock.examTools");
   const alert = timerAlert(ms, warn);
   const tone = timerTone(ms);
   const notice = alert === "five" ? t("timeWarning", { minutes: 5 }) : alert === "one" ? t("timeWarningOne") : "";
   return (
-    <span className="relative inline-flex">
+    <span className="relative inline-flex shrink-0">
       <span
         className={cn(
-          "inline-flex h-9 items-center gap-1.5 rounded-control border px-2.5 text-base font-semibold tabular-nums transition-colors duration-base sm:px-3",
+          "inline-flex h-9 items-center gap-1.5 rounded-control border px-2 text-sm font-semibold tabular-nums transition-colors duration-base sm:px-2.5 sm:text-base md:h-8",
           tone === "danger" ? "border-danger-border bg-danger-bg text-danger" : tone === "warning" ? "border-warning-border bg-warning-bg text-warning" : "border-border bg-surface text-fg",
         )}
         role="timer"
         aria-label={`${label}: ${formatClock(ms)}`}
+        title={hint}
         data-timer-alert={alert}
         data-timer-tone={tone}
       >
-        <Clock className="size-4" aria-hidden />
+        <Clock className="size-3.5 sm:size-4" aria-hidden />
         {formatClock(ms)}
       </span>
       {/* A calm notice under the clock for ten seconds at 5:00 and 1:00; screen readers hear it once. */}

@@ -40,6 +40,7 @@ describe("ObjectiveQuestionInput compact CBT 3.1 controls", () => {
       type: "true_false_notgiven",
       prompt: "Stepwells were built for water storage.",
       options: ["TRUE", "FALSE", "NOT GIVEN"],
+      wordLimit: null,
     };
     await act(async () =>
       root.render(React.createElement(ObjectiveQuestionInput, { question: q, value: "TRUE", onChange, compact: true })),
@@ -60,6 +61,7 @@ describe("ObjectiveQuestionInput compact CBT 3.1 controls", () => {
       type: "yes_no_notgiven",
       prompt: "Bilingualism improves executive function.",
       options: ["YES", "NO", "NOT GIVEN"],
+      wordLimit: null,
     };
     await act(async () =>
       root.render(React.createElement(ObjectiveQuestionInput, { question: q, value: "YES", onChange, compact: true })),
@@ -80,6 +82,7 @@ describe("ObjectiveQuestionInput compact CBT 3.1 controls", () => {
       type: "sentence_completion",
       prompt: "Stepwells provided communal ______ during summer.",
       options: null,
+      wordLimit: null,
     };
     await act(async () =>
       root.render(React.createElement(ObjectiveQuestionInput, { question: q, value: "", onChange, compact: true })),

@@ -1561,6 +1561,8 @@
       "zoomOut": "Kichiklashtirish",
       "zoomReset": "Asl o‘lcham",
       "pictureClose": "Rasmni yopish",
+      "timerSectionHint": "Ushbu bo‘lim uchun qolgan vaqt",
+      "timerExamHint": "Imtihon yopilishigacha qolgan vaqt",
       "questionsRegion": "Savollar",
       "listeningResume": "Tinglashni davom ettirish",
       "listeningInterrupted": "Yozuv uzilib qoldi. U imtihon hozir turgan joydan davom etadi.",
