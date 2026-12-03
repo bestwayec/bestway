@@ -139,33 +139,13 @@ def assert_question(attempt, question_id):
 
 
 def partial_skill_seconds(skill, section, exam_type):
-    if exam_type == 'multilevel':
-        return SPECS[CURRENT_SPEC][skill]['duration'] * 60
-    if skill == 'reading':
-        minutes = (section or {}).get('durationMinutes')
-        return (60 if minutes is None else minutes) * 60
-    if skill == 'listening':
-        minutes = (section or {}).get('durationMinutes')
-        return (40 if minutes is None else minutes) * 60
-    if skill == 'writing':
-        minutes = (section or {}).get('durationMinutes')
-        return (60 if minutes is None else minutes) * 60
-    if skill == 'speaking':
-        minutes = (section or {}).get('durationMinutes')
-        return (15 if minutes is None else minutes) * 60
-    return 60 * 60
+    from .exam_timing import section_duration_seconds
+    return section_duration_seconds(skill, section, exam_type)
 
 
 def skill_seconds(skill, section, exam_type):
-    if exam_type == 'multilevel':
-        return SPECS[CURRENT_SPEC][skill]['duration'] * 60 if section is not None else None
-    if skill == 'speaking':
-        return None
-    if skill == 'listening':
-        audio = sum(g['audioDurationSec'] or 0 for g in (section or {}).get('groups', []))
-        return (audio if audio > 0 else 1800) + 120
-    minutes = (section or {}).get('durationMinutes')
-    return (60 if minutes is None else minutes) * 60
+    from .exam_timing import section_duration_seconds
+    return section_duration_seconds(skill, section, exam_type)
 
 
 def timing(exam_type, sections, mode, flow, at, selected_skills=None):
@@ -178,6 +158,8 @@ def timing(exam_type, sections, mode, flow, at, selected_skills=None):
         if mode == 'timed':
             for skill in active_skills:
                 seconds = partial_skill_seconds(skill, by_skill.get(skill), exam_type)
+                if seconds is None:
+                    continue
                 last = (cursor if len(active_skills) > 1 else at) + timedelta(seconds=seconds)
                 deadlines[skill] = iso(last)
                 cursor = last

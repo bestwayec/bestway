@@ -16,6 +16,7 @@ import {
   useUpdateMockSection,
 } from "@/hooks/use-mock";
 import { ApiError } from "@/lib/api-client";
+import { listeningRequiredSeconds, validateListeningScheduleFit } from "@/lib/mock-timing";
 import { objectivePositionCount } from "@/lib/objective-question";
 import type { MockExamDetail } from "@/lib/types";
 import { groupIssueCount, groupSourceStatuses } from "./checks";
@@ -54,6 +55,7 @@ export function ListeningSectionPanel({
   const delSection = useDeleteMockSection(examId);
   const createGroup = useCreateMockGroup(examId);
   const updateGroup = useUpdateMockGroup(examId);
+  const isMultilevel = detail.type === "multilevel";
 
   const [title, setTitle] = React.useState(section?.title ?? "");
   const [duration, setDuration] = React.useState(
@@ -73,10 +75,26 @@ export function ListeningSectionPanel({
   }, [title, duration, instructions, section]);
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
+  const parsedDuration = duration.trim() === "" ? null : Number(duration);
+  const scheduleFitError = React.useMemo(
+    () =>
+      section
+        ? validateListeningScheduleFit(
+            { ...section, durationMinutes: parsedDuration != null && Number.isFinite(parsedDuration) ? parsedDuration : null },
+            detail.type,
+          )
+        : null,
+    [detail.type, parsedDuration, section],
+  );
+  const requiredAudioSec = React.useMemo(
+    () => (section ? listeningRequiredSeconds(section.groups, detail.type) : 0),
+    [detail.type, section],
+  );
+
   const save = React.useCallback(async () => {
     if (!section) return false;
-    const dur = duration === "" ? undefined : Number(duration);
-    if (dur !== undefined && (!Number.isFinite(dur) || dur < 1 || dur > 300)) {
+    const dur = duration.trim() === "" ? null : Number(duration);
+    if (dur !== null && (!Number.isInteger(dur) || dur < 1 || dur > 300)) {
       toast.error(tx(t, "durationInvalid", "Duration must be 1–300 minutes."));
       return false;
     }
@@ -86,8 +104,7 @@ export function ListeningSectionPanel({
         sectionId: section.id,
         input: {
           title: title.trim() || undefined,
-          // Listening timing is audio-derived — never persist durationMinutes.
-          durationMinutes: undefined,
+          durationMinutes: isMultilevel ? undefined : dur,
           instructions: instructions.trim() || undefined,
         },
       });
@@ -99,7 +116,7 @@ export function ListeningSectionPanel({
     } finally {
       setSaving(false);
     }
-  }, [section, title, duration, instructions, update, t, tc]);
+  }, [section, title, duration, instructions, isMultilevel, update, t, tc]);
 
   React.useEffect(() => {
     registerSave(() => save());
@@ -301,19 +318,47 @@ export function ListeningSectionPanel({
             </Field>
             <Field
               label={tx(t, "duration", "Duration (minutes)")}
-              hint={tx(t, "durationHintListening", "Not used for timing in Timed exam mode — Listening duration is calculated automatically from the audio length plus a 2-minute review period. This field is informational only.")}
+              hint={
+                isMultilevel
+                  ? tx(t, "durationHintListeningMultilevel", "Fixed by the Multilevel specification (45 minutes).")
+                  : tx(t, "durationHintListening", "Standard IELTS Listening is 30 minutes total across Parts 1–4. Leave empty to calculate timing automatically from uploaded audio + 2-minute review.")
+              }
               htmlFor="ls-dur"
             >
-              <Input
-                id="ls-dur"
-                type="number"
-                min={1}
-                max={300}
-                value={duration}
-                onChange={(e) => setDuration(e.target.value)}
-                placeholder="—"
-                disabled
-              />
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="ls-dur"
+                    type="number"
+                    min={1}
+                    max={300}
+                    value={isMultilevel ? "45" : duration}
+                    onChange={(e) => setDuration(e.target.value)}
+                    placeholder={isMultilevel ? "45" : "Audio-derived"}
+                    disabled={isMultilevel}
+                  />
+                  {!isMultilevel && duration !== "30" && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => setDuration("30")}>
+                      30 min
+                    </Button>
+                  )}
+                  {!isMultilevel && duration !== "" && (
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setDuration("")}>
+                      {tx(t, "audioDerivedMode", "Auto")}
+                    </Button>
+                  )}
+                </div>
+                {requiredAudioSec > 0 && !isMultilevel && (
+                  <p className="text-[11px] text-fg-muted">
+                    {tx(t, "listeningRequiredSchedule", "Required playback schedule (audio + preview + 2 min review):")} {Math.ceil(requiredAudioSec / 60)} min
+                  </p>
+                )}
+                {scheduleFitError && (
+                  <p role="alert" data-testid="listening-duration-fit-error" className="rounded-field border border-danger-border bg-danger-bg px-2.5 py-1.5 text-xs text-danger">
+                    {scheduleFitError}
+                  </p>
+                )}
+              </div>
             </Field>
           </div>
           <Field label={tx(t, "sectionInstructions", "Section instructions")} htmlFor="ls-instr">

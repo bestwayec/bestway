@@ -1021,7 +1021,7 @@ export interface CreateMockSectionInput {
   skill: MockSkill;
   title?: string;
   sortOrder?: number;
-  durationMinutes?: number;
+  durationMinutes?: number | null;
   instructions?: string;
 }
 
