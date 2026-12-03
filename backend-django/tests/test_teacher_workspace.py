@@ -340,6 +340,36 @@ class TeacherWorkspaceTests(SimpleTestCase):
         self.assertEqual(items[0]["score_percent"], 95)
         self.assertEqual(items[0]["status"], "passed")
 
+    @patch("apps.core.homework_scoring.sync_from_exam", return_value=None)
+    @patch("apps.core.teacher_views.HomeworkSubmission.objects.filter")
+    @patch("apps.core.teacher_views.HomeworkAssignment.objects.filter")
+    @patch("apps.core.teacher_views.CohortMembership.objects.filter")
+    def test_exam_launch_is_offered_only_to_the_participant_snapshot(self, mock_memberships, mock_assignments, mock_subs, _sync):
+        """A student added after an exam was assigned is outside its snapshot: the start
+        endpoint refuses them, so my-assignments must not offer the launch."""
+        mock_memberships.return_value.values_list.return_value = ["c-1"]
+        fake_cohort = MagicMock(id="c-1", teacher=self.teacher_user)
+        fake_cohort.name = "Grammar Cohort"
+        exam = MagicMock(id="exam-1", title="Mock 1", is_published=True)
+
+        def assignment(assignment_id, participants):
+            return MagicMock(id=assignment_id, title=assignment_id, cohort=fake_cohort, lesson_id=None, lesson=None,
+                             exam_id="exam-1", exam=exam, opens_at=None, participant_ids=participants,
+                             deadline=datetime(2099, 1, 1, tzinfo=timezone.utc), min_pass_percent=60)
+
+        mock_assignments.return_value.select_related.return_value.order_by.return_value = [
+            assignment("in-snapshot", [self.student_user.id]),
+            assignment("outside-snapshot", ["someone-else"]),
+            assignment("no-snapshot", None),
+        ]
+        mock_subs.return_value = []
+        request = self.factory.get("/v1/student/my-assignments")
+        force_authenticate(request, user=self.student_user)
+        items = {row["id"]: row for row in student_my_assignments_view(request).data["data"]}
+        self.assertTrue(items["in-snapshot"]["can_launch_exam"])
+        self.assertFalse(items["outside-snapshot"]["can_launch_exam"])
+        self.assertTrue(items["no-snapshot"]["can_launch_exam"])
+
     @patch("apps.core.homework_scoring.HomeworkSubmission.objects")
     @patch("apps.core.teacher_views.CohortMembership.objects.filter")
     @patch("apps.core.teacher_views.HomeworkAssignment.objects.select_related")

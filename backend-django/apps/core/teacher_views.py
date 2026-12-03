@@ -477,6 +477,14 @@ def student_join_cohort_view(request):
     })
 
 
+def _in_participant_snapshot(assignment, student_id) -> bool:
+    """Exam assignments snapshot their participants when created; the start endpoint
+    (mock_attempts.start) refuses anyone outside the snapshot with ASSIGNMENT_NOT_FOUND,
+    so such a student must not be offered a launch button."""
+    ids = getattr(assignment, "participant_ids", None)
+    return not isinstance(ids, (list, tuple, set)) or student_id in ids
+
+
 @api_view(["GET"])
 def student_my_assignments_view(request):
     """
@@ -544,7 +552,8 @@ def student_assignment_rows(user):
             "exam_id": a.exam_id,
             "exam_title": a.exam.title if a.exam else None,
             "can_launch_exam": bool(a.exam and a.exam.is_published and a.deadline >= now and not is_submitted
-                                    and not (a.opens_at and a.opens_at > now)),
+                                    and not (a.opens_at and a.opens_at > now)
+                                    and _in_participant_snapshot(a, request.user.id)),
             "opens_at": a.opens_at.isoformat() if a.opens_at else None,
             "timing_policy": a.timing_policy,
             "exam_attempt_id": sub.attempt_id if a.exam_id and sub and sub.source == "exam_attempt" else None,
