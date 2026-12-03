@@ -17,8 +17,11 @@ AT = datetime(2026, 10, 8, tzinfo=UTC)
 
 
 class AttemptTimingTests(SimpleTestCase):
-    def test_ielts_listening_uses_audio_and_review_not_minutes(self):
-        self.assertEqual(engine.skill_seconds('listening', dict(durationMinutes=1, groups=[dict(audioDurationSec=90)]), 'ielts_academic'), 210)
+    def test_ielts_listening_honors_explicit_duration_and_falls_back_to_audio_derived_when_unset(self):
+        # Standard or custom explicit durationMinutes is authoritative on the server
+        self.assertEqual(engine.skill_seconds('listening', dict(durationMinutes=30, groups=[dict(audioDurationSec=1500)]), 'ielts_academic'), 1800)
+        # Audio-derived mode (durationMinutes=None) uses audio length + 120s review
+        self.assertEqual(engine.skill_seconds('listening', dict(durationMinutes=None, groups=[dict(audioDurationSec=90)]), 'ielts_academic'), 210)
 
     def test_ielts_listening_fallback(self):
         self.assertEqual(engine.skill_seconds('listening', None, 'ielts_general'), 1920)

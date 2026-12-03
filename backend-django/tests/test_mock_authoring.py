@@ -62,7 +62,8 @@ class AuthoringSanitizationAndParityTests(SimpleTestCase):
                     skill = call.kwargs['skill']
                     count = {'listening': 4, 'reading': 3, 'writing': 2, 'speaking': 3}[skill]
                     self.assertEqual(call.kwargs['sort_order'], mock_authoring.SKILLS.index(skill))
-                    self.assertEqual(call.kwargs['duration_minutes'], 60 if skill in ('reading', 'writing') else None)
+                    expected_minutes = {'listening': 30, 'reading': 60, 'writing': 60, 'speaking': None}[skill]
+                    self.assertEqual(call.kwargs['duration_minutes'], expected_minutes)
                     unit = 'Passage' if skill == 'reading' else 'Task' if skill == 'writing' else 'Part'
                     for index, group in enumerate(rows[offset:offset + count]):
                         self.assertEqual(group.title, f'{unit} {index + 1}')

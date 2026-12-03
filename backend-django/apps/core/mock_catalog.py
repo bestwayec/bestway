@@ -212,15 +212,8 @@ def shape_exam(exam, answers: bool, include_sections: bool = True):
 
 def section_minutes(exam, section):
     """Single source of truth for a section's time limit shown to students."""
-    if exam.type == 'multilevel':
-        from .multilevel import CURRENT_SPEC, SPECS
-        return SPECS[CURRENT_SPEC][section['skill']]['duration']
-    if section.get('durationMinutes') is not None:
-        return section['durationMinutes']
-    if section['skill'] == 'listening':
-        duration = sum(g['audioDurationSec'] or 0 for g in section['groups'])
-        return math.ceil((duration + 120) / 60) if duration > 0 else 40
-    return 15 if section['skill'] == 'speaking' else 60
+    from .exam_timing import section_display_minutes
+    return section_display_minutes(exam.type, section)
 
 
 def section_durations(exam, sections):
@@ -228,7 +221,8 @@ def section_durations(exam, sections):
 
 
 def total_duration(exam, sections):
-    return sum(section_minutes(exam, section) for section in sections) or None
+    minutes = [m for m in (section_minutes(exam, section) for section in sections) if m is not None]
+    return sum(minutes) or None
 
 
 def start_ready(exam):
