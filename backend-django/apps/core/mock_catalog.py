@@ -85,8 +85,29 @@ def _groups(section): return list(MockQuestionGroup.objects.filter(section_id=se
 def _questions(group): return list(MockQuestion.objects.filter(group_id=group.id).order_by("sort_order", "number"))
 
 
+_ADMIN_PUBLISHING_LINE = re.compile(
+    r"(?i)(?:replace\s+every\s+replace\s+placeholder|template\s+placeholders\s+and\s+sample\s+answer\s+keys|"
+    r"attach\s+(?:the\s+file\s+|required\s+images\s+)?before\s+publish(?:ing)?|"
+    r"preview\s+only\s*[—–-]\s*students\s+see\s+this\s+after\s+you\s+publish|"
+    r"must\s+be\s+(?:replaced|resolved|verified)[^\n]*before\s+publish(?:ing|cation)?)"
+)
+
+
+def sanitize_student_task_text(value: str | None) -> str | None:
+    """Removes known internal authoring/publishing reminder lines from student-facing exam fields
+    while preserving legitimate examination instructions and historical exam content."""
+    if not isinstance(value, str) or not value:
+        return value
+    lines = value.splitlines()
+    kept = [line for line in lines if not _ADMIN_PUBLISHING_LINE.search(line)]
+    if len(kept) == len(lines):
+        return value
+    cleaned = "\n".join(kept).strip()
+    return cleaned or None
+
+
 def shape_question(question, answers: bool):
-    prompt_str = question.prompt or ""
+    prompt_str = (question.prompt if answers else sanitize_student_task_text(question.prompt)) or ""
     value = {
         "id": question.id,
         "number": question.number,
@@ -152,7 +173,9 @@ def shape_exam(exam, answers: bool, include_sections: bool = True):
     for section in sections:
         shaped = {
             "id": section.id, "skill": section.skill, "title": section.title, "sortOrder": section.sort_order,
-            "durationMinutes": section.duration_minutes, "instructions": section.instructions, "groups": [],
+            "durationMinutes": section.duration_minutes,
+            "instructions": section.instructions if answers else sanitize_student_task_text(section.instructions),
+            "groups": [],
         }
         for group_index, group in enumerate(groups_by_section.get(section.id, [])):
             questions = [shape_question(question, answers) for question in questions_by_group.get(group.id, [])]
@@ -162,9 +185,11 @@ def shape_exam(exam, answers: bool, include_sections: bool = True):
                     if guidance is not None:
                         q['guidance'] = guidance
             result["questionCount"] += len(questions)
+            group_instructions = group.instructions if answers else sanitize_student_task_text(group.instructions)
+            group_passage = None if not answers and section.skill == 'listening' else (group.passage_text if answers else sanitize_student_task_text(group.passage_text))
             shaped["groups"].append({
-                "id": group.id, "sortOrder": group.sort_order, "title": group.title, "instructions": group.instructions,
-                "passageText": None if not answers and section.skill == 'listening' else group.passage_text, "contentHtml": group.content_html, "contentLayout": group.content_layout,
+                "id": group.id, "sortOrder": group.sort_order, "title": group.title, "instructions": group_instructions,
+                "passageText": group_passage, "contentHtml": group.content_html, "contentLayout": group.content_layout,
                 "optionsReusable": group.options_reusable, "hasAudio": bool(group.audio_key),
                 "audioUrl": media_url(group.id, 'audio') if group.audio_key else None,
                 "imageUrl": media_url(group.id, 'image') if group.image_key else None,

@@ -21,7 +21,7 @@ type ToolState = {
   onFocus: () => void;
 };
 
-const icon = "min-h-11 min-w-11 px-2 touch-manipulation md:min-h-10 md:min-w-10";
+const icon = "min-h-11 min-w-11 px-2 touch-manipulation md:h-8 md:min-h-8 md:w-8 md:min-w-8 md:px-0";
 
 /** Highlights the selected words; without a selection it says how. Keeps the selection on press. */
 function useHighlight() {

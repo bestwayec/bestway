@@ -92,4 +92,47 @@ describe("CbtSectionStepper copy", () => {
     expect(html).toContain("9-savol");
     locale.current = "en";
   });
+
+  it("labels Writing units as Task 1 and Task 2 in EN and 1-topshiriq / 2-topshiriq in UZ", () => {
+    const writingGroups = [
+      { id: "w1", title: "Writing Task 1", questions: [{ id: "qw1", number: 1, type: "essay_task1", prompt: "Chart", options: null, points: 9 }] },
+      { id: "w2", title: "Writing Task 2", questions: [{ id: "qw2", number: 2, type: "essay_task2", prompt: "Essay", options: null, points: 9 }] },
+    ] as unknown as MockSection["groups"];
+    locale.current = "en";
+    const enHtml = renderToStaticMarkup(
+      React.createElement(CbtSectionStepper, { skill: "writing", groups: writingGroups, answers: {}, audioSet: new Set<string>(), renderGroupBlock: () => null }),
+    );
+    expect(enHtml).toContain(">Task 1<");
+    expect(enHtml).toContain(">Task 2<");
+    expect(enHtml).not.toContain(">Part 1<");
+    expect(enHtml).not.toContain(">Part 2<");
+
+    locale.current = "uz";
+    const uzHtml = renderToStaticMarkup(
+      React.createElement(CbtSectionStepper, { skill: "writing", groups: writingGroups, answers: {}, audioSet: new Set<string>(), renderGroupBlock: () => null }),
+    );
+    expect(uzHtml).toContain(">1-topshiriq<");
+    expect(uzHtml).toContain(">2-topshiriq<");
+    locale.current = "en";
+  });
+
+  it("never counts whitespace-only inputs or flags as answered, and keeps answered/flagged/pending states independent", () => {
+    const p3 = [
+      { id: "r3", title: "Passage 3", questions: Array.from({ length: 14 }, (_, i) => question(27 + i)) },
+    ] as unknown as MockSection["groups"];
+    const html = renderToStaticMarkup(
+      React.createElement(CbtSectionStepper, {
+        skill: "reading",
+        groups: p3,
+        answers: { "q-39": "   ", "q-40": "C" },
+        audioSet: new Set<string>(),
+        flaggedQuestions: new Set(["q-39", "q-40"]),
+        unconfirmedQuestions: new Set(["q-40"]),
+        renderGroupBlock: () => null,
+      }),
+    );
+    expect(html).toContain("1/14");
+    expect(html).toContain('aria-label="Question 39, Passage 3, not answered, flagged"');
+    expect(html).toContain('aria-label="Question 40, Passage 3, answered, saving, flagged"');
+  });
 });

@@ -62,3 +62,35 @@ export function clipboardDecision(kind: "copy" | "cut" | "paste", event: { targe
 export function resetInternalClipboard() {
   internalClipboard = null;
 }
+
+function normalizeForCompare(text: string): string {
+  return text.toLowerCase().replace(/[\s\u00a0]+/g, " ").replace(/[()[\].,;:!?—–-]+/g, " ").trim();
+}
+
+/**
+ * Separates Writing task instructions from the question prompt when an imported or authored
+ * exam stored the exact same text in both fields, without removing unique instructions.
+ */
+export function distinctWritingTaskContent(
+  instructions: string | null | undefined,
+  prompt: string | null | undefined,
+): { instructions: string | null; prompt: string | null } {
+  const cleanInstr = (instructions ?? "").trim() || null;
+  const cleanPrompt = (prompt ?? "").trim() || null;
+  if (!cleanInstr || !cleanPrompt) {
+    return { instructions: cleanInstr, prompt: cleanPrompt };
+  }
+  const normInstr = normalizeForCompare(cleanInstr);
+  const normPrompt = normalizeForCompare(cleanPrompt);
+  if (!normInstr || !normPrompt) {
+    return { instructions: cleanInstr, prompt: cleanPrompt };
+  }
+  if (normInstr === normPrompt || normInstr.includes(normPrompt)) {
+    return { instructions: cleanInstr, prompt: null };
+  }
+  if (normPrompt.includes(normInstr)) {
+    return { instructions: null, prompt: cleanPrompt };
+  }
+  return { instructions: cleanInstr, prompt: cleanPrompt };
+}
+

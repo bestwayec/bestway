@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { clipboardDecision, countParagraphs, countWords, resetInternalClipboard, suggestedWritingMinutes, WRITING_AREA_ATTRIBUTE } from "./writing-rules";
+import { clipboardDecision, countParagraphs, countWords, distinctWritingTaskContent, resetInternalClipboard, suggestedWritingMinutes, WRITING_AREA_ATTRIBUTE } from "./writing-rules";
 
 describe("countWords", () => {
   it.each([
@@ -65,5 +65,19 @@ describe("clipboard in the timed exam", () => {
     expect(clipboardDecision("cut", { target: answer })).toBe("allow");
     expect(clipboardDecision("paste", { target: answer, clipboardData: data("own essay") })).toBe("allow");
     expect(clipboardDecision("paste", { target: answer, clipboardData: data("something else") })).toBe("block");
+  });
+});
+
+describe("distinctWritingTaskContent", () => {
+  it("drops verbatim duplicate prompt when instructions already contain it", () => {
+    const instr = "You should spend about 20 minutes on this task.\n\nThe chart shows energy use. Summarise the information and make comparisons.\nWrite at least 150 words.";
+    const prompt = "The chart shows energy use. Summarise the information and make comparisons.";
+    expect(distinctWritingTaskContent(instr, prompt)).toEqual({ instructions: instr, prompt: null });
+  });
+
+  it("keeps both instructions and prompt when they carry distinct information", () => {
+    const instr = "You should spend about 20 minutes on this task.";
+    const prompt = "The bar chart below shows renewable energy generation across five countries.";
+    expect(distinctWritingTaskContent(instr, prompt)).toEqual({ instructions: instr, prompt });
   });
 });

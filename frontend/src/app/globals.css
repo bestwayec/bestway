@@ -510,24 +510,36 @@ body:has(.bw-landing) {
     overscroll-behavior-x: contain;
   }
 
-  /* Imtihon markerlari */
+  /* Imtihon markerlari (CBT 3.2) */
   mark.cd-mark,
   mark.cbt-highlight {
-    background: rgba(34, 197, 94, 0.25);
+    background: rgba(250, 204, 21, 0.42);
     color: inherit;
     border-radius: 2px;
     padding: 0 2px;
   }
 
+  .dark mark.cd-mark,
+  .dark mark.cbt-highlight {
+    background: rgba(250, 204, 21, 0.30);
+  }
+
   mark.cbt-highlight-green {
-    background: rgba(34, 197, 94, 0.35);
+    background: rgba(34, 197, 94, 0.32);
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 2px;
+  }
+
+  mark.cbt-highlight-pink {
+    background: rgba(244, 114, 182, 0.34);
     color: inherit;
     border-radius: 2px;
     padding: 0 2px;
   }
 
   mark.cbt-highlight-blue {
-    background: rgba(56, 189, 248, 0.35);
+    background: rgba(56, 189, 248, 0.34);
     color: inherit;
     border-radius: 2px;
     padding: 0 2px;
@@ -538,6 +550,17 @@ body:has(.bw-landing) {
     text-decoration-color: var(--brand);
     text-decoration-thickness: 2px;
     text-underline-offset: 3px;
+  }
+
+  .cbt-swatch-yellow { background: #facc15; }
+  .cbt-swatch-green { background: #22c55e; }
+  .cbt-swatch-pink { background: #f472b6; }
+  .cbt-swatch-blue { background: #38bdf8; }
+
+  [data-annotation-flash="true"] {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+    border-radius: 3px;
   }
 }
 

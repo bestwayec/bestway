@@ -199,7 +199,7 @@ function ScheduledListeningAudio({
     : null;
 
   return (
-    <div className="mt-2 rounded-field border border-border bg-bg-subtle px-3 py-2" data-testid="listening-scheduled">
+    <div className="rounded-field border border-border bg-bg-subtle px-2.5 py-1.5" data-testid="listening-scheduled">
       {objectUrl && (
         <audio
           ref={audioRef}
@@ -215,7 +215,7 @@ function ScheduledListeningAudio({
           <track kind="captions" />
         </audio>
       )}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         {!schedule ? (
           <Button size="sm" onClick={begin} disabled={busy}>
             <Play />
@@ -446,7 +446,7 @@ function PlainListeningAudio({
   }
 
   return (
-    <div className="mt-2 space-y-1.5 rounded-field border border-border bg-bg-subtle px-3 py-2">
+    <div className="space-y-1 rounded-field border border-border bg-bg-subtle px-2.5 py-1.5">
       {/* Hidden audio: no native controls → no pause/seek UI. Volume via control below. */}
       <audio
         ref={audioRef}
@@ -464,7 +464,7 @@ function PlainListeningAudio({
       >
         <track kind="captions" />
       </audio>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <Button size="sm" onClick={playOnce} disabled={started}>
           <Play />
           {started ? (ended ? t("listeningPlayed") : t("listeningPlaying")) : t("listeningPlayOnce")}
