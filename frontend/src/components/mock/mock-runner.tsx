@@ -1027,7 +1027,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           data-runner-header
           className="sticky top-0 z-20 -mx-4 mb-1.5 flex h-14 shrink-0 items-center gap-1.5 border-b border-border bg-surface/95 px-3 backdrop-blur sm:gap-2 sm:px-4 lg:static lg:-mx-5 lg:mb-0 lg:h-12 lg:px-5"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
             <span className="mr-0.5 hidden shrink-0 select-none text-sm font-black tracking-wider text-brand sm:inline lg:text-base">BESTWAY</span>
             {isSingleSection && targetSkill && (
               <span className="hidden shrink-0 whitespace-nowrap rounded-chip border border-brand/30 bg-brand-subtle px-2 py-0.5 text-xs font-semibold text-brand-subtle-fg md:inline">
@@ -1042,7 +1042,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
               </div>
             )}
           </div>
-          <span className="hidden shrink-0 lg:inline-flex">
+          <span className="hidden shrink-0 2xl:inline-flex">
             <StatusChip className="min-h-7 px-2 text-xs">
               {tr("confirmedAnswerCount", { count: confirmedCount, total })}
               {bulk.isPending && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
@@ -1114,7 +1114,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           <section id="runner-info" aria-label={tr("infoTitle")} className="my-2 max-h-[42dvh] shrink-0 space-y-3 overflow-y-auto rounded-card border border-border bg-surface p-3 text-sm sm:p-4 scrollbar-thin">
             <div className="flex flex-wrap items-center gap-2">
               {showQuestionPosition && <StatusChip>{tr("questionPosition", { number: activeQuestionNumber })}</StatusChip>}
-              <span className="lg:hidden"><StatusChip>{tr("confirmedAnswerCount", { count: confirmedCount, total })}</StatusChip></span>
+              <span className="2xl:hidden"><StatusChip>{tr("confirmedAnswerCount", { count: confirmedCount, total })}</StatusChip></span>
               {flaggedQuestions.size > 0 && (
                 <StatusChip tone="warning">
                   <Flag className="size-3.5" aria-hidden />
@@ -1387,8 +1387,8 @@ export function SaveStatusChip({ state, label, compact = false }: { state: Displ
   const failed = state === "error" || state === "offline" || state === "conflict";
   const working = state === "saving" || state === "retrying" || state === "submitting";
   return (
-    <span role="status" aria-live="polite" title={label}>
-      <StatusChip tone={failed ? "danger" : state === "saved" || state === "submitted" ? "success" : state === "locked" ? "warning" : "neutral"} className={compact ? "max-sm:max-w-[25vw]" : undefined}>
+    <span role="status" aria-live="polite" title={label} className="shrink-0">
+      <StatusChip tone={failed ? "danger" : state === "saved" || state === "submitted" ? "success" : state === "locked" ? "warning" : "neutral"} className={compact ? "max-sm:max-w-[25vw] sm:max-w-[175px] px-2 text-xs" : undefined}>
         {working ? (
           <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
         ) : failed ? (
