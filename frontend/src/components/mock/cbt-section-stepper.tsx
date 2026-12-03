@@ -351,23 +351,26 @@ export function CbtSectionStepper({
   const iconButton = "min-h-11 min-w-11 px-2 touch-manipulation md:min-h-10 md:min-w-10";
 
   return (
-    // At least one screen tall, so the bar sits at the bottom even under a short part.
-    <div className="flex min-h-[calc(100dvh-4.5rem)] flex-col gap-3">
+    // Bounded flex column on desktop (no outer scroll); min-h on mobile so the bar sits at the bottom.
+    <div className="flex min-h-[calc(100dvh-4rem)] flex-1 flex-col gap-2 lg:h-full lg:min-h-0 lg:gap-0 lg:overflow-hidden">
       {/* The open part */}
       {activeUnit && (
-        <div className="flex-1 transition-opacity duration-200" onFocusCapture={(event) => {
-          const element = (event.target as HTMLElement).closest<HTMLElement>('[id^="q-"]');
-          if (element) setActiveQuestionId(element.id.slice(2));
-        }}>
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col transition-opacity duration-200 lg:overflow-hidden"
+          onFocusCapture={(event) => {
+            const element = (event.target as HTMLElement).closest<HTMLElement>('[id^="q-"]');
+            if (element) setActiveQuestionId(element.id.slice(2));
+          }}
+        >
           {renderGroupBlock(activeUnit.source, onReviewComplete, activePartIndex, activeUnit.groups, activeUnit.number, activeUnit.key)}
         </div>
       )}
 
-      {/* One slim bar: parts, the open part's questions and the stepper controls (two rows on phones). */}
+      {/* Persistent bottom navigation: shrink-0 on desktop bounded shell, sticky bottom on mobile. */}
       <div
         data-runner-bottom
         className={cn(
-          "sticky bottom-0 z-30 -mx-4 border-t px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur-xl sm:mx-0 sm:px-3",
+          "sticky bottom-0 z-30 -mx-4 shrink-0 border-t px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur-xl sm:mx-0 sm:px-3 lg:static lg:-mx-5 lg:px-5",
           isDtm ? "border-border-strong bg-surface" : "border-border/80 bg-surface/95",
         )}
       >

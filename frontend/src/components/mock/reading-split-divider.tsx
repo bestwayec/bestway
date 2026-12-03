@@ -84,8 +84,8 @@ export function ReadingSplitDivider({ value, onChange, containerRef, variant = "
       tabIndex={0}
       data-testid={variant === "writing" ? "writing-split-divider" : "reading-split-divider"}
       className={cn(
-        // Sticky like the two columns, so the grip stays in view (never under the question palette).
-        "group relative hidden w-3 cursor-col-resize touch-none select-none items-stretch justify-center self-start lg:sticky lg:top-24 lg:flex lg:h-[calc(100vh-9rem)]",
+        // Stretches to match the bounded split workspace on desktop (never relies on hardcoded viewport offsets).
+        "group relative hidden w-3 cursor-col-resize touch-none select-none items-stretch justify-center self-stretch lg:flex lg:h-full lg:min-h-0",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
       )}
       onPointerDown={(event) => {

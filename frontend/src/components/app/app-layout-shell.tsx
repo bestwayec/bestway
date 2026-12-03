@@ -37,10 +37,11 @@ export function AppLayoutShell({
 
   if (isExamAttempt) {
     return (
-      <div className="fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-bg">
-        {/* Same side padding as normal pages: the runner's edge-to-edge header (-mx-4)
-            relies on it, otherwise it overshoots both screen edges on phones. */}
-        <main className="h-full w-full overflow-y-auto bg-bg-subtle px-4 lg:px-5">{children}</main>
+      <div className="fixed inset-0 z-50 flex h-screen h-dvh w-full flex-col overflow-hidden bg-bg">
+        {/* Desktop active runner claims full bounded viewport height; mobile and result views scroll naturally. */}
+        <main className="min-h-0 flex-1 w-full overflow-y-auto bg-bg-subtle px-4 lg:px-5 [&:has([data-exam-shell])]:lg:overflow-hidden">
+          {children}
+        </main>
       </div>
     );
   }

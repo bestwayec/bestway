@@ -1012,8 +1012,9 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
         onRetrySubmit={() => void doSubmit(false, true)}
       />
       <div
+        data-exam-shell
         className={cn(
-          "mx-auto max-w-[1680px] transition-colors",
+          "mx-auto flex min-h-full w-full max-w-[1680px] flex-col transition-colors lg:h-full lg:min-h-0 lg:overflow-hidden",
           contrastClasses
         )}
         style={examSettings.textSize === "regular" ? undefined : { zoom: TEXT_ZOOM[examSettings.textSize] }}
@@ -1024,10 +1025,10 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
         onContextMenu={blockClipboard}
         onDragStart={blockClipboard}
       >
-        {/* Header: one 56px row. Everything else is one click away under Info. */}
+        {/* Header: one compact 52px/56px row. Everything else is one click away under Info. */}
         <header
           data-runner-header
-          className="sticky top-0 z-20 -mx-4 mb-2 flex h-14 items-center gap-1.5 border-b border-border bg-surface/95 px-3 backdrop-blur sm:gap-2 sm:px-4 lg:-mx-5 lg:px-5"
+          className="sticky top-0 z-20 -mx-4 mb-1.5 flex h-14 shrink-0 items-center gap-1.5 border-b border-border bg-surface/95 px-3 backdrop-blur sm:gap-2 sm:px-4 lg:static lg:-mx-5 lg:mb-0 lg:h-[52px] lg:px-5"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="mr-0.5 hidden shrink-0 select-none text-base font-black tracking-wider text-brand sm:inline">BESTWAY</span>
@@ -1160,8 +1161,8 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
         <VocabLookup enabled={!strict && vocabOn} />
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
 
-        {partialPractice && !isSingleSection && (section?.skill === "writing" || section?.skill === "speaking") && <p className="mb-4 text-sm text-fg-muted">{t("practiceRunnerNotice")}</p>}
-        {versioned && exam.type === "multilevel" && section && !isSingleSection && <div className="mb-4"><MultilevelSectionProgress current={section.skill} skills={partialPractice ? exam.sections.map((item) => item.skill) : undefined} complete={exam.sections.filter((item) => {
+        {partialPractice && !isSingleSection && (section?.skill === "writing" || section?.skill === "speaking") && <p className="mb-2 shrink-0 text-sm text-fg-muted">{t("practiceRunnerNotice")}</p>}
+        {versioned && exam.type === "multilevel" && section && !isSingleSection && <div className="mb-2 shrink-0"><MultilevelSectionProgress current={section.skill} skills={partialPractice ? exam.sections.map((item) => item.skill) : undefined} complete={exam.sections.filter((item) => {
           const questions = (item.groups || (item as any).parts || []).flatMap((group: any) => group?.questions || []);
           return questions.length > 0 && questions.every((question) => multilevelQuestionAnswered(question, answers, audioSet));
         }).map((item) => item.skill)} /></div>}
@@ -1171,9 +1172,9 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           {/* After the deadline every answer control is disabled in place (nothing remounts). Speaking keeps its
               controls so a finished recording can still upload within the server's grace window. */}
           <fieldset className="contents" disabled={timeUp && attempt.status === "in_progress" && section.skill !== "speaking"} data-answers-locked={timeUp || undefined}>
-          <div className="space-y-3">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 lg:gap-0 lg:overflow-hidden">
             {section.instructions && (
-              <p className="text-sm text-fg-muted">{section.instructions}</p>
+              <p className="shrink-0 truncate pt-1.5 text-xs text-fg-muted lg:text-sm" title={section.instructions}>{section.instructions}</p>
             )}
             {guidedMultilevel && (section.skill === "writing" || section.skill === "speaking") ? <GuidedMultilevelGroups
               skill={section.skill}
@@ -1254,9 +1255,11 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
                   const audioSource = taskGroups.find((group) => attempt.listeningSchedule?.[group.id])
                     ?? taskGroups.find((group) => group.hasAudio && group.id === timestamp?.groupId)
                     ?? source;
-                  return <div key={unitKey} className="space-y-3">
-                    {render({ ...audioSource, title: null, questions: [], contentHtml: null, instructions: null, imageUrl: null })}
-                    {taskGroups.map((group) => <div key={group.id}>{render(group, true)}</div>)}
+                  return <div key={unitKey} className="flex min-h-0 flex-1 flex-col gap-2 lg:my-2 lg:overflow-hidden">
+                    <div className="shrink-0">{render({ ...audioSource, title: null, questions: [], contentHtml: null, instructions: null, imageUrl: null }, true)}</div>
+                    <div className="min-h-0 flex-1 space-y-3 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin">
+                      {taskGroups.map((group) => <div key={group.id}>{render(group, true)}</div>)}
+                    </div>
                   </div>;
                 }
                 return render(source);
@@ -1494,8 +1497,10 @@ export function GuidedMultilevelGroups({
     ? safeGroups.slice(0, 2).map((candidate) => candidate.passageText || candidate.instructions).find((value) => !!value?.trim()) ?? undefined
     : undefined;
   const completed = safeGroups.flatMap((candidate, index) => (candidate?.questions || []).length > 0 && candidate.questions.every((question) => multilevelQuestionAnswered(question, answers, audioSet)) ? [index] : []);
-  return <div className="space-y-4">
-    <MultilevelTaskProgress skill={skill} current={activeTask} total={safeGroups.length} labels={labels} onSelect={selectTask} practice={practice} completed={completed} rawMaximum={practice ? safeGroups.reduce((sum, item) => sum + (item.questions[0]?.guidance?.rawMax ?? item.maxScore ?? 0), 0) : undefined} />
+  return <div className="flex min-h-0 flex-1 flex-col gap-3 lg:my-2 lg:overflow-hidden">
+    <div className="shrink-0">
+      <MultilevelTaskProgress skill={skill} current={activeTask} total={safeGroups.length} labels={labels} onSelect={selectTask} practice={practice} completed={completed} rawMaximum={practice ? safeGroups.reduce((sum, item) => sum + (item.questions[0]?.guidance?.rawMax ?? item.maxScore ?? 0), 0) : undefined} />
+    </div>
     <GroupBlock
       group={group}
       skill={skill}
@@ -1512,7 +1517,7 @@ export function GuidedMultilevelGroups({
       onToggleFlag={onToggleFlag}
       partIndex={activeTask}
     />
-    <div className="flex items-center justify-between gap-3">
+    <div className="flex shrink-0 items-center justify-between gap-3 py-1">
       <Button type="button" variant="outline" className="min-h-[44px] min-w-[100px] px-4 touch-manipulation" disabled={activeTask === 0 || sequence} onClick={() => selectTask(activeTask - 1)}>{tg("previousTask")}</Button>
       <Button type="button" variant="outline" className="min-h-[44px] min-w-[100px] px-4 touch-manipulation" disabled={activeTask === safeGroups.length - 1} onClick={() => setActiveTask(activeTask + 1)}>{tg("nextTask")}</Button>
     </div>
@@ -1667,12 +1672,21 @@ function GroupBlock({
     window.addEventListener("resize", measure);
     return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
   }, []);
+  const isBoundedSplit = !taskOnly && (isPassageSplit || isWritingSplit);
   return (
-    <Card className="p-3 sm:p-4" ref={stickyHost} style={{ "--bw-sticky-offset": `${stickyOffset}px` } as React.CSSProperties}>
-      {group.title && !taskContent && <h3 className="font-semibold text-fg">{group.title}</h3>}
+    <Card
+      className={cn(
+        taskOnly
+          ? "p-3 sm:p-4"
+          : "flex min-h-0 flex-1 flex-col p-3 sm:p-4 lg:my-2 lg:overflow-hidden",
+      )}
+      ref={stickyHost}
+      style={{ "--bw-sticky-offset": `${stickyOffset}px` } as React.CSSProperties}
+    >
+      {group.title && !taskContent && <h3 className="shrink-0 font-semibold text-fg">{group.title}</h3>}
       {hasListeningAudio && skill === "listening" ? (
-        // The recording is content (not chrome): it stays in view under the header while the questions scroll.
-        <div data-layout-content data-testid="listening-sticky-audio" ref={stickyAudio} className={cn("z-10 -mx-3 mb-3 border-b border-border bg-surface/95 px-3 py-2 backdrop-blur-xl sm:-mx-4 sm:px-4 [@media(min-height:720px)_and_(min-width:640px)]:sticky [@media(min-height:720px)_and_(min-width:640px)]:top-14", group.title ? "mt-2" : "-mt-3 rounded-t-card sm:-mt-4")}>
+        // The recording stays pinned above the scrollable questions on desktop (never clips question instructions).
+        <div data-layout-content data-testid="listening-sticky-audio" ref={stickyAudio} className={cn("z-10 -mx-3 mb-2 shrink-0 border-b border-border bg-surface/95 px-3 py-1.5 backdrop-blur-xl sm:-mx-4 sm:px-4 max-lg:[@media(min-height:720px)_and_(min-width:640px)]:sticky max-lg:[@media(min-height:720px)_and_(min-width:640px)]:top-14", group.title ? "mt-2" : "-mt-3 rounded-t-card sm:-mt-4")}>
           {group.questions[0]?.guidance && strict ? <MultilevelListening
             prepare={() => api.post<MediaPhase>(`/mock/attempts/${attemptId}/listening/${group.id}/prepare`)}
             play={() => api.post<MediaPhase>(`/mock/attempts/${attemptId}/listening/${group.id}/play`)}
@@ -1697,51 +1711,19 @@ function GroupBlock({
           <audio
             controls
             src={audioSrc}
-            className="mt-3 w-full"
+            className="mt-2 w-full shrink-0"
             preload="none"
           >
             <track kind="captions" />
           </audio>
         )
       )}
-      {skill === "listening" && !taskOnly && !hasListeningAudio && <p role="status" className="text-sm text-fg-muted">{tg("partAudioUnavailable")}</p>}
-      {practice && skill === "listening" && <div className="mt-2"><AudioScriptToggle script={practice.script} /></div>}
-      {group.imageUrl && !(skill === "reading" && taskContent) && !isMapSplit && !isWritingSplit && (
-        <div className="mt-3">
-          <GroupImage groupId={group.id} compact={skill === "speaking"} alt={group.title ? tg("pictureFor", { title: group.title }) : tg("pictureForPart")} />
-        </div>
-      )}
-      {group.instructions && !isWritingSplit && (
-        <div data-testid="group-instructions" className="mt-3 scroll-mt-[var(--bw-sticky-offset,7rem)] text-sm font-medium text-fg-muted">
-          <CbtAnnotatedText
-            text={group.instructions}
-            storageKey={`${attemptId}.${group.id}.instructions`}
-          />
-        </div>
-      )}
-      {skill === "speaking" && group.questions[0]?.guidance && (
-        <section className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-control border border-brand/20 bg-brand-subtle p-3">
-          <div>
-            {/* The part name is already the group heading when the two agree. */}
-            {multilevelTaskName(group.questions[0].guidance, tg("speakingPart")) !== group.title && (
-              <p className="font-semibold text-fg">{multilevelTaskName(group.questions[0].guidance, tg("speakingPart"))}</p>
-            )}
-            <p className="text-sm text-fg-muted">{tg("responsesCount", { count: group.questions.length })}</p>
-            {group.questions.length > 1 && <p className="mt-1 text-sm text-fg-muted">{tg("responseTiming")}: {group.questions.map((question) => question.guidance?.responseSeconds ? `${question.guidance.responseSeconds}s` : null).filter(Boolean).join(" · ")}</p>}
-          </div>
-          <MultilevelTaskMeta question={group.questions[0]} />
-        </section>
-      )}
-      {skill === "writing" && sharedWritingStimulus && (
-        <section className="mt-3 rounded-control border border-brand/20 bg-brand-subtle p-4" aria-label={tg("sharedSituation")}>
-          <p className="text-sm font-semibold text-brand-subtle-fg">{tg("sharedSituation")}</p>
-          <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-fg">{sharedWritingStimulus}</p>
-        </section>
-      )}
+      {skill === "listening" && !taskOnly && !hasListeningAudio && <p role="status" className="shrink-0 text-sm text-fg-muted">{tg("partAudioUnavailable")}</p>}
+      {practice && skill === "listening" && <div className="mt-2 shrink-0"><AudioScriptToggle script={practice.script} /></div>}
 
       {/* Mobile Tab Switcher for Reading when passage exists */}
       {tabbed && (
-        <div className="mt-3 flex rounded-control border border-border bg-bg-subtle p-1 lg:hidden" role="group" aria-label={tg("passageOrQuestions")}>
+        <div className="mt-2 flex shrink-0 rounded-control border border-border bg-bg-subtle p-1 lg:hidden" role="group" aria-label={tg("passageOrQuestions")}>
           <button
             type="button"
             aria-pressed={readingMobileTab === "passage"}
@@ -1771,13 +1753,50 @@ function GroupBlock({
         </div>
       )}
 
+      <div className={cn(
+        !taskOnly && !isBoundedSplit && "min-h-0 flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-6 scrollbar-thin",
+        isBoundedSplit && "flex min-h-0 flex-1 flex-col lg:overflow-hidden",
+      )}>
+      {group.imageUrl && !(skill === "reading" && taskContent) && !isMapSplit && !isWritingSplit && (
+        <div className="mt-2">
+          <GroupImage groupId={group.id} compact={skill === "speaking"} alt={group.title ? tg("pictureFor", { title: group.title }) : tg("pictureForPart")} />
+        </div>
+      )}
+      {group.instructions && !isWritingSplit && (
+        <div data-testid="group-instructions" className="mt-2 scroll-mt-[var(--bw-sticky-offset,7rem)] text-sm font-medium text-fg-muted">
+          <CbtAnnotatedText
+            text={group.instructions}
+            storageKey={`${attemptId}.${group.id}.instructions`}
+          />
+        </div>
+      )}
+      {skill === "speaking" && group.questions[0]?.guidance && (
+        <section className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-control border border-brand/20 bg-brand-subtle p-3">
+          <div>
+            {/* The part name is already the group heading when the two agree. */}
+            {multilevelTaskName(group.questions[0].guidance, tg("speakingPart")) !== group.title && (
+              <p className="font-semibold text-fg">{multilevelTaskName(group.questions[0].guidance, tg("speakingPart"))}</p>
+            )}
+            <p className="text-sm text-fg-muted">{tg("responsesCount", { count: group.questions.length })}</p>
+            {group.questions.length > 1 && <p className="mt-1 text-sm text-fg-muted">{tg("responseTiming")}: {group.questions.map((question) => question.guidance?.responseSeconds ? `${question.guidance.responseSeconds}s` : null).filter(Boolean).join(" · ")}</p>}
+          </div>
+          <MultilevelTaskMeta question={group.questions[0]} />
+        </section>
+      )}
+      {skill === "writing" && sharedWritingStimulus && (
+        <section className="mt-2 shrink-0 rounded-control border border-brand/20 bg-brand-subtle p-3" aria-label={tg("sharedSituation")}>
+          <p className="text-sm font-semibold text-brand-subtle-fg">{tg("sharedSituation")}</p>
+          <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-fg">{sharedWritingStimulus}</p>
+        </section>
+      )}
+
       <div
         ref={splitRef}
         className={cn(
-          "mt-3",
+          isBoundedSplit ? "mt-2 min-h-0 flex-1" : "mt-2",
           isPassageSplit || isWritingSplit
-            ? "lg:grid lg:grid-cols-[minmax(0,var(--reading-passage))_auto_minmax(0,var(--reading-questions))] lg:gap-3 lg:items-start"
-            : isMapSplit && !hasGappedContent && "lg:grid lg:grid-cols-2 lg:gap-6 lg:items-start",
+            ? "lg:grid lg:h-full lg:grid-cols-[minmax(280px,var(--reading-passage))_auto_minmax(320px,var(--reading-questions))] lg:items-stretch lg:gap-2 lg:overflow-hidden"
+            : isMapSplit && !hasGappedContent && "lg:grid lg:grid-cols-2 lg:items-start lg:gap-6",
         )}
         style={isPassageSplit
           ? ({ "--reading-passage": `${readingSplit}fr`, "--reading-questions": `${100 - readingSplit}fr` } as React.CSSProperties)
@@ -1788,8 +1807,8 @@ function GroupBlock({
         {isMapSplit && (
           // Sticky only beside the questions on wide screens; on phones a sticky
           // map would cover the questions it belongs to.
-          <div className="mb-3 rounded-xl border border-border bg-bg-subtle/50 p-3 shadow-inner flex flex-col items-center justify-center lg:mb-0 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto">
-            <p className="text-xs font-semibold text-fg-muted mb-2 uppercase tracking-wider">
+          <div className="mb-3 flex flex-col items-center justify-center rounded-xl border border-border bg-bg-subtle/50 p-3 shadow-inner lg:sticky lg:top-0 lg:mb-0 lg:max-h-full lg:overflow-y-auto">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-fg-muted">
               {group.title || tg("map")}
             </p>
             <GroupImage groupId={group.id} alt={group.title ? tg("mapFor", { title: group.title }) : tg("mapForPart")} />
@@ -1798,7 +1817,7 @@ function GroupBlock({
         {isWritingSplit && (
           <div
             data-testid="writing-task-panel"
-            className={cn("mb-4 space-y-3 rounded-card border border-border bg-surface p-4 sm:p-5 lg:sticky lg:top-16 lg:mb-0 lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto lg:overscroll-contain lg:rounded-none lg:border-0 lg:bg-transparent lg:py-1 lg:pl-1 lg:pr-4", !(group.imageUrl || group.instructions || hasPassage) && "hidden lg:block")}
+            className={cn("mb-4 space-y-3 rounded-card border border-border bg-surface p-4 sm:p-5 lg:mb-0 lg:h-full lg:min-h-0 lg:min-w-0 lg:overflow-y-auto lg:overscroll-contain lg:rounded-none lg:border-0 lg:bg-transparent lg:py-1 lg:pl-1 lg:pr-3 lg:pb-8 scrollbar-thin", !(group.imageUrl || group.instructions || hasPassage) && "hidden lg:block")}
             // The task scrolls on its own beside the answer: keyboard users can focus and scroll it.
             tabIndex={0}
             role="region"
@@ -1811,14 +1830,14 @@ function GroupBlock({
               </div>
             )}
             {hasPassage && (
-              <div className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[17px] sm:leading-[1.75]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
+              <div className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
                 <CbtAnnotatedText text={group.passageText ?? ""} storageKey={`${attemptId}.${group.id}.passage`} />
               </div>
             )}
             {/* Wide screens: the prompt sits with the task (phones keep it with the answer, below). */}
             <div className="hidden space-y-3 lg:block">
               {(group?.questions || []).map((q) => (
-                <div key={q.id} className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[17px] sm:leading-[1.75]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
+                <div key={q.id} className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
                   {q.prompt}
                 </div>
               ))}
@@ -1830,9 +1849,9 @@ function GroupBlock({
           <div
             ref={passageRef}
             className={cn(
-              "whitespace-pre-line rounded-card border border-border bg-surface p-5 text-base leading-relaxed text-fg max-w-[70ch] sm:text-[17px] sm:leading-[1.75] lg:max-w-none lg:rounded-none lg:border-0 lg:bg-transparent lg:py-1 lg:pl-1 lg:pr-4",
-              "lg:block lg:sticky lg:top-16 lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto lg:overscroll-contain",
-              readingMobileTab === "passage" ? "block mb-4 max-h-[70vh] overflow-y-auto" : "hidden"
+              "whitespace-pre-line rounded-card border border-border bg-surface p-4 font-normal text-base leading-relaxed text-fg max-w-[70ch] sm:text-[16px] sm:leading-[1.72] lg:max-w-none lg:rounded-none lg:border-0 lg:bg-transparent lg:py-1 lg:pl-1 lg:pr-4 lg:pb-8 scrollbar-thin",
+              "lg:block lg:h-full lg:min-h-0 lg:min-w-0 lg:overflow-y-auto lg:overscroll-contain",
+              readingMobileTab === "passage" ? "mb-4 block" : "hidden"
             )}
             // The passage scrolls on its own: keyboard users can focus and scroll it.
             tabIndex={0}
@@ -1841,24 +1860,24 @@ function GroupBlock({
             aria-label={tg("passageRegion")}
           >
             {group.title && (
-              <h2 className="mb-3 text-lg sm:text-xl font-bold tracking-tight text-fg border-b border-border/60 pb-2">
+              <h2 className="mb-3 border-b border-border/60 pb-2 text-lg font-semibold tracking-tight text-fg sm:text-xl">
                 {group.title}
               </h2>
             )}
             {taskContent && group.imageUrl && <GroupImage groupId={group.id} alt={group.title ?? tg("pictureForPart")} />}
-            <div className="font-serif leading-relaxed text-fg/95">
+            <div className="max-w-[68ch] font-normal leading-[1.72] text-fg/95">
               <CbtAnnotatedText
                 text={group.passageText ?? ""}
                 storageKey={`${attemptId}.${group.id}.passage`}
               />
             </div>
-            <div className="mt-4 pt-3 border-t border-border/60 lg:hidden text-center">
+            <div className="mt-4 border-t border-border/60 pt-3 text-center lg:hidden">
               <Button
                 type="button"
                 size="sm"
-                className="w-full bg-brand text-bg font-semibold touch-manipulation"
+                className="w-full bg-brand font-semibold text-bg touch-manipulation"
                 aria-pressed={readingMobileTab === "questions"}
-            onClick={() => setReadingMobileTab("questions")}
+                onClick={() => setReadingMobileTab("questions")}
               >
                 {tg("goToQuestions")} →
               </Button>
@@ -1867,9 +1886,9 @@ function GroupBlock({
         )}
         {isPassageSplit && <ReadingSplitDivider value={readingSplit} onChange={setReadingSplit} containerRef={splitRef} />}
         {taskContent ? <div ref={questionsRef} data-testid="reading-task-groups" className={cn(
-          "min-w-0 space-y-3 lg:sticky lg:top-16 lg:block lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto lg:overscroll-contain",
+          "min-h-0 min-w-0 space-y-3 lg:block lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin",
           tabbed && readingMobileTab === "passage" && "hidden",
-        )}>{taskContent}</div> : <div className="min-w-0 space-y-4">
+        )}>{taskContent}</div> : <div className={cn("min-h-0 min-w-0", isWritingSplit ? "flex flex-col lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pl-2 lg:pr-1 scrollbar-thin" : "space-y-4")}>
         {hasGappedContent && (
           <div className="overflow-x-auto rounded-field border border-border bg-surface p-3 sm:p-4">
             {practice && (skill === "listening" || skill === "reading") && (
@@ -1912,20 +1931,21 @@ function GroupBlock({
         )}
           <div
             className={cn(
-              "space-y-4",
+              isWritingSplit ? "flex min-h-0 flex-1 flex-col" : "space-y-3",
               "lg:block",
-              isPassageSplit && "lg:sticky lg:top-16 lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1",
-              isMapSplit && "lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto lg:pl-2 lg:pr-1",
+              isWritingSplit && "lg:flex lg:h-full lg:min-h-0 lg:flex-col",
+              isPassageSplit && "lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin",
+              isMapSplit && "lg:pl-2 lg:pr-1",
               tabbed ? (readingMobileTab === "questions" ? "block" : "hidden") : "block"
             )}
           >
             {tabbed && (
-              <div className="mb-2 flex items-center justify-between pb-2 border-b border-border/60 lg:hidden">
+              <div className="mb-2 flex items-center justify-between border-b border-border/60 pb-2 lg:hidden">
                 <span className="text-xs font-medium text-fg-muted">{tg("questionCount", { count: (group?.questions || []).length })}</span>
                 <button
                   type="button"
                   aria-pressed={readingMobileTab === "passage"}
-            onClick={() => setReadingMobileTab("passage")}
+                  onClick={() => setReadingMobileTab("passage")}
                   className="text-xs font-semibold text-brand underline underline-offset-4 touch-manipulation"
                 >
                   ← {tg("backToPassage")}
@@ -1934,7 +1954,7 @@ function GroupBlock({
             )}
             <MatchingOptionBank options={matchingBank} />
             {group.questions.filter((q) => !gapNumbers.has(q.number)).map((q) => (
-              <div key={q.id} id={`q-${q.id}`} data-q-row className="scroll-mt-[var(--bw-sticky-offset,7rem)] [&:has([data-compact-question])]:-my-1.5 [&:has([data-compact-question])]:border-b [&:has([data-compact-question])]:border-border/60" {...(isWritingSplit ? { "data-testid": "writing-answer-panel" } : {})}>
+              <div key={q.id} id={`q-${q.id}`} data-q-row className={cn("scroll-mt-[var(--bw-sticky-offset,7rem)] [&:has([data-compact-question])]:-my-1.5 [&:has([data-compact-question])]:border-b [&:has([data-compact-question])]:border-border/60", isWritingSplit && "flex min-h-0 flex-1 flex-col")} {...(isWritingSplit ? { "data-testid": "writing-answer-panel" } : {})}>
                 <QuestionInput
                   key={q.id}
                   question={q}
@@ -1960,6 +1980,7 @@ function GroupBlock({
             ))}
           </div>
         </div>}
+      </div>
       </div>
     </Card>
   );
@@ -2017,9 +2038,9 @@ export function EssayQuestionEditor({
   const [localDraft, setLocalDraft] = React.useState<string | null>(browserDraft);
 
   return (
-    <div className="space-y-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       {browserDraft !== null && browserDraft !== value && dismissedDraftKey !== draftKey && (
-        <details className="rounded-xl border border-warning-border bg-warning-bg p-3 text-sm text-fg">
+        <details className="shrink-0 rounded-xl border border-warning-border bg-warning-bg p-3 text-sm text-fg">
           <summary className="cursor-pointer font-semibold">{tx("writingDraftFound")}</summary>
           <p className="mt-2 text-fg-muted">{tx("writingDraftExplanation")}</p>
           <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface p-2 font-sans">{browserDraft.trim() ? browserDraft : tx("writingDraftEmpty")}</pre>
@@ -2027,7 +2048,7 @@ export function EssayQuestionEditor({
         </details>
       )}
       {q.guidance && multilevelSkill === "writing" ? (
-        <div className="space-y-2">
+        <div className="shrink-0 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             {multilevelTaskName(q.guidance, `Task ${q.number}`) === groupTitle
               ? <span />
@@ -2036,17 +2057,17 @@ export function EssayQuestionEditor({
           </div>
           <p className={cn("whitespace-pre-line text-sm text-fg", promptInTaskPanel && "lg:hidden")}>{q.prompt}</p>
         </div>
-      ) : header}
+      ) : <div className="shrink-0">{header}</div>}
 
       {/* Writing input mode switcher: typing vs handwritten paper upload */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1 rounded-control border border-border bg-bg-subtle p-1" role="group" aria-label={tx("writingModeLabel")}>
           <button
             type="button"
             aria-pressed={writingMode === "type"}
             onClick={() => setWritingMode("type")}
             className={cn(
-              "flex min-h-9 items-center gap-1.5 rounded-field px-3 text-sm font-medium transition-colors duration-fast",
+              "flex min-h-8 items-center gap-1.5 rounded-field px-2.5 text-sm font-medium transition-colors duration-fast",
               writingMode === "type"
                 ? "bg-surface text-fg shadow-e1"
                 : "text-fg-muted hover:text-fg"
@@ -2059,7 +2080,7 @@ export function EssayQuestionEditor({
             aria-pressed={writingMode === "image"}
             onClick={() => setWritingMode("image")}
             className={cn(
-              "flex min-h-9 items-center gap-1.5 rounded-field px-3 text-sm font-medium transition-colors duration-fast",
+              "flex min-h-8 items-center gap-1.5 rounded-field px-2.5 text-sm font-medium transition-colors duration-fast",
               writingMode === "image"
                 ? "bg-surface text-fg shadow-e1"
                 : "text-fg-muted hover:text-fg"
@@ -2076,7 +2097,7 @@ export function EssayQuestionEditor({
       </div>
 
       {writingMode === "image" ? (
-        <div className="space-y-3">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
           <WritingImageOcr
             attemptId={attemptId}
             questionId={q.id}
@@ -2113,7 +2134,7 @@ export function EssayQuestionEditor({
           <Textarea
             value={value}
             onChange={(e) => handleWritingChange(e.target.value)}
-            className="min-h-72 resize-y font-sans text-base leading-relaxed touch-manipulation focus-visible:border-brand sm:text-[17px] lg:min-h-[max(18rem,calc(100dvh-26rem))]"
+            className="min-h-60 flex-1 resize-y font-sans text-base leading-relaxed touch-manipulation focus-visible:border-brand sm:text-[16px] lg:min-h-[12rem] lg:resize-none"
             aria-label={tx("writingResponseLabel", { number: q.displayNumber ?? q.number })}
             placeholder={tx("writingPlaceholder")}
             spellCheck={false}
@@ -2122,7 +2143,7 @@ export function EssayQuestionEditor({
             autoComplete="off"
             {...{ [WRITING_AREA_ATTRIBUTE]: "" }}
           />
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+          <div className="shrink-0 pt-0.5 text-xs">
             <WritingResponseGuide value={value} minimum={minWords} maximum={q.guidance?.wordMax} taskKey={`${attemptId}:${q.id}`} suggestedMinutes={suggestedWritingMinutes(q.type)} />
           </div>
         </>
