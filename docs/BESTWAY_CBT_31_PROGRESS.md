@@ -2,8 +2,8 @@
 
 - **Branch**: `fix/bestway-cbt-3.1-layout`
 - **Base `origin/main` SHA**: `3d7ad7671a9d9991ffd20affe98b98709598e296`
-- **Current Phase**: Phase 4 — Professional Writing Workspace 3.1 (completed)
-- **Latest pushed checkpoint**: Phase 3 (`ea66aad`)
+- **Current Phase**: Phase 5 — Listening and Speaking Workspace Refinement (completed)
+- **Latest pushed checkpoint**: Phase 4 (`a2c1aa5`)
 
 ## Confirmed Root Causes (Measured at 1366×768 Before Repair)
 
@@ -28,6 +28,7 @@
 - [x] **Phase 2 — Smart Bottom Question Navigation 3.1**: Skill-specific labels (`Passage 1–3`, `Part 1–4`, `Task 1–2` / `1-topshiriq`, `2-topshiriq`), compact `30px` desktop question buttons, removed duplicate desktop submit/next CTA from bottom bar, single-row `xl+` bar & clean 2-row `md..lg` wrap so Passage 3 Q39 and Q40 stay simultaneously visible at `1366×768` and `1024×768`, non-color state marks, independent answered/flagged/pending states, unit tests passing (107/107).
 - [x] **Phase 3 — Professional Reading Workspace 3.1**: Normal-weight readable passage typography (`font-normal`, `max-w-[68ch]`, `leading-[1.72]`), bounded independent passage & question scrolling with full-height `ReadingSplitDivider`, compact horizontal pill radio groups for `TRUE/FALSE/NOT GIVEN` and `YES/NO/NOT GIVEN` preserving exact scoring values, tightened choice/matching cards while preserving inline gap inputs and annotations (`objective-question-input.spec.ts` passing).
 - [x] **Phase 4 — Professional Writing Workspace 3.1**: Consistent `Task 1` / `Task 2` labels in footer, editor header, and preview; upgraded `GroupImage` with non-overlapping figure toolbar, uncropped full-aspect-ratio chart rendering, and accessible zoom/pan lightbox (`100%–300%`, keyboard `+`/`-`/`0`/`Escape`, drag pan); deduplicated Writing instructions/prompt (`distinctWritingTaskContent`), backend `sanitize_student_task_text` stripping internal authoring/publishing reminders for students only (`test_student_task_sanitization.py` passing), compact 2-row `WritingResponseGuide` stats bar staying visible at `1366×768` (121/121 frontend + 2/2 backend tests passing).
+- [x] **Phase 5 — Listening and Speaking Workspace Refinement**: Compact pinned Listening audio bar (`listening-engine.tsx`) sitting above scrollable questions so instructions are never clipped behind audio controls; bounded scrollable Speaking cue card region keeping native `SpeakingRecorder` and `MultilevelRecorder` controls always accessible while preserving all playback restrictions, 8 Multilevel Speaking positions, and upload receipts (50/50 tests passing).
 
 ## Screenshots
 
@@ -35,7 +36,6 @@
 
 ## Remaining Phases
 
-- [ ] Phase 5 — Listening and Speaking Workspace Refinement
 - [ ] Phase 6 — Header, Fullscreen Warning and Submission UX
 - [ ] Phase 7 — Real Browser Visual QA and Regression (8 viewports, light/dark, EN/UZ, zoom, Multilevel, after screenshots)
 - [ ] Phase 8 — Final Regression, GitHub Delivery and Manual Merge Readiness

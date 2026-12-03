@@ -2241,12 +2241,16 @@ function QuestionInput({
 
   if (q.type === "speaking_task") {
     return (
-      <div className="space-y-2">
-        {header}
-        {q.guidance ? <MultilevelRecorder attemptId={attemptId} questionId={q.id} timed={timed} initialHasAudio={hasAudio} initialAudioDurationMs={audioDurationMs} responseSeconds={q.guidance.responseSeconds} prompt={q.prompt}
-          startPhase={() => api.post<MediaPhase>(`/mock/attempts/${attemptId}/speaking/${q.id}/start`)}
-          upload={async (blob) => { const form = new FormData(); form.append('audio', blob, recordingFileName(blob)); return api.post(`/mock/attempts/${attemptId}/speaking/${q.id}`, form); }}
-        /> : <SpeakingRecorder attemptId={attemptId} questionId={q.id} initialHasAudio={hasAudio} prompt={q.prompt} />}
+      <div className="space-y-3" data-testid="speaking-workspace">
+        <div className="max-h-[38dvh] overflow-y-auto rounded-card border border-border bg-surface p-3.5 sm:p-4 scrollbar-thin" data-testid="speaking-cue-card">
+          {header}
+        </div>
+        <div className="shrink-0" data-testid="speaking-controls">
+          {q.guidance ? <MultilevelRecorder attemptId={attemptId} questionId={q.id} timed={timed} initialHasAudio={hasAudio} initialAudioDurationMs={audioDurationMs} responseSeconds={q.guidance.responseSeconds} prompt={q.prompt}
+            startPhase={() => api.post<MediaPhase>(`/mock/attempts/${attemptId}/speaking/${q.id}/start`)}
+            upload={async (blob) => { const form = new FormData(); form.append('audio', blob, recordingFileName(blob)); return api.post(`/mock/attempts/${attemptId}/speaking/${q.id}`, form); }}
+          /> : <SpeakingRecorder attemptId={attemptId} questionId={q.id} initialHasAudio={hasAudio} prompt={q.prompt} />}
+        </div>
       </div>
     );
   }
