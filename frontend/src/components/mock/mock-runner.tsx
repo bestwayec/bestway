@@ -75,7 +75,7 @@ import {
 } from "./cbt-annotated-text";
 import { SubmitConfirmModal } from "./submit-confirm-modal";
 import { AdvanceConfirmModal } from "./advance-confirm-modal";
-import { clipboardDecision, countWords, suggestedWritingMinutes, WRITING_AREA_ATTRIBUTE } from "@/lib/writing-rules";
+import { clipboardDecision, countWords, distinctWritingTaskContent, suggestedWritingMinutes, WRITING_AREA_ATTRIBUTE } from "@/lib/writing-rules";
 import { ExamToolbar, type ExamToolbarHandle } from "./exam-toolbar";
 import { examSettingsClasses, DEFAULT_EXAM_SETTINGS, EXAM_VOLUME_EVENT, loadExamSettings, saveExamSettings, TEXT_ZOOM, timerAlert, timerTone, type ExamSettings } from "@/lib/exam-settings";
 import { readLocal, resolveOnOpen, toDocument, touchLocal } from "@/lib/exam-workspace";
@@ -1814,19 +1814,24 @@ function GroupBlock({
             <GroupImage groupId={group.id} alt={group.title ? tg("mapFor", { title: group.title }) : tg("mapForPart")} />
           </div>
         )}
-        {isWritingSplit && (
+        {isWritingSplit && (() => {
+          const singleQuestion = (group?.questions || []).length === 1 ? group.questions[0] : null;
+          const deduped = singleQuestion
+            ? distinctWritingTaskContent(group.instructions, singleQuestion.prompt)
+            : { instructions: group.instructions ?? null, prompt: null };
+          return (
           <div
             data-testid="writing-task-panel"
-            className={cn("mb-4 space-y-3 rounded-card border border-border bg-surface p-4 sm:p-5 lg:mb-0 lg:h-full lg:min-h-0 lg:min-w-0 lg:overflow-y-auto lg:overscroll-contain lg:rounded-none lg:border-0 lg:bg-transparent lg:py-1 lg:pl-1 lg:pr-3 lg:pb-8 scrollbar-thin", !(group.imageUrl || group.instructions || hasPassage) && "hidden lg:block")}
+            className={cn("mb-4 space-y-3 rounded-card border border-border bg-surface p-4 sm:p-5 lg:mb-0 lg:h-full lg:min-h-0 lg:min-w-0 lg:overflow-y-auto lg:overscroll-contain lg:rounded-none lg:border-0 lg:bg-transparent lg:py-1 lg:pl-1 lg:pr-3 lg:pb-8 scrollbar-thin", !(group.imageUrl || group.instructions || hasPassage || (group?.questions || []).some((q) => q.prompt?.trim())) && "hidden lg:block")}
             // The task scrolls on its own beside the answer: keyboard users can focus and scroll it.
             tabIndex={0}
             role="region"
             aria-label={tg("writingTaskRegion")}
           >
-            {group.imageUrl && <GroupImage groupId={group.id} alt={group.title ? tg("pictureFor", { title: group.title }) : tg("pictureForPart")} />}
-            {group.instructions && (
-              <div className="text-sm font-medium text-fg-muted">
-                <CbtAnnotatedText text={group.instructions} storageKey={`${attemptId}.${group.id}.instructions`} />
+            {group.imageUrl && <GroupImage groupId={group.id} uncropped alt={group.title ? tg("pictureFor", { title: group.title }) : tg("pictureForPart")} />}
+            {deduped.instructions && (
+              <div className="text-sm font-medium leading-relaxed text-fg-muted">
+                <CbtAnnotatedText text={deduped.instructions} storageKey={`${attemptId}.${group.id}.instructions`} />
               </div>
             )}
             {hasPassage && (
@@ -1836,14 +1841,21 @@ function GroupBlock({
             )}
             {/* Wide screens: the prompt sits with the task (phones keep it with the answer, below). */}
             <div className="hidden space-y-3 lg:block">
-              {(group?.questions || []).map((q) => (
+              {singleQuestion ? (
+                deduped.prompt ? (
+                  <div key={singleQuestion.id} className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
+                    {deduped.prompt}
+                  </div>
+                ) : null
+              ) : (group?.questions || []).map((q) => (
                 <div key={q.id} className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
                   {q.prompt}
                 </div>
               ))}
             </div>
           </div>
-        )}
+          );
+        })()}
         {isWritingSplit && <ReadingSplitDivider variant="writing" value={writingSplit} onChange={setWritingSplit} containerRef={splitRef} />}
         {isPassageSplit && (
           <div
@@ -2207,13 +2219,22 @@ function QuestionInput({
     </button>
   ) : null;
 
+  const ts = useTranslations("mock.stepper");
+  const writingTaskHeading = ESSAY.has(q.type)
+    ? ts("taskN", { n: q.type === "essay_task2" ? 2 : q.displayNumber ?? q.number })
+    : null;
+
   const header = (
-    <div className="flex items-start gap-3">
+    <div className="flex items-start gap-2.5">
       <span className="grid size-7 shrink-0 place-items-center rounded-field border border-border-strong bg-bg-subtle text-sm font-bold text-fg tabular-nums">
         {q.displayNumber ?? q.number}
       </span>
       <p className={cn("min-w-0 flex-1 whitespace-pre-line pt-0.5 text-base leading-relaxed text-fg", promptInTaskPanel && "lg:hidden")}>{q.prompt}</p>
-      {promptInTaskPanel && <span className="hidden flex-1 lg:block" />}
+      {promptInTaskPanel && (
+        <span className="hidden min-w-0 flex-1 items-center gap-2 pt-0.5 text-sm font-semibold text-fg lg:flex">
+          <span className="truncate">{writingTaskHeading ?? groupTitle}</span>
+        </span>
+      )}
       {flagButton}
     </div>
   );

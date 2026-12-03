@@ -429,9 +429,11 @@ export function WritingTaskEditor({
           <h4 className="mt-1 text-base font-black tracking-wide text-fg">
             WRITING {meta.label.toUpperCase()}
           </h4>
-          <p className="mt-1 text-[13px] text-fg-muted">{meta.time}</p>
+          {!instructions.toLowerCase().includes("minutes") && (
+            <p className="mt-1 text-[13px] text-fg-muted">{meta.time}</p>
+          )}
           {(instructions.trim() || passageText.trim()) && (
-            <p className="mt-1.5 rounded-field bg-info/10 px-2.5 py-1.5 text-[13px] text-fg ring-1 ring-info/20">
+            <p className="mt-1.5 whitespace-pre-line rounded-field bg-info/10 px-2.5 py-1.5 text-[13px] text-fg ring-1 ring-info/20">
               {[instructions.trim(), passageText.trim()].filter(Boolean).join("\n\n")}
             </p>
           )}
@@ -440,7 +442,7 @@ export function WritingTaskEditor({
             <img
               src={localImageUrl ?? serverImage}
               alt=""
-              className="mt-2 max-h-56 rounded-field border border-border"
+              className="mt-2 h-auto max-h-72 w-auto max-w-full rounded-field border border-border object-contain"
             />
           )}
           <div className="mt-3">

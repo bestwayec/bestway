@@ -66,27 +66,31 @@ export function WritingResponseGuide({ value, minimum = 0, maximum, taskKey = nu
     ? minimum === maximum ? `~${minimum}` : `${minimum}–${maximum}`
     : hasTarget ? `${minimum}+` : null;
   const remaining = Math.max(0, minimum - words);
-  return <div className="space-y-2 rounded-control border border-border bg-bg-subtle p-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="inline-flex items-center gap-1.5 text-sm font-medium text-fg">
-        {reached ? <CheckCircle2 className="size-4 text-success" /> : <PenLine className="size-4 text-brand" />}
-        <span className="tabular-nums">{t("wordCount", { count: words })}</span>
-      </p>
-      {target && <span className={cn("text-xs tabular-nums", overTarget ? "text-warning" : "text-fg-muted")}>{t("wordTarget", { target })}</span>}
-    </div>
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-muted" data-testid="writing-stats">
-      <span className="inline-flex items-center gap-1 tabular-nums"><Pilcrow className="size-3.5" aria-hidden />{t("paragraphCount", { count: paragraphs })}</span>
-      {taskKey && (
-        <span className={cn("inline-flex items-center gap-1 tabular-nums", suggestedMinutes != null && minutes > suggestedMinutes && "text-warning")}>
-          <Clock className="size-3.5" aria-hidden />
-          {suggestedMinutes != null ? t("timeOnTaskOf", { minutes, suggested: suggestedMinutes }) : t("timeOnTask", { minutes })}
-        </span>
-      )}
+  return <div className="space-y-1.5 rounded-control border border-border bg-bg-subtle px-3 py-2">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+        <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-fg">
+          {reached ? <CheckCircle2 className="size-4 text-success" /> : <PenLine className="size-4 text-brand" />}
+          <span className="tabular-nums">{t("wordCount", { count: words })}</span>
+        </p>
+        {target && <span className={cn("text-xs tabular-nums", overTarget ? "text-warning" : "text-fg-muted")}>{t("wordTarget", { target })}</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted" data-testid="writing-stats">
+        <span className="inline-flex items-center gap-1 tabular-nums"><Pilcrow className="size-3.5" aria-hidden />{t("paragraphCount", { count: paragraphs })}</span>
+        {taskKey && (
+          <span className={cn("inline-flex items-center gap-1 tabular-nums", suggestedMinutes != null && minutes > suggestedMinutes && "text-warning")}>
+            <Clock className="size-3.5" aria-hidden />
+            {suggestedMinutes != null ? t("timeOnTaskOf", { minutes, suggested: suggestedMinutes }) : t("timeOnTask", { minutes })}
+          </span>
+        )}
+      </div>
     </div>
     {hasTarget && <progress aria-label={t("wordTargetProgress")} value={Math.min(words, minimum)} max={minimum} className="block h-1.5 w-full overflow-hidden rounded-full accent-brand [&::-webkit-progress-bar]:bg-border [&::-webkit-progress-value]:bg-brand [&::-moz-progress-bar]:bg-brand" />}
-    <p className={cn("text-xs", overTarget ? "text-warning" : reached ? "text-success" : "text-fg-muted")}>
-      {overTarget ? t("aboveTarget") : reached ? t("targetReached") : hasTarget && words > 0 ? t("wordsRemaining", { count: remaining }) : t("writingStartHint")}
-    </p>
-    <p className="text-xs text-fg-subtle">{t("writingReviewHint")}</p>
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs">
+      <p className={cn(overTarget ? "text-warning" : reached ? "text-success" : "text-fg-muted")}>
+        {overTarget ? t("aboveTarget") : reached ? t("targetReached") : hasTarget && words > 0 ? t("wordsRemaining", { count: remaining }) : t("writingStartHint")}
+      </p>
+      <p className="hidden text-fg-subtle xl:block">{t("writingReviewHint")}</p>
+    </div>
   </div>;
 }
