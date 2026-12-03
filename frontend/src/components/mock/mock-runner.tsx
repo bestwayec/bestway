@@ -638,7 +638,11 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   // Native-feeling tap feedback on answer options and buttons (touch devices only).
   React.useEffect(() => installHaptics(), []);
 
-  // Timer (faqat vaqtli rejim; full-test da umumiy deadline)
+  // Timer (faqat vaqtli rejim; standard IELTS Speaking has no mandatory overall timer unless capped by classroom overallDeadlineAt)
+  const isUntimedIeltsSpeaking =
+    attempt.currentSkill === "speaking" &&
+    !attempt.sectionDeadlines?.speaking &&
+    exam?.type !== "multilevel";
   const sectionScopedDeadline = Boolean(
     (isSingleSection && targetSkill && attempt.sectionDeadlines?.[targetSkill]) ||
     (isFullTest && attempt.currentSkill && attempt.sectionDeadlines?.[attempt.currentSkill]),
@@ -648,6 +652,8 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     // Full test (Multilevel and IELTS): the server's deadline of the current section.
     : isFullTest && attempt.currentSkill && attempt.sectionDeadlines?.[attempt.currentSkill]
     ? attempt.sectionDeadlines[attempt.currentSkill]
+    : isUntimedIeltsSpeaking
+    ? attempt.overallDeadlineAt ?? null
     : attempt.overallDeadlineAt ?? attempt.deadlineAt;
   const overallDeadline = attempt.overallDeadlineAt ? Date.parse(attempt.overallDeadlineAt) : Infinity;
   const deadline = deadlineTs ? Math.min(Date.parse(deadlineTs), overallDeadline) : null;

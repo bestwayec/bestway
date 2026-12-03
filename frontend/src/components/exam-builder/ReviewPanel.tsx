@@ -139,6 +139,7 @@ function serverProblemTitle(key: string): string {
     total_questions: "The exam has no questions.",
     listening_audio: "Listening audio is incomplete.",
     listening_parts: "Listening parts are incomplete.",
+    listening_duration_fit: "Listening audio exceeds configured duration.",
     reading_passage: "Reading passage text is incomplete.",
     writing_tasks: "Writing tasks are incomplete.",
     writing_content: "Writing content is incomplete.",
@@ -188,7 +189,7 @@ function readinessFixTarget(
     }
     return sectionOf("listening") ?? { kind: "overview" };
   }
-  if (key === "listening_parts") return sectionOf("listening") ?? { kind: "overview" };
+  if (key === "listening_parts" || key === "listening_duration_fit") return sectionOf("listening") ?? { kind: "overview" };
   if (key === "writing_tasks") return sectionOf("writing") ?? { kind: "overview" };
   if (key === "answer_keys") {
     return (
