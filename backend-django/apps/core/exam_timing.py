@@ -93,10 +93,9 @@ def section_duration_seconds(skill: str, section: dict | None, exam_type: str | 
         minutes = section.get("duration_minutes")
 
     if skill == "speaking":
-        # Standard IELTS Speaking has no mandatory overall section timer.
-        # Honor an explicit positive custom duration only when intentionally configured.
-        if isinstance(minutes, int) and minutes > 0:
-            return minutes * 60
+        # Standard IELTS Speaking has no mandatory overall section timer (task-level recording limits
+        # and fixed classroom close caps via overall_deadline_at still apply). Legacy seeded IELTS
+        # exams with duration_minutes=15 must not emit an artificial overall Speaking countdown.
         return None
 
     if skill == "listening":
@@ -125,7 +124,7 @@ def section_display_minutes(exam_type: str | None, section: dict) -> int | None:
         minutes = section.get("duration_minutes")
 
     if skill == "speaking":
-        return minutes if isinstance(minutes, int) and minutes > 0 else None
+        return None
 
     if skill == "listening":
         if isinstance(minutes, int) and minutes > 0:

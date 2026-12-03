@@ -823,7 +823,11 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   }, [activeQuestionIds, advanceMutateAsync, attempt.currentSkill, attempt.sections, refreshAttempt, savePending, tr]);
 
   React.useEffect(() => {
-    if (!deadline) return;
+    if (!deadline) {
+      setRemaining(null);
+      return;
+    }
+    setRemaining(deadline - Date.now() - serverOffset);
     let nextRetry = 0;
     // One tick a second updates the clock and the server time together (one render, not two).
     const id = setInterval(() => {
@@ -1700,21 +1704,23 @@ function GroupBlock({
     const attach = (panelKey: string, panel: HTMLDivElement | null) => {
       if (!panel || !panel.getClientRects().length) return undefined;
       const saved = readPanelScroll(attemptId, contentVersion, panelKey);
+      let lastTop = saved ?? 0;
       if (saved != null && saved > 0) {
         panel.scrollTop = saved;
       }
       let rafId = 0;
       const onScroll = () => {
+        lastTop = panel.scrollTop;
         if (rafId) return;
         rafId = requestAnimationFrame(() => {
           rafId = 0;
-          savePanelScroll(attemptId, contentVersion, panelKey, panel.scrollTop);
+          savePanelScroll(attemptId, contentVersion, panelKey, lastTop);
         });
       };
       panel.addEventListener("scroll", onScroll, { passive: true });
       return () => {
         if (rafId) cancelAnimationFrame(rafId);
-        savePanelScroll(attemptId, contentVersion, panelKey, panel.scrollTop);
+        savePanelScroll(attemptId, contentVersion, panelKey, lastTop);
         panel.removeEventListener("scroll", onScroll);
       };
     };

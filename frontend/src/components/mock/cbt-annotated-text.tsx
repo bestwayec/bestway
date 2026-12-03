@@ -291,8 +291,9 @@ function buildParagraphSegments(
       const resolved = resolveRangeInParagraph(para, paraStart, n.start, n.end, n.quote);
       if (resolved) {
         for (let i = resolved[0]; i < resolved[1]; i++) noteIdx[i] = idx;
-        return;
       }
+      // Offset-anchored notes belong exclusively to their exact range; never fall back to quote matching in other paragraphs.
+      return;
     }
     if (!n.quote || n.quote.length < 2) return;
     const at = para.indexOf(n.quote);
@@ -529,9 +530,10 @@ export function CbtAnnotatedText({
     [storageKey],
   );
 
-  // Dismiss floating toolbar on outside pointer interaction or scroll
+  // Dismiss floating toolbar on outside pointer interaction or scroll of its owning ancestor container
   React.useEffect(() => {
     if (!menu) return;
+    const openedAt = Date.now();
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (toolbarRef.current?.contains(target)) return;
@@ -542,7 +544,16 @@ export function CbtAnnotatedText({
       setNoteDraftOpen(false);
       setConfirmClearAll(false);
     };
-    const onScroll = () => {
+    const onScroll = (e: Event) => {
+      const target = e.target;
+      if (target instanceof Node && toolbarRef.current?.contains(target)) return;
+      const isOwningScroller =
+        target === document ||
+        target === window ||
+        (target instanceof Node && Boolean(containerRef.current) && target.contains(containerRef.current));
+      if (!isOwningScroller) return;
+      // Ignore residual smooth-scroll inertia frames right after opening the toolbar
+      if (Date.now() - openedAt < 180) return;
       setMenu(null);
       setNoteDraftOpen(false);
       setConfirmClearAll(false);
