@@ -4,6 +4,7 @@ import type { MockGroup, MockQuestion, MockSection, MockSkill } from "@/lib/type
 import { examContentUnits } from "@/lib/exam-content-units";
 import type { Selection } from "./types";
 import { gapNumbersIn } from "./reading-preview-model";
+import { validateListeningScheduleFit } from "@/lib/mock-timing";
 
 export interface Check {
   level: "error" | "warning";
@@ -113,6 +114,17 @@ export function examClientChecks(sections: MockSection[], profile = "practice", 
         detail: "Timed mode needs per-section durations.",
         target: { kind: "section", sectionId: s.id },
       });
+    }
+    if (s.skill === "listening") {
+      const fitError = validateListeningScheduleFit(s, type);
+      if (fitError) {
+        checks.push({
+          level: "error",
+          label: "Listening audio exceeds configured duration",
+          detail: fitError,
+          target: { kind: "section", sectionId: s.id },
+        });
+      }
     }
     const sources = groupSourceStatuses(s.groups, s.skill, type !== "multilevel");
     for (const g of s.groups) {

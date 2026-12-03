@@ -300,13 +300,23 @@ def multilevel_preset(exam_id: str, skills=None):
 
 def ielts_preset(exam_id: str, skills=None):
     """Port NestJS starterSections: editable blocks, never invented questions."""
+    from .exam_timing import IELTS_STANDARD_MINUTES
+
     selected = set(skills or SKILLS)
     counts = {"listening": 4, "reading": 3, "writing": 2, "speaking": 3}
     rows = []
     for skill_index, skill in enumerate(SKILLS):
         if skill not in selected:
             continue
-        section = MockSection.objects.create(id=new_id(), exam_id=exam_id, skill=skill, title=skill.title(), sort_order=skill_index, duration_minutes=60 if skill in {"reading", "writing"} else None, instructions=None)
+        section = MockSection.objects.create(
+            id=new_id(),
+            exam_id=exam_id,
+            skill=skill,
+            title=skill.title(),
+            sort_order=skill_index,
+            duration_minutes=IELTS_STANDARD_MINUTES[skill],
+            instructions=None,
+        )
         unit = "Passage" if skill == "reading" else "Task" if skill == "writing" else "Part"
         for index in range(counts[skill]):
             rows.append(MockQuestionGroup(id=new_id(), section_id=section.id, sort_order=index, title=f"{unit} {index + 1}", instructions=None, passage_text=None, content_html=None, audio_script=None, content_layout=None, options_reusable=None, audio_key=None, image_key=None, max_score=None, stimulus_ref=f"passage-{index + 1}" if skill == "reading" else None, part_number=index + 1 if skill == "listening" else None, audio_play_limit=1, audio_duration_sec=None, created_at=now()))
@@ -401,14 +411,26 @@ def delete_exam(actor, exam_id: str):
     return {"deleted": True}
 
 
+def _validate_duration_minutes(value):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not (1 <= value <= 300):
+        raise ContractAPIException("VALIDATION_ERROR", "Duration must be an integer between 1 and 300 minutes", 400)
+    return value
+
+
 def create_section(actor, exam_id: str, data: dict):
     skill = data.get("skill")
     if skill not in SKILLS:
         raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
+    from .exam_timing import default_section_minutes
+
     def write(exam):
         if MockSection.objects.filter(exam_id=exam.id, skill=skill).exists():
             raise ContractAPIException("MOCK_SECTION_EXISTS", "Bu bo‘lim allaqachon mavjud", 409)
-        return MockSection.objects.create(id=new_id(), exam_id=exam.id, skill=skill, title=data.get("title"), sort_order=data.get("sortOrder", SKILLS.index(skill)), duration_minutes=data.get("durationMinutes"), instructions=data.get("instructions"))
+        raw_duration = data["durationMinutes"] if "durationMinutes" in data else default_section_minutes(exam.type, skill)
+        duration = _validate_duration_minutes(raw_duration)
+        return MockSection.objects.create(id=new_id(), exam_id=exam.id, skill=skill, title=data.get("title"), sort_order=data.get("sortOrder", SKILLS.index(skill)), duration_minutes=duration, instructions=data.get("instructions"))
     section = _locked_mutation(actor, exam_id, write)
     audit_event(actor, "mock.section.create", "mockSection", section.id, new={"examId": exam_id, "skill": skill})
     return section
@@ -418,6 +440,8 @@ def update_section(actor, section_id: str, data: dict):
     try: section = MockSection.objects.get(id=section_id)
     except MockSection.DoesNotExist: raise ContractAPIException("MOCK_SECTION_NOT_FOUND", "Bo'lim topilmadi", 404)
     fields = {"title": "title", "sortOrder": "sort_order", "durationMinutes": "duration_minutes", "instructions": "instructions"}
+    if "durationMinutes" in data:
+        _validate_duration_minutes(data["durationMinutes"])
     def write(_exam):
         for source, target in fields.items():
             if source in data: setattr(section, target, data[source])
@@ -811,6 +835,10 @@ def readiness(actor, exam_id: str, effective_profile: str | None = None) -> dict
                 for ordinal, unit in enumerate(units, 1):
                     keys = {g['audio'] for g in unit if g['audio']}
                     item('listening_audio', len(keys) == 1, f'Part {unit[0]["partNumber"] or ordinal} needs one unambiguous recording')
+                from .exam_timing import validate_listening_schedule_fit
+                fit_err = validate_listening_schedule_fit(section, exam.type)
+                if fit_err:
+                    item('listening_duration_fit', False, fit_err)
         elif skill == 'listening':
             count = sum(bool(g.audio_key) for g in gs)
             item('listening_audio', bool(gs) and count == len(gs), f'{count}/{len(gs)} groups with audio')

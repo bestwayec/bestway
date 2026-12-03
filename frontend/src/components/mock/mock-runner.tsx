@@ -638,7 +638,11 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   // Native-feeling tap feedback on answer options and buttons (touch devices only).
   React.useEffect(() => installHaptics(), []);
 
-  // Timer (faqat vaqtli rejim; full-test da umumiy deadline)
+  // Timer (faqat vaqtli rejim; standard IELTS Speaking has no mandatory overall timer unless capped by classroom overallDeadlineAt)
+  const isUntimedIeltsSpeaking =
+    attempt.currentSkill === "speaking" &&
+    !attempt.sectionDeadlines?.speaking &&
+    exam?.type !== "multilevel";
   const sectionScopedDeadline = Boolean(
     (isSingleSection && targetSkill && attempt.sectionDeadlines?.[targetSkill]) ||
     (isFullTest && attempt.currentSkill && attempt.sectionDeadlines?.[attempt.currentSkill]),
@@ -648,6 +652,8 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     // Full test (Multilevel and IELTS): the server's deadline of the current section.
     : isFullTest && attempt.currentSkill && attempt.sectionDeadlines?.[attempt.currentSkill]
     ? attempt.sectionDeadlines[attempt.currentSkill]
+    : isUntimedIeltsSpeaking
+    ? attempt.overallDeadlineAt ?? null
     : attempt.overallDeadlineAt ?? attempt.deadlineAt;
   const overallDeadline = attempt.overallDeadlineAt ? Date.parse(attempt.overallDeadlineAt) : Infinity;
   const deadline = deadlineTs ? Math.min(Date.parse(deadlineTs), overallDeadline) : null;
@@ -817,7 +823,11 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   }, [activeQuestionIds, advanceMutateAsync, attempt.currentSkill, attempt.sections, refreshAttempt, savePending, tr]);
 
   React.useEffect(() => {
-    if (!deadline) return;
+    if (!deadline) {
+      setRemaining(null);
+      return;
+    }
+    setRemaining(deadline - Date.now() - serverOffset);
     let nextRetry = 0;
     // One tick a second updates the clock and the server time together (one render, not two).
     const id = setInterval(() => {
@@ -1694,21 +1704,23 @@ function GroupBlock({
     const attach = (panelKey: string, panel: HTMLDivElement | null) => {
       if (!panel || !panel.getClientRects().length) return undefined;
       const saved = readPanelScroll(attemptId, contentVersion, panelKey);
+      let lastTop = saved ?? 0;
       if (saved != null && saved > 0) {
         panel.scrollTop = saved;
       }
       let rafId = 0;
       const onScroll = () => {
+        lastTop = panel.scrollTop;
         if (rafId) return;
         rafId = requestAnimationFrame(() => {
           rafId = 0;
-          savePanelScroll(attemptId, contentVersion, panelKey, panel.scrollTop);
+          savePanelScroll(attemptId, contentVersion, panelKey, lastTop);
         });
       };
       panel.addEventListener("scroll", onScroll, { passive: true });
       return () => {
         if (rafId) cancelAnimationFrame(rafId);
-        savePanelScroll(attemptId, contentVersion, panelKey, panel.scrollTop);
+        savePanelScroll(attemptId, contentVersion, panelKey, lastTop);
         panel.removeEventListener("scroll", onScroll);
       };
     };

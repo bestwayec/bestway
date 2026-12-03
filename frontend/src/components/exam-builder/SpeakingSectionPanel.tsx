@@ -69,8 +69,9 @@ export function SpeakingSectionPanel({
 
   const save = React.useCallback(async () => {
     if (!section) return false;
-    const dur = duration === "" ? undefined : Number(duration);
-    if (dur !== undefined && (!Number.isFinite(dur) || dur < 1 || dur > 300)) {
+    const isMultilevel = detail.type === "multilevel";
+    const dur = duration.trim() === "" ? null : Number(duration);
+    if (dur !== null && (!Number.isInteger(dur) || dur < 1 || dur > 300)) {
       toast.error(tx(t, "durationInvalid", "Duration must be 1–300 minutes."));
       return false;
     }
@@ -80,7 +81,7 @@ export function SpeakingSectionPanel({
         sectionId: section.id,
         input: {
           title: title.trim() || undefined,
-          durationMinutes: dur,
+          durationMinutes: isMultilevel ? undefined : dur,
           instructions: instructions.trim() || undefined,
         },
       });
@@ -92,7 +93,7 @@ export function SpeakingSectionPanel({
     } finally {
       setSaving(false);
     }
-  }, [section, title, duration, instructions, update, t, tc]);
+  }, [section, detail.type, title, duration, instructions, update, t, tc]);
 
   React.useEffect(() => {
     registerSave(() => save());
@@ -223,18 +224,28 @@ export function SpeakingSectionPanel({
             </Field>
             <Field
               label={tx(t, "duration", "Duration (minutes)")}
-              hint={tx(t, "durationHintSpeaking", "Not used for timing in Timed exam mode — Speaking has no overall time limit; students end this section by submitting manually.")}
+              hint={
+                detail.type === "multilevel"
+                  ? tx(t, "durationHintMultilevel", "Fixed by the Multilevel exam specification (30 minutes).")
+                  : tx(t, "durationHintSpeaking", "Standard IELTS Speaking has no mandatory overall section timer — task-level preparation and recording timers (and any fixed classroom closing time) apply.")
+              }
               htmlFor="ss-dur"
             >
-              <Input
-                id="ss-dur"
-                type="number"
-                min={1}
-                max={300}
-                value={duration}
-                onChange={(e) => setDuration(e.target.value)}
-                placeholder="—"
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  id="ss-dur"
+                  type="text"
+                  value={detail.type === "multilevel" ? "30" : duration || "—"}
+                  readOnly
+                  disabled
+                  aria-readonly="true"
+                />
+                {detail.type !== "multilevel" && duration !== "" && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => setDuration("")}>
+                    {tx(t, "clearDuration", "Use standard (untimed)")}
+                  </Button>
+                )}
+              </div>
             </Field>
           </div>
           <Field label={tx(t, "sectionInstructions", "Section instructions")} htmlFor="ss-instr">

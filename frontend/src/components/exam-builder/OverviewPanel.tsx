@@ -16,6 +16,8 @@ import type { MockExamDetail, MockSkill } from "@/lib/types";
 import { formatMoney } from "@/lib/utils";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExamQuestionsEditorDialog } from "./ExamQuestionsEditorDialog";
+import { ExamTimingPanel } from "./ExamTimingPanel";
+import { sectionDisplayMinutes } from "@/lib/mock-timing";
 import { Sparkles } from "lucide-react";
 import { EXAM_TYPE_LABEL, tx, type Selection } from "./types";
 
@@ -207,6 +209,7 @@ export function OverviewPanel({
             {detail.sections.map((s) => {
               const Icon = SKILL_ICON[s.skill];
               const n = s.groups.reduce((a, g) => a + g.questions.length, 0);
+              const mins = sectionDisplayMinutes(s, detail.type);
               return (
                 <button
                   key={s.id}
@@ -218,7 +221,7 @@ export function OverviewPanel({
                   <span className="truncate font-medium capitalize text-fg">{s.skill}</span>
                   <span className="ml-auto shrink-0 truncate text-xs text-fg-muted tabular-nums">
                     {s.groups.length} {tx(t, "blocks", "blocks")} · {n}q
-                    {s.skill !== "listening" && s.durationMinutes != null && ` · ${s.durationMinutes} min`}
+                    {mins != null && ` · ${mins} min`}
                   </span>
                 </button>
               );
@@ -242,6 +245,8 @@ export function OverviewPanel({
           </CardContent>
         </Card>
       </div>
+
+      <ExamTimingPanel examId={examId} detail={detail} onSelect={onSelect} />
 
       <Card className="border-danger-border">
         <CardHeader>
