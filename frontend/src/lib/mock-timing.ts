@@ -100,9 +100,7 @@ export function sectionDisplayMinutes(
     return MULTILEVEL_SPEC_MINUTES[section.skill];
   }
   if (section.skill === "speaking") {
-    return section.durationMinutes != null && section.durationMinutes > 0
-      ? section.durationMinutes
-      : null;
+    return null;
   }
   if (section.skill === "listening") {
     if (section.durationMinutes != null && section.durationMinutes > 0) {

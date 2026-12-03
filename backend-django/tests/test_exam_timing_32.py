@@ -42,6 +42,19 @@ class ExamTiming32Tests(SimpleTestCase):
         self.assertIsNone(overall)
         self.assertIsNone(last)
 
+    def test_legacy_seeded_ielts_speaking_15m_still_has_no_overall_deadline(self):
+        sections = [
+            {"skill": "listening", "durationMinutes": 30, "groups": []},
+            {"skill": "reading", "durationMinutes": 60, "groups": []},
+            {"skill": "writing", "durationMinutes": 60, "groups": []},
+            {"skill": "speaking", "durationMinutes": 15, "groups": []},
+        ]
+        exam = SimpleNamespace(type="ielts_academic")
+        self.assertIsNone(mock_catalog.section_durations(exam, sections)["speaking"])
+        self.assertEqual(mock_catalog.total_duration(exam, sections), 150)
+        deadlines, _, _ = mock_attempts.timing("ielts_academic", sections, "timed", "full_test", AT)
+        self.assertNotIn("speaking", deadlines)
+
     def test_listening_schedule_fit_rejects_overflow_and_deduplicates_continuation_groups(self):
         # 4 parts * 420s = 1680s audio + 4*30s preview (120s) + 120s review = 1920s (32 min) > 30 min (1800s)
         overflow_section = {
