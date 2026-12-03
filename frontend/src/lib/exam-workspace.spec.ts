@@ -53,4 +53,31 @@ describe("exam workspace", () => {
   it("an empty server and an empty device give an empty workspace with nothing to send", () => {
     expect(resolveOnOpen("a1", [])).toEqual({ workspace: { flags: [], marks: {}, savedAt: 0 }, push: false });
   });
+
+  it("round-trips offset-anchored ranges, blueHighlights, and note metadata without losing data", () => {
+    const ws: Workspace = {
+      flags: ["q1"],
+      marks: {
+        "a1.g1.passage": {
+          highlights: [],
+          greenHighlights: [],
+          pinkHighlights: [],
+          blueHighlights: ["legacy blue"],
+          underlines: [],
+          ranges: [{ id: "r1", start: 10, end: 15, quote: "water", color: "blue", underline: true }],
+          notes: [{ id: "n2", quote: "water", text: "key term", createdAt: "2026-12-01T10:00:00Z", rangeId: "r1", start: 10, end: 15, skill: "reading", locationLabel: "Passage 1" }],
+        },
+      },
+      savedAt: 500,
+    };
+    expect(fromDocument(JSON.parse(JSON.stringify(toDocument(ws))))).toEqual(ws);
+  });
+
+  it("pushes a newer empty local workspace when the user deleted all notes offline so deleted notes never resurrect", () => {
+    const server = toDocument({ flags: [], marks: { "a1.g1.passage": marks(["old"], [note]) }, savedAt: 100 });
+    writeLocal("a1", { flags: [], marks: {}, savedAt: 200 });
+    const { workspace, push } = resolveOnOpen("a1", server);
+    expect(push).toBe(true);
+    expect(workspace.marks).toEqual({});
+  });
 });

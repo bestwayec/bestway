@@ -55,14 +55,16 @@ function CompactTextEntry({ q, value, onChange, disabled, renderPrompt, headerAc
   );
 }
 
-export function ObjectiveQuestionInput({ question: q, value, onChange, unavailableOptions = [], disabled = false, renderPrompt, headerAction, sharedBank = false, compact = false, groupInstructions }: {
+export function ObjectiveQuestionInput({ question: q, value, onChange, unavailableOptions = [], disabled = false, renderPrompt, renderOption, headerAction, sharedBank = false, compact = false, groupInstructions }: {
   question: ObjectiveQuestion;
   value: string;
   onChange: (value: string) => void;
   unavailableOptions?: string[];
   disabled?: boolean;
-  /** Lets the exam window make the question text highlightable (Listening). */
+  /** Lets the exam window make question text highlightable (Reading & Listening). */
   renderPrompt?: (text: string, part?: string) => React.ReactNode;
+  /** Lets the exam window make option labels highlightable without accidentally toggling answers. */
+  renderOption?: (option: string, optionIndex: number) => React.ReactNode;
   /** Beside the question number, at the end of the first row (the exam window's Flag). */
   headerAction?: React.ReactNode;
   sharedBank?: boolean;
@@ -83,6 +85,20 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
     return <CompactTextEntry q={q} value={value} onChange={onChange} disabled={disabled} renderPrompt={renderPrompt}
       headerAction={headerAction} numberLabel={numberLabel} hint={hint} groupInstructions={groupInstructions} />;
   }
+
+  // Selecting text inside an option label (or clicking an existing highlight mark) must never toggle the radio/checkbox.
+  const guardOptionLabelClick = (event: React.MouseEvent<HTMLLabelElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.tagName === "INPUT") return;
+    if (target?.closest("[data-annotation-mark], [data-note-badge]")) {
+      event.preventDefault();
+      return;
+    }
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
+      event.preventDefault();
+    }
+  };
 
   return (
     <div
@@ -195,14 +211,20 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
               </div>
             ) : (
               <div className="space-y-1">
-                {options.map((option) => {
+                {options.map((option, optIdx) => {
                   const checked = selected.includes(option);
                   const unavailable = MATCHING_TYPES.has(q.type) && unavailableOptions.includes(option) && !checked;
                   return (
-                    <label key={option} className={cn("flex min-h-10 items-center gap-2.5 rounded-field border px-2.5 py-1.5 text-sm leading-snug transition-colors focus-within:ring-2 focus-within:ring-brand/30", compact && "md:min-h-8 md:py-1", checked ? "border-brand bg-brand-subtle font-medium text-brand-subtle-fg" : "border-border text-fg", unavailable || disabled ? "opacity-50" : "cursor-pointer hover:border-brand/50 hover:bg-bg-subtle")}>
+                    <label
+                      key={option}
+                      onClick={guardOptionLabelClick}
+                      className={cn("flex min-h-10 items-center gap-2.5 rounded-field border px-2.5 py-1.5 text-sm leading-snug transition-colors focus-within:ring-2 focus-within:ring-brand/30", compact && "md:min-h-8 md:py-1", checked ? "border-brand bg-brand-subtle font-medium text-brand-subtle-fg" : "border-border text-fg", unavailable || disabled ? "opacity-50" : "cursor-pointer hover:border-brand/50 hover:bg-bg-subtle")}
+                    >
                       <input type={multiple ? "checkbox" : "radio"} name={`objective-answer-${q.id}`} value={option} checked={checked} disabled={disabled || unavailable}
                         onChange={() => onChange(multiple ? toggleObjectiveOption(value, option, options) : option)} className="size-4 shrink-0 accent-brand" />
-                      <span className="min-w-0 flex-1 break-words">{option}</span>
+                      <span className="min-w-0 flex-1 select-text break-words">
+                        {renderOption ? renderOption(option, optIdx) : option}
+                      </span>
                       {checked && <Check aria-hidden className="size-4 shrink-0" />}
                       {unavailable && <span className="text-xs text-fg-subtle">Already used</span>}
                     </label>

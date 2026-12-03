@@ -72,6 +72,8 @@ import {
   type CbtStickyNote,
   deleteAttemptNote,
   loadAttemptNotes,
+  requestAnnotationJump,
+  updateAttemptNote,
 } from "./cbt-annotated-text";
 import { SubmitConfirmModal } from "./submit-confirm-modal";
 import { AdvanceConfirmModal } from "./advance-confirm-modal";
@@ -1152,14 +1154,6 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           </section>
         )}
 
-        {notesDrawerOpen && (
-          <ExamNotesPanel
-            notes={attemptNotes}
-            onClose={() => setNotesDrawerOpen(false)}
-            onDelete={(note) => { if (note.storageKey) deleteAttemptNote(note.storageKey, note.id); }}
-          />
-        )}
-
         <ClearAnswersDialog
           open={clearOpen}
           sectionName={section ? section.title || t(`skills.${section.skill}`) : ""}
@@ -1182,6 +1176,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           return questions.length > 0 && questions.every((question) => multilevelQuestionAnswered(question, answers, audioSet));
         }).map((item) => item.skill)} /></div>}
 
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 lg:flex-row lg:gap-3 lg:overflow-hidden">
         {section && (
           <ErrorBoundary fallbackTitle={tr("sectionLoadError", { section: section.title || t(`skills.${section.skill}`) })}>
           {/* After the deadline every answer control is disabled in place (nothing remounts). Speaking keeps its
@@ -1296,6 +1291,54 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           </fieldset>
           </ErrorBoundary>
         )}
+
+        {notesDrawerOpen && (
+          <div className="shrink-0 lg:my-2 lg:h-[calc(100%-1rem)]">
+            <ExamNotesPanel
+              notes={attemptNotes}
+              syncState={saveState === "offline" ? "offline" : saveState === "saving" || saveState === "retrying" ? "pending" : "synced"}
+              onClose={() => setNotesDrawerOpen(false)}
+              onEdit={(note, nextText) => {
+                if (note.storageKey) updateAttemptNote(note.storageKey, note.id, nextText);
+              }}
+              onDelete={(note) => {
+                if (note.storageKey) deleteAttemptNote(note.storageKey, note.id);
+              }}
+              onJump={(note) => {
+                const targetSkillIdx = note.skill ? exam.sections.findIndex((s) => s.skill === note.skill) : -1;
+                if (targetSkillIdx >= 0 && targetSkillIdx !== activeSection && !lockedSection) {
+                  flush();
+                  setActiveSection(targetSkillIdx);
+                }
+                // Resolve owning questionId if note was created on a passage/group so the right passage opens first
+                let targetQid = note.questionId;
+                if (!targetQid && note.storageKey) {
+                  const parts = note.storageKey.split(".");
+                  const groupId = parts[1];
+                  for (const sec of exam.sections) {
+                    const matchedGroup = (sec.groups || []).find((g) => g.id === groupId);
+                    if (matchedGroup?.questions?.[0]?.id) {
+                      targetQid = matchedGroup.questions[0].id;
+                      break;
+                    }
+                  }
+                }
+                if (targetQid) requestQuestionJump(targetQid);
+                if (note.storageKey) {
+                  window.setTimeout(() => {
+                    requestAnnotationJump({
+                      storageKey: note.storageKey!,
+                      noteId: note.id,
+                      rangeId: note.rangeId,
+                      quote: note.quote,
+                    });
+                  }, 180);
+                }
+              }}
+            />
+          </div>
+        )}
+        </div>
 
         {review && missingWork && (
           <MultilevelSubmitReview
@@ -1810,6 +1853,8 @@ function GroupBlock({
           <CbtAnnotatedText
             text={group.instructions}
             storageKey={`${attemptId}.${group.id}.instructions`}
+            skill={skill}
+            locationLabel={group.title ?? `${skill} ${partNumber ?? partIndex + 1}`}
           />
         </div>
       )}
@@ -1862,6 +1907,7 @@ function GroupBlock({
           const deduped = singleQuestion
             ? distinctWritingTaskContent(group.instructions, singleQuestion.prompt)
             : { instructions: group.instructions ?? null, prompt: null };
+          const taskLoc = group.title ?? `Task ${partNumber ?? partIndex + 1}`;
           return (
           <div
             ref={writingTaskRef}
@@ -1876,12 +1922,12 @@ function GroupBlock({
             {group.imageUrl && <GroupImage groupId={group.id} uncropped alt={group.title ? tg("pictureFor", { title: group.title }) : tg("pictureForPart")} />}
             {deduped.instructions && (
               <div className="text-sm font-medium leading-relaxed text-fg-muted">
-                <CbtAnnotatedText text={deduped.instructions} storageKey={`${attemptId}.${group.id}.instructions`} />
+                <CbtAnnotatedText text={deduped.instructions} storageKey={`${attemptId}.${group.id}.instructions`} skill={skill} locationLabel={taskLoc} />
               </div>
             )}
             {hasPassage && (
               <div className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
-                <CbtAnnotatedText text={group.passageText ?? ""} storageKey={`${attemptId}.${group.id}.passage`} />
+                <CbtAnnotatedText text={group.passageText ?? ""} storageKey={`${attemptId}.${group.id}.passage`} skill={skill} locationLabel={taskLoc} />
               </div>
             )}
             {/* Wide screens: the prompt sits with the task (phones keep it with the answer, below). */}
@@ -1889,12 +1935,12 @@ function GroupBlock({
               {singleQuestion ? (
                 deduped.prompt ? (
                   <div key={singleQuestion.id} className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
-                    {deduped.prompt}
+                    <CbtAnnotatedText text={deduped.prompt} storageKey={`${attemptId}.${singleQuestion.id}.prompt`} skill={skill} locationLabel={taskLoc} questionId={singleQuestion.id} />
                   </div>
                 ) : null
               ) : (group?.questions || []).map((q) => (
                 <div key={q.id} className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
-                  {q.prompt}
+                  <CbtAnnotatedText text={q.prompt ?? ""} storageKey={`${attemptId}.${q.id}.prompt`} skill={skill} locationLabel={taskLoc} questionId={q.id} />
                 </div>
               ))}
             </div>
@@ -1927,6 +1973,8 @@ function GroupBlock({
               <CbtAnnotatedText
                 text={group.passageText ?? ""}
                 storageKey={`${attemptId}.${group.id}.passage`}
+                skill={skill}
+                locationLabel={group.title ?? `Passage ${partNumber ?? partIndex + 1}`}
               />
             </div>
             <div className="mt-4 border-t border-border/60 pt-3 text-center lg:hidden">
@@ -2316,6 +2364,9 @@ function QuestionInput({
     );
   }
 
+  const canAnnotateObjective = multilevelSkill === "listening" || multilevelSkill === "reading";
+  const questionLoc = `${groupTitle ? `${groupTitle} · ` : ""}Q${q.displayNumber ?? q.number}`;
+
   return (
     <div className="space-y-2">
       <ObjectiveQuestionInput
@@ -2325,9 +2376,28 @@ function QuestionInput({
         unavailableOptions={unavailableOptions}
         sharedBank={sharedBank}
         headerAction={flagButton}
-        // Listening question text can be highlighted and annotated like a Reading passage (kept with the attempt).
-        renderPrompt={multilevelSkill === "listening" ? (text, part) => <CbtAnnotatedText inline={part !== undefined} text={text} storageKey={`${attemptId}.${q.id}.prompt${part && part !== "a" ? `.${part}` : ""}`} /> : undefined}
-        compact={multilevelSkill === "listening" || multilevelSkill === "reading"}
+        // Reading and Listening question prompts and option labels can be highlighted and annotated (kept with the attempt).
+        renderPrompt={canAnnotateObjective ? (text, part) => (
+          <CbtAnnotatedText
+            inline={part !== undefined}
+            text={text}
+            storageKey={`${attemptId}.${q.id}.prompt${part && part !== "a" ? `.${part}` : ""}`}
+            skill={multilevelSkill}
+            locationLabel={questionLoc}
+            questionId={q.id}
+          />
+        ) : undefined}
+        renderOption={canAnnotateObjective ? (optionText, optIdx) => (
+          <CbtAnnotatedText
+            inline
+            text={optionText}
+            storageKey={`${attemptId}.${q.id}.opt${optIdx}`}
+            skill={multilevelSkill}
+            locationLabel={questionLoc}
+            questionId={q.id}
+          />
+        ) : undefined}
+        compact={canAnnotateObjective}
         groupInstructions={groupInstructions}
       />
     </div>

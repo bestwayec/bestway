@@ -8,18 +8,48 @@
  *   { kind: "marks", key, highlights, ... }    one per annotated text (CbtAnnotatedText storage key)
  * Items of any other shape are ignored when reading.
  */
+
+export type WorkspaceHighlightColor = "yellow" | "green" | "pink" | "blue";
+
+export type WorkspaceRangeMark = {
+  id: string;
+  start: number;
+  end: number;
+  quote: string;
+  color?: WorkspaceHighlightColor;
+  underline?: boolean;
+};
+
+export type WorkspaceNote = {
+  id: string;
+  quote: string;
+  text: string;
+  createdAt: string;
+  updatedAt?: string;
+  rangeId?: string;
+  start?: number;
+  end?: number;
+  skill?: string;
+  locationLabel?: string;
+  questionId?: string;
+};
+
 export type WorkspaceMarks = {
   highlights: string[];
   greenHighlights: string[];
   pinkHighlights: string[];
+  blueHighlights?: string[];
   underlines: string[];
-  notes: { id: string; quote: string; text: string; createdAt: string }[];
+  ranges?: WorkspaceRangeMark[];
+  notes: WorkspaceNote[];
 };
+
 export type Workspace = { flags: string[]; marks: Record<string, WorkspaceMarks>; savedAt: number };
 
 const MARKS_PREFIX = "bestway.cbt_annotations.";
 const flagsKey = (attemptId: string) => `bw_workspace_flags_${attemptId}`;
 const editedKey = (attemptId: string) => `bw_workspace_edited_${attemptId}`;
+const VALID_COLORS = new Set<WorkspaceHighlightColor>(["yellow", "green", "pink", "blue"]);
 
 function store(): Storage | null {
   try {
@@ -31,24 +61,93 @@ function store(): Storage | null {
 
 const strings = (value: unknown) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
 
+function cleanRanges(value: unknown): WorkspaceRangeMark[] {
+  if (!Array.isArray(value)) return [];
+  const out: WorkspaceRangeMark[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (
+      typeof row.id !== "string" ||
+      typeof row.start !== "number" ||
+      typeof row.end !== "number" ||
+      !Number.isFinite(row.start) ||
+      !Number.isFinite(row.end) ||
+      row.start < 0 ||
+      row.end <= row.start ||
+      typeof row.quote !== "string"
+    ) {
+      continue;
+    }
+    const color =
+      typeof row.color === "string" && VALID_COLORS.has(row.color as WorkspaceHighlightColor)
+        ? (row.color as WorkspaceHighlightColor)
+        : undefined;
+    const underline = row.underline === true ? true : undefined;
+    if (!color && !underline) continue;
+    out.push({
+      id: row.id,
+      start: Math.floor(row.start),
+      end: Math.floor(row.end),
+      quote: row.quote,
+      ...(color ? { color } : {}),
+      ...(underline ? { underline } : {}),
+    });
+  }
+  return out.slice(-200);
+}
+
 function cleanMarks(value: Record<string, unknown>): WorkspaceMarks {
-  const notes = Array.isArray(value.notes)
-    ? value.notes.filter((n): n is WorkspaceMarks["notes"][number] =>
-        Boolean(n && typeof n === "object" && typeof (n as Record<string, unknown>).id === "string"
-          && typeof (n as Record<string, unknown>).quote === "string" && typeof (n as Record<string, unknown>).text === "string"),
-      ).map((n) => ({ id: n.id, quote: n.quote, text: n.text, createdAt: typeof n.createdAt === "string" ? n.createdAt : "" }))
+  const notes: WorkspaceNote[] = Array.isArray(value.notes)
+    ? value.notes
+        .filter((n): n is Record<string, unknown> =>
+          Boolean(
+            n &&
+              typeof n === "object" &&
+              typeof (n as Record<string, unknown>).id === "string" &&
+              typeof (n as Record<string, unknown>).quote === "string" &&
+              typeof (n as Record<string, unknown>).text === "string",
+          ),
+        )
+        .map((n) => {
+          const base: WorkspaceNote = {
+            id: n.id as string,
+            quote: n.quote as string,
+            text: n.text as string,
+            createdAt: typeof n.createdAt === "string" ? n.createdAt : "",
+          };
+          if (typeof n.updatedAt === "string" && n.updatedAt) base.updatedAt = n.updatedAt;
+          if (typeof n.rangeId === "string" && n.rangeId) base.rangeId = n.rangeId;
+          if (typeof n.start === "number" && Number.isFinite(n.start) && n.start >= 0) base.start = Math.floor(n.start);
+          if (typeof n.end === "number" && Number.isFinite(n.end) && n.end > (base.start ?? -1)) base.end = Math.floor(n.end);
+          if (typeof n.skill === "string" && n.skill) base.skill = n.skill;
+          if (typeof n.locationLabel === "string" && n.locationLabel) base.locationLabel = n.locationLabel;
+          if (typeof n.questionId === "string" && n.questionId) base.questionId = n.questionId;
+          return base;
+        })
+        .slice(-150)
     : [];
+  const blueHighlights = strings(value.blueHighlights);
+  const ranges = cleanRanges(value.ranges);
   return {
     highlights: strings(value.highlights),
     greenHighlights: strings(value.greenHighlights),
     pinkHighlights: strings(value.pinkHighlights),
+    ...(blueHighlights.length ? { blueHighlights } : {}),
     underlines: strings(value.underlines),
+    ...(ranges.length ? { ranges } : {}),
     notes,
   };
 }
 
 const isEmpty = (m: WorkspaceMarks) =>
-  !m.highlights.length && !m.greenHighlights.length && !m.pinkHighlights.length && !m.underlines.length && !m.notes.length;
+  !m.highlights.length &&
+  !m.greenHighlights.length &&
+  !m.pinkHighlights.length &&
+  !(m.blueHighlights?.length) &&
+  !m.underlines.length &&
+  !(m.ranges?.length) &&
+  !m.notes.length;
 
 /** Read a server document. Null when it holds no workspace written by this format. */
 export function fromDocument(items: unknown): Workspace | null {
@@ -129,7 +228,8 @@ export function touchLocal(attemptId: string, flags: string[], editedAt: number)
 
 /**
  * Choose the workspace to show when the exam opens: the newer of the server copy and
- * this device's cache. `push` is true when this device holds newer, unsent edits.
+ * this device's cache. `push` is true when this device holds newer, unsent edits
+ * (including offline deletions so deleted notes/marks never resurrect from stale server state).
  */
 export function resolveOnOpen(attemptId: string, serverItems: unknown): { workspace: Workspace; push: boolean } {
   const local = readLocal(attemptId);
@@ -139,5 +239,6 @@ export function resolveOnOpen(attemptId: string, serverItems: unknown): { worksp
     return { workspace: server, push: false };
   }
   const hasLocal = local.flags.length > 0 || Object.values(local.marks).some((m) => !isEmpty(m));
-  return { workspace: local, push: hasLocal && local.savedAt > (server?.savedAt ?? 0) };
+  const serverHadContent = Boolean(server && (server.flags.length > 0 || Object.values(server.marks).some((m) => !isEmpty(m))));
+  return { workspace: local, push: (hasLocal || serverHadContent) && local.savedAt > (server?.savedAt ?? 0) };
 }

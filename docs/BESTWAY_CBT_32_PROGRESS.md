@@ -1,8 +1,8 @@
 # BESTWAY CBT 3.2 — Progress Ledger
 
 - **Branch**: `fix/bestway-cbt-3.1-layout` (authorized continuation of open PR #233 based on `origin/main` `3d7ad7671a9d9991ffd20affe98b98709598e296`, latest CBT 3.1 checkpoint `4eab16b02ccc1f3c16d59c70a0e15f9bda90c4b8`)
-- **Current Phase**: Phase 2 — Highlight and Notes Intelligence 2.0 (starting)
-- **Last pushed checkpoint**: CBT 3.2 Phase 1 (Smart Scroll Engine 2.0)
+- **Current Phase**: Phase 3 — Exam Builder Timing System 2.0 (starting)
+- **Last pushed checkpoint**: CBT 3.2 Phase 2 (Highlight & Notes Intelligence 2.0)
 
 ## Confirmed Root Causes (CBT 3.2 Audit)
 
@@ -22,12 +22,12 @@
 
 ## Phase Checklist
 
-- [x] **Phase 1 — Smart Scroll Engine 2.0**: Implemented `smart-scroll.ts` + `smart-scroll.spec.ts` (panel-scoped `scrollElementIntoViewSmart`, dynamic sticky audio/header/footer clearance, rAF `waitForElementById`, `(attemptId, contentVersion)`-scoped bounded scroll restoration), wired into `cbt-section-stepper.tsx` and `mock-runner.tsx` (94/94 Vitest + `tsc --noEmit` passing).
-- [ ] Phase 2 — Highlight and Notes Intelligence 2.0
+- [x] **Phase 1 — Smart Scroll Engine 2.0 (`c51a6b0`)**: Implemented `smart-scroll.ts` + `smart-scroll.spec.ts` (panel-scoped `scrollElementIntoViewSmart`, dynamic sticky audio/header/footer clearance, rAF `waitForElementById`, `(attemptId, contentVersion)`-scoped bounded scroll restoration), wired into `cbt-section-stepper.tsx` and `mock-runner.tsx` (94/94 Vitest + `tsc --noEmit` passing).
+- [x] **Phase 2 — Highlight and Notes Intelligence 2.0**: Exact offset-anchored single-occurrence highlights, viewport-clamped portal floating toolbar (`Yellow`/`Green`/`Pink`/`Blue`/`Underline`/`Note`/`Remove` + `Clear all` confirmation), interactive existing-mark controls, jump-to-annotation flash (`cbt-annotated-text.tsx`), server sync for `ranges` + `blueHighlights` + rich note metadata + anti-resurrection offline deletion sync (`exam-workspace.ts`), Reading/Listening question & option highlighting with drag-selection answer protection (`objective-question-input.tsx`, `mock-runner.tsx`), Notes 2.0 docked side panel with search/filter/plain-text edit/jump/sync state (`exam-notes-panel.tsx`), 185/185 Vitest + `tsc --noEmit` passing.
 - [ ] Phase 3 — Exam Builder Timing System 2.0
 - [ ] Phase 4 — Premium CBT Workspace and Exam Builder UX
 - [ ] Phase 5 — Accessibility, Performance and Real Browser QA
 - [ ] Phase 6 — Final Regression, PR #233 Update & Hosted CI Verification
 
 ## Exact Next Action
-Implement Phase 2: offset-anchored highlights & interactive floating portal toolbar (`cbt-annotated-text.tsx`), server sync for range anchors + `blueHighlights` + note metadata (`exam-workspace.ts`), Reading/Listening question & option highlighting with drag-selection answer protection (`objective-question-input.tsx`, `mock-runner.tsx`), and Notes 2.0 side panel (`exam-notes-panel.tsx`).
+Implement Phase 3 (Exam Builder Timing System 2.0): unify standard IELTS timing (`Listening 30m`, `Reading 60m`, `Writing 60m shared`, `Speaking untimed overall`, subtotal `150m`) across Django backend (`mock_authoring.py`, `mock_attempts.py`, `mock_catalog.py`), Listening audio-schedule duration validation, and Exam Builder UI (`mock-timing.ts`, `ListeningSectionPanel.tsx`, `SpeakingSectionPanel.tsx`, `OverviewPanel.tsx`, `checks.ts`).
