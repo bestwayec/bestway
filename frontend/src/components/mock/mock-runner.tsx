@@ -97,6 +97,7 @@ import { installHaptics } from "@/lib/haptics";
 import { WritingImageOcr } from "./writing-image-ocr";
 import { ErrorBoundary } from "@/components/common/error-boundary";
 import { LoadErrorPanel } from "@/components/common/load-error-panel";
+import { readPanelScroll, savePanelScroll } from "@/lib/smart-scroll";
 
 const ESSAY = new Set<MockQuestionType>(["essay_task1", "essay_task2"]);
 
@@ -1238,6 +1239,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
                   strict={strict && section.skill === "listening"}
                   timed={strict}
                   attemptId={attempt.id}
+                  contentVersion={exam.contentVersion}
                   answers={answers}
                   audioSet={audioSet}
                   audioDurations={audioDurations}
@@ -1271,7 +1273,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
                     ?? source;
                   return <div key={unitKey} className="flex min-h-0 flex-1 flex-col gap-2 lg:my-2 lg:overflow-hidden">
                     <div className="shrink-0">{render({ ...audioSource, title: null, questions: [], contentHtml: null, instructions: null, imageUrl: null }, true)}</div>
-                    <div className="min-h-0 flex-1 space-y-3 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin">
+                    <div data-scroll-panel className="min-h-0 flex-1 space-y-3 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin">
                       {taskGroups.map((group) => <div key={group.id}>{render(group, true)}</div>)}
                     </div>
                   </div>;
@@ -1549,6 +1551,7 @@ function GroupBlock({
   strict,
   timed,
   attemptId,
+  contentVersion,
   answers,
   audioSet,
   audioDurations,
@@ -1576,6 +1579,7 @@ function GroupBlock({
   strict: boolean;
   timed: boolean;
   attemptId: string;
+  contentVersion?: number | null;
   answers: Record<string, string>;
   audioSet: Set<string>;
   audioDurations?: Record<string, number>;
@@ -1597,13 +1601,15 @@ function GroupBlock({
   practice?: { script?: string | null; revealed: Set<string> } | null;
 }) {
   const tg = useTranslations("mock.runnerUx");
-  const readingPositionKey = `bw_exam_reading_${attemptId}_${group.id}`;
+  const readingPositionKey = `bw_exam_reading_${attemptId}_v${contentVersion ?? 0}_${group.id}`;
   const [readingMobileTab, setReadingMobileTab] = React.useState<"passage" | "questions">(() => {
     try { return sessionStorage.getItem(`${readingPositionKey}_tab`) === "questions" ? "questions" : "passage"; }
     catch { return "passage"; }
   });
   const passageRef = React.useRef<HTMLDivElement>(null);
   const questionsRef = React.useRef<HTMLDivElement>(null);
+  const writingTaskRef = React.useRef<HTMLDivElement>(null);
+  const bodyScrollRef = React.useRef<HTMLDivElement>(null);
   const hasPassage = !taskOnly && !!(group.passageText || (skill === "reading" && group.imageUrl)) && !(skill === "writing" && sharedWritingStimulus);
   const hasGappedContent = hasGappedDocument(group.contentHtml);
   const matchingBank = sharedMatchingOptions(group.questions);
@@ -1641,20 +1647,38 @@ function GroupBlock({
     try { sessionStorage.setItem(`${readingPositionKey}_tab`, readingMobileTab); } catch {}
   }, [readingMobileTab, readingPositionKey, tabbed]);
   React.useEffect(() => {
-    if (!tabbed) return;
-    const save = (key: string, panel: HTMLDivElement | null) => {
+    if (taskOnly) return;
+    const attach = (panelKey: string, panel: HTMLDivElement | null) => {
       if (!panel || !panel.getClientRects().length) return undefined;
-      try { panel.scrollTop = Number(sessionStorage.getItem(key)) || 0; } catch {}
+      const saved = readPanelScroll(attemptId, contentVersion, panelKey);
+      if (saved != null && saved > 0) {
+        panel.scrollTop = saved;
+      }
+      let rafId = 0;
       const onScroll = () => {
-        try { sessionStorage.setItem(key, String(panel.scrollTop)); } catch {}
+        if (rafId) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          savePanelScroll(attemptId, contentVersion, panelKey, panel.scrollTop);
+        });
       };
       panel.addEventListener("scroll", onScroll, { passive: true });
-      return () => panel.removeEventListener("scroll", onScroll);
+      return () => {
+        if (rafId) cancelAnimationFrame(rafId);
+        savePanelScroll(attemptId, contentVersion, panelKey, panel.scrollTop);
+        panel.removeEventListener("scroll", onScroll);
+      };
     };
-    const cleanPassage = save(`${readingPositionKey}_passage`, passageRef.current);
-    const cleanQuestions = save(`${readingPositionKey}_questions`, questionsRef.current);
-    return () => { cleanPassage?.(); cleanQuestions?.(); };
-  }, [readingMobileTab, readingPositionKey, tabbed]);
+    const cleanups = [
+      tabbed ? attach(`passage:${group.id}`, passageRef.current) : undefined,
+      tabbed ? attach(`questions:${group.id}`, questionsRef.current) : undefined,
+      isWritingSplit ? attach(`writing-task:${group.id}`, writingTaskRef.current) : undefined,
+      !isPassageSplit && !isWritingSplit ? attach(`body:${group.id}`, bodyScrollRef.current) : undefined,
+    ];
+    return () => {
+      for (const fn of cleanups) fn?.();
+    };
+  }, [attemptId, contentVersion, group.id, readingMobileTab, tabbed, isWritingSplit, isPassageSplit, taskOnly]);
   React.useEffect(() => {
     const element = splitRef.current;
     if (!tabbed || !element) return;
@@ -1768,10 +1792,14 @@ function GroupBlock({
         </div>
       )}
 
-      <div className={cn(
-        !taskOnly && !isBoundedSplit && "min-h-0 flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-6 scrollbar-thin",
-        isBoundedSplit && "flex min-h-0 flex-1 flex-col lg:overflow-hidden",
-      )}>
+      <div
+        ref={!taskOnly && !isBoundedSplit ? bodyScrollRef : undefined}
+        data-scroll-panel={!taskOnly && !isBoundedSplit ? "" : undefined}
+        className={cn(
+          !taskOnly && !isBoundedSplit && "min-h-0 flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-6 scrollbar-thin",
+          isBoundedSplit && "flex min-h-0 flex-1 flex-col lg:overflow-hidden",
+        )}
+      >
       {group.imageUrl && !(skill === "reading" && taskContent) && !isMapSplit && !isWritingSplit && (
         <div className="mt-2">
           <GroupImage groupId={group.id} compact={skill === "speaking"} alt={group.title ? tg("pictureFor", { title: group.title }) : tg("pictureForPart")} />
@@ -1836,6 +1864,8 @@ function GroupBlock({
             : { instructions: group.instructions ?? null, prompt: null };
           return (
           <div
+            ref={writingTaskRef}
+            data-scroll-panel
             data-testid="writing-task-panel"
             className={cn("mb-4 space-y-3 rounded-card border border-border bg-surface p-4 sm:p-5 lg:mb-0 lg:h-full lg:min-h-0 lg:min-w-0 lg:overflow-y-auto lg:overscroll-contain lg:rounded-none lg:border-0 lg:bg-transparent lg:py-1 lg:pl-1 lg:pr-3 lg:pb-8 scrollbar-thin", !(group.imageUrl || group.instructions || hasPassage || (group?.questions || []).some((q) => q.prompt?.trim())) && "hidden lg:block")}
             // The task scrolls on its own beside the answer: keyboard users can focus and scroll it.
@@ -1875,6 +1905,7 @@ function GroupBlock({
         {isPassageSplit && (
           <div
             ref={passageRef}
+            data-scroll-panel
             className={cn(
               "whitespace-pre-line rounded-card border border-border bg-surface p-4 font-normal text-base leading-relaxed text-fg max-w-[70ch] sm:text-[16px] sm:leading-[1.72] lg:max-w-none lg:rounded-none lg:border-0 lg:bg-transparent lg:py-1 lg:pl-1 lg:pr-4 lg:pb-8 scrollbar-thin",
               "lg:block lg:h-full lg:min-h-0 lg:min-w-0 lg:overflow-y-auto lg:overscroll-contain",
@@ -1912,7 +1943,7 @@ function GroupBlock({
           </div>
         )}
         {isPassageSplit && <ReadingSplitDivider value={readingSplit} onChange={setReadingSplit} containerRef={splitRef} />}
-        {taskContent ? <div ref={questionsRef} data-testid="reading-task-groups" className={cn(
+        {taskContent ? <div ref={questionsRef} data-scroll-panel data-testid="reading-task-groups" className={cn(
           "min-h-0 min-w-0 space-y-3 lg:block lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin",
           tabbed && readingMobileTab === "passage" && "hidden",
         )}>{taskContent}</div> : <div className={cn("min-h-0 min-w-0", isWritingSplit ? "flex flex-col lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pl-2 lg:pr-1 scrollbar-thin" : "space-y-4")}>

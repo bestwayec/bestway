@@ -11,6 +11,7 @@ import { multilevelQuestionAnswered } from "@/lib/multilevel-completeness";
 
 import { objectiveNumberLabel, objectivePositionCount, selectedObjectiveOptions } from "@/lib/objective-question";
 import { examContentUnits } from "@/lib/exam-content-units";
+import { scrollElementIntoViewSmart, waitForElementById } from "@/lib/smart-scroll";
 
 export interface CbtSectionStepperProps {
   attemptId?: string;
@@ -178,22 +179,29 @@ export function CbtSectionStepper({
     });
   };
 
+  const cancelJumpRef = React.useRef<(() => void) | null>(null);
+  React.useEffect(() => () => { cancelJumpRef.current?.(); }, []);
+
   const jumpToQuestion = (q: (typeof flattenedQuestions)[number]) => {
+    cancelJumpRef.current?.();
     setActivePartIndex(q.groupIndex);
     setActiveQuestionId(q.id);
-    setTimeout(() => {
-      const element = document.getElementById(`q-${q.id}`);
-      if (!element) return;
+    cancelJumpRef.current = waitForElementById(`q-${q.id}`, (element) => {
       const focusQuestion = () => {
-        element.scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth", block: "center", inline: "nearest" });
-        const target = element.querySelector<HTMLElement>("input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select, [role=radio], button:not([disabled])");
+        scrollElementIntoViewSmart(element, { block: "center" });
+        const target = element.querySelector<HTMLElement>(
+          "input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select, [role=radio], button:not([disabled])",
+        );
         if (target) target.focus({ preventScroll: true });
-        else { element.tabIndex = -1; element.focus({ preventScroll: true }); }
+        else {
+          element.tabIndex = -1;
+          element.focus({ preventScroll: true });
+        }
       };
       const visible = element.dispatchEvent(new Event("bw-exam-show-question", { bubbles: true, cancelable: true }));
       if (visible) focusQuestion();
       else requestAnimationFrame(focusQuestion);
-    }, 50);
+    });
   };
 
   const activeUnit = units[activePartIndex] ?? units[0];
