@@ -7,6 +7,12 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 56-BLOK: CD-IELTS Exam UI — 1-bosqich: Word-Snap Highlight Engine, Theme Tokens & Synced Navigator (branch `feat/cd-ielts-exam-ui`)
+- **Word-Boundary Highlight Engine (`frontend/src/lib/highlight-engine.ts`)**: `Intl.Segmenter` (Unicode regex zaxirasi bilan) yordamida yarim kesilgan so'z tanlovlari (`Co[mplete]`, `reg[arded as a probl]em`) to'liq so'z chegaralariga tekislandi; double-click oxiridagi bo'sh joy tozalanadi. `TreeWalker` matn tugunlari orqali teglararo (`<strong>`, `<em>`, `<td>`) xavfsiz belgilash joriy qilindi (`surroundContents` olib tashlandi) va nisbiy matn ofsetlari har bir bo'lim/passaj bo'yicha (`CbtAnnotatedText`, `GappedContent`, `CdExamView`) alohida saqlanadi.
+- **Yagona mavzu va High-Contrast tokenlari (`globals.css`, `exam-settings.ts`, `theme-provider.tsx`)**: Listening/Reading dagi nomuvofiq highlight uslublari birxillashtirildi; Black/Yellow High Contrast rejimida belgilangan matn `#FACC15` fon va `#000000` matn (`text-decoration: none`) bilan berildi; tanlangan mavzu barcha imtihon yo'nalishlari bo'yicha `localStorage` + hodisalar orqali saqlanadi.
+- **Imtihon sarlavhasi va navigator sinxronizatsiyasi (`mock-runner.tsx`, `cbt-section-stepper.tsx`, `en.json`, `uz.json`)**: `No pending edits` yozuvi ixcham sinxronlash indikatori (ikonka + `Saved` / `Saving...` / `Offline`) bilan almashtirildi; pastki savol navigatori faol belgisi `onFocusCapture` va `IntersectionObserver` orqali ko'rinib turgan savol bilan sinxronlandi.
+- **Tekshiruv**: `npx tsc --noEmit` (0 xato); `highlight-engine.spec.ts` (5/5), `cbt2-phase2.spec.ts` (5/5), `cbt-annotated-text.spec.ts` (3/3), `runner-status-chips.spec.ts` (4/4), `exam-settings.spec.ts` (5/5), `gapped-content.spec.ts` (3/3).
+
 ### 55-BLOK: Exam Builder 2.0 — JSON import/eksport, 18 ta ishlaydigan shablon, CEFR Multilevel (2026-11-22) — branch `claude/blissful-planck-wa3s0n`
 - **Tasdiqlangan xatolar tuzatildi**: Import oynasidagi 12 shablondan 3 tasi (Full CBT, Writing, Speaking) server importeri tomonidan rad etilardi; "Multi-Level Full CBT" aslida IELTS Listening/Reading (88 savol) edi — platformaning `UZBMB_MULTILEVEL_EN_2026_V2` blueprintiga ko'ra qayta qurildi (35 + 35 + 3 vazifa + 4 qism); to'liq 4 ko'nikmali IELTS paketi savol raqamlari ko'nikmalar bo'yicha qayta boshlangani uchun hech qachon import bo'lmasdi; bir nechta task-guruhli Reading full mock readiness'dan o'tmasdi.
 - **Yangi**: `GET /mock/exams/<id>/export[?skill=]` (faqat egasi/admin, kalitlar bor; talaba 403) va ro'yxat/muharrirdagi "Export JSON"; import → eksport → qayta import 18 shablonning har biri uchun aynan bir xil (pytest, PostgreSQL). Ixtiyoriy maydonlar: `cefrLevel`, `skillTags`, `evidenceText`, `audioStartSec`, guruh `maxScore`/`stimulusRef`. Migratsiya yo'q.
@@ -411,6 +417,7 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 - **Holat**: PR #184 merge qilindi (91ffbec), CI yashil. 2026-11-15 prod'ga deploy qilindi: `buildCommit` 91ffbec, bestwayec.uz va api 200, core.0010 migratsiyasi qo'llandi, deploydan keyin 5xx yo'q. Deploy 0b6073a dan keyingi barcha PR'larni (#103–#184) chiqardi.
 
 ## Keyingi qadamlar
+- **CD-IELTS Exam UI 2–5-bosqichlar (`docs/ielts_ui_roadmap.md`)**: 2-bosqich (Listening & Reading savol renderlari, audio/split), 3-bosqich (Writing & Speaking), 4-bosqich (Taymer/Autosave/Submit), 5-bosqich (Natijalar tahlili va baholash).
 - Record Mock: prod'da faqat 8 s placeholder WAV bor — haqiqiy Listening audio `media/exams/record_mock_1/` ga qo'yilmaguncha imtihon nashr qilinmaydi.
 - Birinchi haqiqiy guruh imtihonidan keyin `SubmissionHandoff` jadvalida `done_at IS NULL` qatorlar qolmaganini tekshirish.
 
@@ -471,8 +478,12 @@ Muhim: `mock-result-view.tsx` main'da `\r\r\n` qator oxirlari bilan buzilgan edi
 6. **U1–U6**: qavsli tugma matni, i18n (uz/en), bir qatordagi teng balandlikdagi track kartalari, umumiy `LoadErrorPanel`, quiz skeletonlari, video kartalar tekislandi.
 
 ## Jarayonda
+- CD-IELTS Exam UI 5 bosqichli yangilanishi (`feat/cd-ielts-exam-ui`): 1-bosqich yakunlandi, 2-bosqichga tayyor.
 - OpenRouter kalitini serverda almashtirish: skript tayyor (`~/set-openrouter-key.sh`), foydalanuvchi kalitni yashirin promptga kiritishi kerak.
 - `ru` locale mavjud emas (faqat uz/en) — to'liq tarjima alohida ish.
+
+## Muhim qarorlar
+- Highlight mexanizmi `Intl.Segmenter` va `TreeWalker` asosida `frontend/src/lib/highlight-engine.ts` ga markazlashtirildi; eski `surroundContents` va `innerHTML` saqlash usullari olib tashlandi.
 
 
 ### 17-BLOK: CI/CD tiklash — deploy rollback, CI concurrency (PR #98)

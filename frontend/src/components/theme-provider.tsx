@@ -55,6 +55,13 @@ export function ThemeProvider({
       setThemeState(resolveStoredTheme(localStorage.getItem(storageKey)));
     } catch {}
     setResolved(true);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === storageKey) {
+        setThemeState(resolveStoredTheme(event.newValue));
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [storageKey]);
 
   React.useEffect(() => {

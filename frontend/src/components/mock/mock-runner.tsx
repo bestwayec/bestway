@@ -13,8 +13,10 @@ import {
   Send,
   StickyNote,
   Trash2,
+  WifiOff,
   X,
 } from "lucide-react";
+import { useTheme } from "@/components/theme-provider";
 import { StrictErrorBoundary } from "@/components/common/StrictErrorBoundary";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -79,7 +81,7 @@ import { SubmitConfirmModal } from "./submit-confirm-modal";
 import { AdvanceConfirmModal } from "./advance-confirm-modal";
 import { clipboardDecision, countWords, distinctWritingTaskContent, suggestedWritingMinutes, WRITING_AREA_ATTRIBUTE } from "@/lib/writing-rules";
 import { ExamToolbar, type ExamToolbarHandle } from "./exam-toolbar";
-import { examSettingsClasses, DEFAULT_EXAM_SETTINGS, EXAM_VOLUME_EVENT, loadExamSettings, saveExamSettings, TEXT_ZOOM, timerAlert, timerTone, type ExamSettings } from "@/lib/exam-settings";
+import { examSettingsClasses, DEFAULT_EXAM_SETTINGS, EXAM_SETTINGS_EVENT, EXAM_VOLUME_EVENT, loadExamSettings, saveExamSettings, TEXT_ZOOM, timerAlert, timerTone, type ExamSettings } from "@/lib/exam-settings";
 import { readLocal, resolveOnOpen, toDocument, touchLocal } from "@/lib/exam-workspace";
 import { ExamNotesPanel } from "./exam-notes-panel";
 import { VocabLookup, VOCAB_TEXT_ATTRIBUTE } from "./vocab-lookup";
@@ -199,9 +201,27 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
 
   // Simulator Mode ('cdi' | 'dtm') + CDI Contrast Theme + Notes Drawer + Fullscreen
   const [simulatorMode, setSimulatorMode] = React.useState<ExamSimulatorMode>("cdi");
-  // Text size, colours and volume chosen in Settings (this device only).
+  const { setTheme: setSiteTheme } = useTheme();
+  // Text size, colours and volume chosen in Settings (persisted across exam routes).
   const [examSettings, setExamSettings] = React.useState<ExamSettings>(() => (typeof window === "undefined" ? DEFAULT_EXAM_SETTINGS : loadExamSettings()));
   const updateExamSettings = React.useCallback((next: ExamSettings) => { setExamSettings(next); saveExamSettings(next); }, []);
+  React.useEffect(() => {
+    const loaded = loadExamSettings();
+    setExamSettings(loaded);
+    if (loaded.theme !== "site") {
+      setSiteTheme(loaded.theme);
+    }
+    const onSettingsSync = () => setExamSettings(loadExamSettings());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "bw_exam_settings") setExamSettings(loadExamSettings());
+    };
+    window.addEventListener(EXAM_SETTINGS_EVENT, onSettingsSync);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(EXAM_SETTINGS_EVENT, onSettingsSync);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [setSiteTheme]);
   React.useEffect(() => {
     const onVolume = (event: Event) => {
       const volume = Number((event as CustomEvent<number>).detail);
@@ -1441,17 +1461,20 @@ export function StatusChip({ tone = "neutral", children, className }: { tone?: "
 export function SaveStatusChip({ state, label, compact = false }: { state: DisplaySaveState; label: string; compact?: boolean }) {
   const failed = state === "error" || state === "offline" || state === "conflict";
   const working = state === "saving" || state === "retrying" || state === "submitting";
+  const synced = state === "idle" || state === "saved" || state === "submitted";
   return (
     <span role="status" aria-live="polite" title={label} className="shrink-0">
-      <StatusChip tone={failed ? "danger" : state === "saved" || state === "submitted" ? "success" : state === "locked" ? "warning" : "neutral"} className={compact ? "max-sm:max-w-[25vw] sm:max-w-[175px] px-2 text-xs" : undefined}>
+      <StatusChip tone={failed ? "danger" : synced ? "success" : state === "locked" ? "warning" : "neutral"} className={compact ? "max-sm:max-w-[28vw] sm:max-w-[175px] px-2 text-xs" : undefined}>
         {working ? (
           <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+        ) : state === "offline" ? (
+          <WifiOff className="size-3.5 shrink-0" aria-hidden />
         ) : failed ? (
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
-        ) : state === "saved" || state === "submitted" ? (
+        ) : synced ? (
           <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
         ) : null}
-        <span className={cn(compact && "min-w-0 truncate", compact && state === "saved" && "max-sm:sr-only")}>{label}</span>
+        <span className={cn(compact && "min-w-0 truncate")}>{label}</span>
       </StatusChip>
     </span>
   );
@@ -1537,6 +1560,7 @@ export function GuidedMultilevelGroups({
   onToggleFlag?: (qid: string) => void;
 }) {
   const tg = useTranslations("mock.runnerUx");
+  const tt = useTranslations("mock.textTools");
   const safeGroups = groups || [];
   const group = safeGroups[activeTask] ?? safeGroups[0];
   const sequence = skill === "speaking" && timed;
@@ -1654,6 +1678,7 @@ function GroupBlock({
   practice?: { script?: string | null; revealed: Set<string> } | null;
 }) {
   const tg = useTranslations("mock.runnerUx");
+  const tt = useTranslations("mock.textTools");
   const readingPositionKey = `bw_exam_reading_${attemptId}_v${contentVersion ?? 0}_${group.id}`;
   const [readingMobileTab, setReadingMobileTab] = React.useState<"passage" | "questions">(() => {
     try { return sessionStorage.getItem(`${readingPositionKey}_tab`) === "questions" ? "questions" : "passage"; }
@@ -2025,6 +2050,8 @@ function GroupBlock({
             <GappedContent
               contentHtml={group.contentHtml!}
               questions={group.questions}
+              highlightStorageKey={skill === "listening" || skill === "reading" ? `${attemptId}.${group.id}.content` : undefined}
+              highlightLabels={{ highlight: tt("highlight"), clear: tt("clearShort"), toolbar: tt("toolbar") }}
               renderGap={({ number, question }) =>
                 question ? (
                   <span id={`q-${question.id}`} className="mx-1 inline-flex max-w-full items-center gap-1 align-middle">

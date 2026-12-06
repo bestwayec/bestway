@@ -510,23 +510,27 @@ body:has(.bw-landing) {
     overscroll-behavior-x: contain;
   }
 
-  /* Imtihon markerlari (CBT 3.2) */
+  /* Imtihon markerlari (CD-IELTS unified highlight tokens) */
   mark.cd-mark,
   mark.cbt-highlight {
-    background: rgba(250, 204, 21, 0.42);
+    background: rgba(250, 204, 21, 0.45);
     color: inherit;
+    text-decoration: none;
     border-radius: 2px;
     padding: 0 2px;
   }
 
   .dark mark.cd-mark,
   .dark mark.cbt-highlight {
-    background: rgba(250, 204, 21, 0.30);
+    background: rgba(250, 204, 21, 0.32);
+    color: inherit;
+    text-decoration: none;
   }
 
   mark.cbt-highlight-green {
     background: rgba(34, 197, 94, 0.32);
     color: inherit;
+    text-decoration: none;
     border-radius: 2px;
     padding: 0 2px;
   }
@@ -534,6 +538,7 @@ body:has(.bw-landing) {
   mark.cbt-highlight-pink {
     background: rgba(244, 114, 182, 0.34);
     color: inherit;
+    text-decoration: none;
     border-radius: 2px;
     padding: 0 2px;
   }
@@ -541,6 +546,7 @@ body:has(.bw-landing) {
   mark.cbt-highlight-blue {
     background: rgba(56, 189, 248, 0.34);
     color: inherit;
+    text-decoration: none;
     border-radius: 2px;
     padding: 0 2px;
   }
@@ -619,7 +625,7 @@ html:not(.dark) .exam-theme-standard {
   --brand-fg: #0a0a0a;
   --brand-subtle: #262626;
   --brand-subtle-fg: #fde047;
-  --highlight: #2563eb;
+  --highlight: #facc15;
   --success: #4ade80;
   --success-bg: #052e16;
   --success-border: #166534;
@@ -634,6 +640,16 @@ html:not(.dark) .exam-theme-standard {
   --info-border: #075985;
   background: var(--bg);
   color: var(--fg);
+}
+.exam-theme-yellow-on-black mark.cd-mark,
+.exam-theme-yellow-on-black mark.cbt-highlight,
+.exam-theme-yellow-on-black mark.cbt-highlight-green,
+.exam-theme-yellow-on-black mark.cbt-highlight-pink,
+.exam-theme-yellow-on-black mark.cbt-highlight-blue,
+.exam-theme-yellow-on-black mark[data-annotation-mark] {
+  background: #FACC15;
+  color: #000000;
+  text-decoration: none;
 }
 .exam-theme-black-on-cream {
   --bg: #fdf6e3;
@@ -663,6 +679,12 @@ html:not(.dark) .exam-theme-standard {
   --info-border: #93c5d8;
   background: var(--bg);
   color: var(--fg);
+}
+.exam-theme-black-on-cream mark.cd-mark,
+.exam-theme-black-on-cream mark.cbt-highlight {
+  background: rgba(250, 204, 21, 0.55);
+  color: #1c1917;
+  text-decoration: none;
 }
 
 /* Exam Settings 2.0 (CBT 2.0): comfort options, applied to the exam area only and in place. */

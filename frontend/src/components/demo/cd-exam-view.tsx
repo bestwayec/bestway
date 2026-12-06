@@ -29,6 +29,15 @@ import { buttonVariants } from "@/components/ui/button-variants";
 import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
 import { ErrorBoundary } from "@/components/common/error-boundary";
+import {
+  getContainerPlainText,
+  getRelativeTextOffset,
+  snapSelectionToWordBoundaries,
+  unwrapHighlightMarksInDom,
+  wrapHighlightRangeInDom,
+} from "@/lib/highlight-engine";
+import { DEFAULT_EXAM_SETTINGS, examSettingsClasses, loadExamSettings, type ExamSettings } from "@/lib/exam-settings";
+import type { WorkspaceRangeMark } from "@/lib/exam-workspace";
 import type {
   MockExamDetail,
   MockGroup,
@@ -116,9 +125,14 @@ export function CdExamView({ exam }: { exam: MockExamDetail }) {
   const [helpOpen, setHelpOpen] = React.useState(false);
   const [hidden, setHidden] = React.useState(false);
   const [secondsLeft, setSecondsLeft] = React.useState(totalMinutes * 60);
-  const [savedHtml, setSavedHtml] = React.useState<Record<string, string>>({});
+  const [highlightRanges, setHighlightRanges] = React.useState<Record<string, WorkspaceRangeMark[]>>({});
+  const [examSettings, setExamSettings] = React.useState<ExamSettings>(DEFAULT_EXAM_SETTINGS);
   const leftRef = React.useRef<HTMLDivElement | null>(null);
   const rightRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    setExamSettings(loadExamSettings());
+  }, []);
 
   // Live countdown — display only (demo never auto-submits).
   React.useEffect(() => {
@@ -133,50 +147,79 @@ export function CdExamView({ exam }: { exam: MockExamDetail }) {
 
   function goPart(i: number) {
     const clamped = Math.max(0, Math.min(i, parts.length - 1));
-    // Persist passage highlights of the outgoing part.
-    if (leftRef.current && part) {
-      const root = leftRef.current.querySelector("[data-passage]");
-      if (root) setSavedHtml((h) => ({ ...h, [part.group.id]: root.innerHTML }));
-    }
     setPartIdx(clamped);
     rightRef.current?.scrollTo({ top: 0 });
     leftRef.current?.scrollTo({ top: 0 });
   }
 
-  // Restore saved highlights when the part mounts.
+  // Re-apply relative-offset highlights whenever the part or ranges change.
   React.useEffect(() => {
     if (!part) return;
-    const root = leftRef.current?.querySelector("[data-passage]");
-    const html = savedHtml[part.group.id];
-    if (root && html) root.innerHTML = html;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [partIdx]);
+    const root = leftRef.current?.querySelector<HTMLElement>("[data-passage]");
+    if (!root) return;
+    unwrapHighlightMarksInDom(root);
+    for (const r of highlightRanges[part.group.id] ?? []) {
+      wrapHighlightRangeInDom(root, r.start, r.end, {
+        markId: r.id,
+        color: r.color ?? "yellow",
+        className: "cd-mark cursor-pointer",
+      });
+    }
+  }, [part, highlightRanges]);
 
   function highlightSelection() {
-    const root = leftRef.current?.querySelector("[data-passage]");
+    if (!part) return;
+    const root = leftRef.current?.querySelector<HTMLElement>("[data-passage]");
     const sel = window.getSelection();
-    if (!root || !sel || sel.isCollapsed || !root.contains(sel.anchorNode)) return;
-    try {
-      const range = sel.getRangeAt(0);
-      const mark = document.createElement("mark");
-      mark.className = "cd-mark";
-      range.surroundContents(mark);
+    if (!root || !sel || sel.isCollapsed || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
+    const rawStart = getRelativeTextOffset(root, range.startContainer, range.startOffset);
+    const rawEnd = getRelativeTextOffset(root, range.endContainer, range.endOffset);
+    if (rawStart === null || rawEnd === null || rawEnd <= rawStart) {
       sel.removeAllRanges();
-    } catch {
-      sel.removeAllRanges();
+      return;
     }
+    const snapped = snapSelectionToWordBoundaries(getContainerPlainText(root), rawStart, rawEnd);
+    if (snapped) {
+      const groupId = part.group.id;
+      setHighlightRanges((prev) => {
+        const current = prev[groupId] ?? [];
+        if (current.some((r) => r.start === snapped.start && r.end === snapped.end)) return prev;
+        return {
+          ...prev,
+          [groupId]: [
+            ...current,
+            {
+              id: `cd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              start: snapped.start,
+              end: snapped.end,
+              quote: snapped.quote,
+              color: "yellow",
+            },
+          ],
+        };
+      });
+    }
+    sel.removeAllRanges();
   }
 
   function clearHighlights() {
-    const root = leftRef.current?.querySelector("[data-passage]");
-    if (!root) return;
-    root.querySelectorAll("mark.cd-mark").forEach((m) => {
-      const parent = m.parentNode;
-      if (!parent) return;
-      while (m.firstChild) parent.insertBefore(m.firstChild, m);
-      parent.removeChild(m);
-      parent.normalize();
-    });
+    if (!part) return;
+    setHighlightRanges((prev) => ({ ...prev, [part.group.id]: [] }));
+  }
+
+  function handlePassageClick(event: React.MouseEvent<HTMLDivElement>) {
+    if (!part) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+    const mark = (event.target as HTMLElement | null)?.closest<HTMLElement>("mark[data-annotation-mark]");
+    const markId = mark?.dataset.annotationId;
+    if (!markId) return;
+    setHighlightRanges((prev) => ({
+      ...prev,
+      [part.group.id]: (prev[part.group.id] ?? []).filter((r) => r.id !== markId),
+    }));
   }
 
   function toggleFlag(id: string) {
@@ -199,7 +242,7 @@ export function CdExamView({ exam }: { exam: MockExamDetail }) {
   const expired = totalMinutes > 0 && secondsLeft === 0;
 
   return (
-    <div className={cn(FONT_CLASS[fontSize])}>
+    <div className={cn(FONT_CLASS[fontSize], examSettingsClasses(examSettings))}>
       {/* ── Top bar ── */}
       <div className="sticky top-0 z-30 border-y border-border bg-bg/95 backdrop-blur">
         <div className="flex w-full items-center justify-between gap-2 px-3 py-2 sm:px-5">
@@ -301,7 +344,7 @@ export function CdExamView({ exam }: { exam: MockExamDetail }) {
           )}
 
           <div className="rounded-card border border-border bg-surface p-4">
-            <div data-passage>
+            <div data-passage onClick={handlePassageClick}>
               {part.group.title && <p className="text-center text-base font-bold text-fg">{part.group.title}</p>}
               {part.group.instructions && (
                 <p className="mt-1 text-xs text-fg-muted">{part.group.instructions}</p>

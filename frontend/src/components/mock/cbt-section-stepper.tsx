@@ -180,10 +180,14 @@ export function CbtSectionStepper({
   };
 
   const cancelJumpRef = React.useRef<(() => void) | null>(null);
+  const unitHostRef = React.useRef<HTMLDivElement | null>(null);
+  const partPaletteRef = React.useRef<HTMLDivElement | null>(null);
+  const focusLockUntilRef = React.useRef(0);
   React.useEffect(() => () => { cancelJumpRef.current?.(); }, []);
 
   const jumpToQuestion = (q: (typeof flattenedQuestions)[number]) => {
     cancelJumpRef.current?.();
+    focusLockUntilRef.current = Date.now() + 450;
     setActivePartIndex(q.groupIndex);
     setActiveQuestionId(q.id);
     cancelJumpRef.current = waitForElementById(`q-${q.id}`, (element) => {
@@ -326,6 +330,7 @@ export function CbtSectionStepper({
         data-answered={isAns || undefined}
         data-flagged={isFlag || undefined}
         data-pending={isPending || undefined}
+        data-active={isCurrent ? "true" : undefined}
       >
         {q.displayLabel}
         {isAns && !isPending && <span className="absolute bottom-0.5 left-1/2 h-0.5 w-3 -translate-x-1/2 rounded-full bg-current opacity-80" aria-hidden />}
@@ -335,7 +340,62 @@ export function CbtSectionStepper({
     );
   };
 
-  const partQuestions = flattenedQuestions.filter((q) => q.groupIndex === activePartIndex);
+  const partQuestions = React.useMemo(
+    () => flattenedQuestions.filter((q) => q.groupIndex === activePartIndex),
+    [flattenedQuestions, activePartIndex],
+  );
+  const partQuestionIdsKey = partQuestions.map((q) => q.id).join(",");
+
+  // Keep the bottom navigator active badge synced with whichever question is scrolled into view.
+  React.useEffect(() => {
+    const host = unitHostRef.current;
+    if (!host || typeof IntersectionObserver === "undefined" || !partQuestionIdsKey) return;
+    const partQuestionIdSet = new Set(partQuestionIdsKey.split(","));
+    const questionElements = [...host.querySelectorAll<HTMLElement>('[id^="q-"]')].filter((el) =>
+      partQuestionIdSet.has(el.id.slice(2)),
+    );
+    if (questionElements.length === 0) return;
+
+    const candidateRoot = questionElements[0].closest<HTMLElement>("[data-scroll-panel]");
+    const scrollRoot =
+      candidateRoot && candidateRoot.scrollHeight > candidateRoot.clientHeight ? candidateRoot : null;
+    const visible = new Map<string, { ratio: number; top: number }>();
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const qid = entry.target.id.slice(2);
+          if (entry.isIntersecting && entry.intersectionRatio > 0) {
+            visible.set(qid, { ratio: entry.intersectionRatio, top: entry.boundingClientRect.top });
+          } else {
+            visible.delete(qid);
+          }
+        }
+        if (Date.now() < focusLockUntilRef.current || visible.size === 0) return;
+        let bestId: string | null = null;
+        let bestScore = Infinity;
+        for (const [qid, info] of visible.entries()) {
+          // Prefer the topmost visible question; reward higher intersection ratio on ties.
+          const score = Math.abs(info.top) - info.ratio * 40;
+          if (score < bestScore) {
+            bestScore = score;
+            bestId = qid;
+          }
+        }
+        if (bestId) setActiveQuestionId((prev) => (prev === bestId ? prev : bestId));
+      },
+      { root: scrollRoot, rootMargin: "-8% 0px -50% 0px", threshold: [0, 0.25, 0.5, 1] },
+    );
+
+    for (const el of questionElements) observer.observe(el);
+    return () => observer.disconnect();
+  }, [activePartIndex, partQuestionIdsKey]);
+
+  React.useEffect(() => {
+    const activeBadge = partPaletteRef.current?.querySelector<HTMLElement>('[data-active="true"]');
+    activeBadge?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeQuestionId]);
+
   const partTabStop = tabStopIn(partQuestions.map((q) => q.id));
   const sheetTabStop = tabStopIn(flattenedQuestions.map((q) => q.id));
   const onLastQuestion = currentIndex >= flattenedQuestions.length - 1;
@@ -369,10 +429,14 @@ export function CbtSectionStepper({
       {/* The open part */}
       {activeUnit && (
         <div
+          ref={unitHostRef}
           className="flex min-h-0 min-w-0 flex-1 flex-col transition-opacity duration-200 lg:overflow-hidden"
           onFocusCapture={(event) => {
             const element = (event.target as HTMLElement).closest<HTMLElement>('[id^="q-"]');
-            if (element) setActiveQuestionId(element.id.slice(2));
+            if (element) {
+              focusLockUntilRef.current = Date.now() + 400;
+              setActiveQuestionId(element.id.slice(2));
+            }
           }}
         >
           {renderGroupBlock(activeUnit.source, onReviewComplete, activePartIndex, activeUnit.groups, activeUnit.number, activeUnit.key)}
@@ -489,6 +553,7 @@ export function CbtSectionStepper({
           {/* Active part's question numbers: wraps cleanly at md..lg so nothing clips; single spacious strip at xl+ */}
           {partQuestions.length > 0 && !focus && (
             <div
+              ref={partPaletteRef}
               data-testid="part-palette"
               className="hidden min-w-0 flex-1 flex-wrap items-center gap-1 px-0.5 py-0.5 md:flex xl:order-2 xl:flex-nowrap xl:overflow-x-auto"
               role="toolbar"

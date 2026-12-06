@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 import { ErrorBoundary } from "@/components/common/error-boundary";
 import { StrictErrorBoundary } from "@/components/common/StrictErrorBoundary";
 import { normalizeExamPayload } from "@/lib/normalize-exam";
+import { snapSelectionToWordBoundaries } from "@/lib/highlight-engine";
 import type {
   MockExamDetail,
   MockGroup,
@@ -539,7 +540,9 @@ export function CDLayout({
     if (typeof window === "undefined") return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) return;
-    const text = sel.toString().trim();
+    const rawText = sel.toString();
+    const snapped = snapSelectionToWordBoundaries(rawText, 0, rawText.length);
+    const text = snapped?.quote ?? rawText.trim();
     if (text.length > 1 && !highlights.includes(text)) {
       const updated = [...highlights, text];
       setHighlights(updated);
@@ -579,7 +582,7 @@ export function CDLayout({
         highlights.some((h) => h.toLowerCase() === chunk.toLowerCase()) ? (
           <mark
             key={idx}
-            className="rounded bg-warning/40 text-fg px-1 py-0.5 font-medium transition-colors"
+            className="cbt-highlight"
           >
             {chunk}
           </mark>

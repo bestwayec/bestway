@@ -144,4 +144,98 @@ describe("CbtAnnotatedText CBT 3.2", () => {
     });
     expect(host.querySelectorAll("mark[data-annotation-mark]").length).toBe(0);
   });
+
+  it("snaps mid-word drags to full words, trims double-click trailing space, and preserves offsets across passage switches", async () => {
+    const p1Text = "This is regarded as a problem in coastal cities.";
+    const p2Text = "Second passage discusses urban planning.";
+
+    await act(async () => {
+      root.render(
+        React.createElement(CbtAnnotatedText, {
+          text: p1Text,
+          storageKey: "att2.p1.passage",
+          skill: "reading",
+          locationLabel: "Passage 1",
+        }),
+      );
+    });
+
+    const para = host.querySelector<HTMLElement>('[data-para-idx="0"]')!;
+    const textNode = para.firstChild!;
+    const dragStart = p1Text.indexOf("arded");
+    const dragEnd = p1Text.indexOf("em in");
+    const range = document.createRange();
+    range.setStart(textNode, dragStart);
+    range.setEnd(textNode, dragEnd);
+    range.getBoundingClientRect = () =>
+      ({ top: 150, bottom: 170, left: 100, right: 220, width: 120, height: 20, x: 100, y: 150, toJSON: () => {} });
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    await act(async () => {
+      para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    const applyBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="highlight-apply"]')!;
+    expect(applyBtn).not.toBeNull();
+    await act(async () => {
+      applyBtn.click();
+    });
+
+    const p1Marks = host.querySelectorAll<HTMLElement>("mark[data-annotation-mark]");
+    expect(p1Marks.length).toBe(1);
+    expect(p1Marks[0].textContent).toBe("regarded as a problem");
+
+    // Switch to Passage 2 -> P1 highlights disappear from DOM; select "urban " (with trailing space)
+    await act(async () => {
+      root.render(
+        React.createElement(CbtAnnotatedText, {
+          text: p2Text,
+          storageKey: "att2.p2.passage",
+          skill: "reading",
+          locationLabel: "Passage 2",
+        }),
+      );
+    });
+    expect(host.querySelectorAll("mark[data-annotation-mark]").length).toBe(0);
+
+    const para2 = host.querySelector<HTMLElement>('[data-para-idx="0"]')!;
+    const textNode2 = para2.firstChild!;
+    const dblStart = p2Text.indexOf("urban");
+    const dblRange = document.createRange();
+    dblRange.setStart(textNode2, dblStart);
+    dblRange.setEnd(textNode2, dblStart + "urban ".length);
+    dblRange.getBoundingClientRect = () =>
+      ({ top: 150, bottom: 170, left: 100, right: 160, width: 60, height: 20, x: 100, y: 150, toJSON: () => {} });
+    sel.removeAllRanges();
+    sel.addRange(dblRange);
+
+    await act(async () => {
+      para2.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="highlight-apply"]')!.click();
+    });
+    const p2Marks = host.querySelectorAll<HTMLElement>("mark[data-annotation-mark]");
+    expect(p2Marks.length).toBe(1);
+    expect(p2Marks[0].textContent).toBe("urban");
+
+    // Switch back to Passage 1 -> Passage 1's highlight is preserved at exact offsets
+    await act(async () => {
+      root.render(
+        React.createElement(CbtAnnotatedText, {
+          text: p1Text,
+          storageKey: "att2.p1.passage",
+          skill: "reading",
+          locationLabel: "Passage 1",
+        }),
+      );
+    });
+    const restoredP1Marks = host.querySelectorAll<HTMLElement>("mark[data-annotation-mark]");
+    expect(restoredP1Marks.length).toBe(1);
+    expect(restoredP1Marks[0].textContent).toBe("regarded as a problem");
+  });
 });
