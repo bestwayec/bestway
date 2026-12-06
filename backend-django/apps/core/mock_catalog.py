@@ -124,7 +124,7 @@ def shape_question(question, answers: bool):
         "wordLimit": question.word_limit,
         "answerRule": question.answer_rule,
     }
-    from .mock_rules import canonical_decision
+    from .mock_rules import canonical_decision, normalized_map_input_mode
     if question.type in ('true_false_notgiven', 'yes_no_notgiven') and value['options']:
         value['options'] = ['NOT GIVEN' if canonical_decision(o) == 'NOT_GIVEN' else canonical_decision(o) for o in value['options']]
     if answers:
@@ -190,7 +190,9 @@ def shape_exam(exam, answers: bool, include_sections: bool = True):
             shaped["groups"].append({
                 "id": group.id, "sortOrder": group.sort_order, "title": group.title, "instructions": group_instructions,
                 "passageText": group_passage, "contentHtml": group.content_html, "contentLayout": group.content_layout,
-                "optionsReusable": group.options_reusable, "hasAudio": bool(group.audio_key),
+                "optionsReusable": group.options_reusable,
+                "inputMode": normalized_map_input_mode(group, questions),
+                "hasAudio": bool(group.audio_key),
                 "audioUrl": media_url(group.id, 'audio') if group.audio_key else None,
                 "imageUrl": media_url(group.id, 'image') if group.image_key else None,
                 "partNumber": group.part_number, "audioDurationSec": group.audio_duration_sec,

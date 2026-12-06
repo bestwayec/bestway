@@ -10,6 +10,7 @@ from .mock_parse import build_correct_answers
 from .mock_rules import (
     ANSWER_RULES,
     MANUAL_TYPES,
+    MAP_INPUT_MODES,
     QUESTION_TYPES,
     TEXT_TYPES,
     canonical_decision,
@@ -300,7 +301,7 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                     if not isinstance(group, dict):
                         add('GROUP', gb, 'group must be an object')
                         continue
-                    unknown(group, ('key', 'title', 'instructions', 'passageText', 'contentHtml', 'contentLayout', 'optionsReusable', 'audioScript', 'partNumber', 'audioPlayLimit', 'audioRef', 'imageRef', 'questions', 'maxScore', 'stimulusRef'), gb, 'group')
+                    unknown(group, ('key', 'title', 'instructions', 'passageText', 'contentHtml', 'contentLayout', 'inputMode', 'optionsReusable', 'audioScript', 'partNumber', 'audioPlayLimit', 'audioRef', 'imageRef', 'questions', 'maxScore', 'stimulusRef'), gb, 'group')
                     if group.get('maxScore') is not None:
                         if skill not in ('writing', 'speaking'):
                             add('MAX_SCORE', gb + '/maxScore', 'maxScore is only for Writing and Speaking parts')
@@ -451,7 +452,8 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                             add('POINTS_INVALID', qb + '/points', 'IELTS manual tasks use 9 points')
                         if 'wordLimit' in question:
                             limit = question['wordLimit']
-                            needs = qt in TEXT_TYPES or (qt == 'map_labelling' and isinstance(options, list) and not options)
+                            no_options = options is None or (isinstance(options, list) and not [o for o in options if isinstance(o, str) and o.strip()])
+                            needs = qt in TEXT_TYPES or (qt == 'map_labelling' and no_options and group.get('inputMode') != 'letter_select')
                             if not needs:
                                 add('WORD_LIMIT', qb + '/wordLimit', 'wordLimit is only allowed for text completion answers')
                             elif not integer(limit) or not 1 <= limit <= 50:
@@ -468,7 +470,10 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                         if not nonblank(question.get('sourceRef')):
                             add('SOURCE_REF', qb + '/sourceRef', 'question.sourceRef must be non-blank')
                     counts['questions'] += len(questions)
-                    for issue in objective_group_issues(dict(contentLayout=group.get('contentLayout'), optionsReusable=group.get('optionsReusable'), imageKey=group.get('imageRef'), questions=[q for q in questions if isinstance(q, dict)]), skill in ('reading', 'listening')):
+                    group_input_mode = group.get('inputMode')
+                    if 'inputMode' in group and group_input_mode not in MAP_INPUT_MODES:
+                        add('INPUT_MODE', gb + '/inputMode', 'inputMode must be letter_select or word_input')
+                    for issue in objective_group_issues(dict(contentLayout=group.get('contentLayout'), inputMode=group_input_mode, optionsReusable=group.get('optionsReusable'), imageKey=group.get('imageRef'), questions=[q for q in questions if isinstance(q, dict)]), skill in ('reading', 'listening')):
                         publish_only = 'require an image' in issue or (template and 'key' in issue and all(
                             isinstance(q, dict) and q.get('correctAnswers') == [] for q in questions))
                         add('QUESTION_ENGINE', gb, issue, ('publish',) if publish_only else ('import',))

@@ -733,6 +733,8 @@ export interface MockGroup {
   passageHtml?: string | null;
   contentLayout: string | null;
   optionsReusable?: boolean | null;
+  /** Normalized response mode for map/diagram groups ("letter_select" | "word_input"). */
+  inputMode?: "letter_select" | "word_input" | null;
   /** Staff authoring responses only; omitted from student-shaped exams. */
   audioScript?: string | null;
   hasAudio: boolean;

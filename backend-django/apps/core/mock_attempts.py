@@ -1050,6 +1050,7 @@ def detail(actor, attempt_id):
                 if q.id in shown_in_practice:
                     item['revealed'] = True
                 shaped_group['questions'].append(item)
+            shaped_group['inputMode'] = normalized_map_input_mode(group, shaped_group['questions'])
             shaped['groups'].append(shaped_group)
         sections.append(shaped)
     # Numbers as shown on the paper, computed on the whole exam before a practice scope narrows it.

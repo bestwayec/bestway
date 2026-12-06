@@ -22,7 +22,7 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input, Textarea } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/input";
 import { ErrorState, Skeleton } from "@/components/ui/feedback";
 import {
   useAdvanceMockSection,
@@ -54,15 +54,16 @@ import {
   transitionListeningState,
   type ListeningExamState,
 } from "@/lib/listening-exam-machine";
-import { GappedContent, hasGappedDocument, sanitizeGappedContent } from "@/components/mock/gapped-content";
+import { hasGappedDocument } from "@/components/mock/gapped-content";
 import { MultilevelListening, MultilevelRecorder, type MediaPhase } from './multilevel-media';
 import { SpeakingRecorder } from './speaking-recorder';
 import { microphonePermission, recordingFileName } from '@/lib/microphone';
 import { canReuseMicReady, rememberMicReady } from '@/lib/mic-readiness';
 import { api } from '@/lib/api-client';
 import { hasPendingRecordings, hasActiveRecording } from '@/lib/durable-recordings';
-import { MatchingOptionBank, ObjectiveQuestionInput } from './objective-question-input';
-import { sharedMatchingOptions, usedMatchingOptions } from '@/lib/objective-question';
+import { ObjectiveQuestionRow } from "./groups/CompletionShared";
+import { resolveGroupRendererType } from "./groups/group-adapter";
+import { QuestionGroupDispatcher } from "./groups/QuestionGroupDispatcher";
 import { MultilevelSectionProgress, MultilevelTaskMeta, MultilevelTaskProgress, multilevelTaskLabels, multilevelTaskName, isExplainedSaveError, studentSaveErrorMessage, studentSubmitMessage, studentSubmitNeedsReview } from './multilevel-student-ui';
 import { MultilevelSubmitReview } from './multilevel-submit-review';
 import { multilevelMissingWork } from '@/lib/multilevel-completeness';
@@ -94,7 +95,6 @@ import { examSettingsClasses, DEFAULT_EXAM_SETTINGS, EXAM_SETTINGS_EVENT, EXAM_V
 import { readLocal, resolveOnOpen, toDocument, touchLocal } from "@/lib/exam-workspace";
 import { ExamNotesPanel } from "./exam-notes-panel";
 import { VocabLookup, VOCAB_TEXT_ATTRIBUTE } from "./vocab-lookup";
-import { RevealAnswer } from "./practice-tools";
 import { RunnerTools, PhoneToolsRow, ClearAnswersDialog } from "./runner-tools";
 import { ShortcutsDialog, useRunnerShortcuts } from "./runner-shortcuts";
 import { highlightCurrentSelection } from "./cbt-annotated-text";
@@ -159,7 +159,6 @@ function isSubmitted(status: unknown): boolean {
 const media = (path: string) => `/api/backend${path}`;
 
 import { examContentUnits } from "@/lib/exam-content-units";
-import { gapNumbersIn } from "@/components/exam-builder/reading-preview-model";
 import { nextSectionOnTimeout } from "@/lib/section-timeout";
 import { GroupImage } from "./group-image";
 export { GroupImage };
@@ -211,14 +210,18 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   // Simulator Mode ('cdi' | 'dtm') + CDI Contrast Theme + Notes Drawer + Fullscreen
   const [simulatorMode, setSimulatorMode] = React.useState<ExamSimulatorMode>("cdi");
   const { setTheme: setSiteTheme } = useTheme();
+  const setSiteThemeRef = React.useRef(setSiteTheme);
+  setSiteThemeRef.current = setSiteTheme;
   // Text size, colours and volume chosen in Settings (persisted across exam routes).
   const [examSettings, setExamSettings] = React.useState<ExamSettings>(() => (typeof window === "undefined" ? DEFAULT_EXAM_SETTINGS : loadExamSettings()));
   const updateExamSettings = React.useCallback((next: ExamSettings) => { setExamSettings(next); saveExamSettings(next); }, []);
   React.useEffect(() => {
     const loaded = loadExamSettings();
-    setExamSettings(loaded);
+    setExamSettings((prev) =>
+      JSON.stringify(prev) === JSON.stringify(loaded) ? prev : loaded,
+    );
     if (loaded.theme !== "site") {
-      setSiteTheme(loaded.theme);
+      setSiteThemeRef.current(loaded.theme);
     }
     const onSettingsSync = () => setExamSettings(loadExamSettings());
     const onStorage = (event: StorageEvent) => {
@@ -230,7 +233,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       window.removeEventListener(EXAM_SETTINGS_EVENT, onSettingsSync);
       window.removeEventListener("storage", onStorage);
     };
-  }, [setSiteTheme]);
+  }, []);
   React.useEffect(() => {
     const onVolume = (event: Event) => {
       const volume = Number((event as CustomEvent<number>).detail);
@@ -1835,7 +1838,6 @@ function GroupBlock({
   hideListeningPlayer?: boolean;
 }) {
   const tg = useTranslations("mock.runnerUx");
-  const tt = useTranslations("mock.textTools");
   const tp = useTranslations("mock.practiceTools");
   const [scriptOpen, setScriptOpen] = React.useState(false);
   const readingPositionKey = `bw_exam_reading_${attemptId}_v${contentVersion ?? 0}_${group.id}`;
@@ -1849,8 +1851,6 @@ function GroupBlock({
   const bodyScrollRef = React.useRef<HTMLDivElement>(null);
   const hasPassage = !taskOnly && !!(group.passageText || (skill === "reading" && group.imageUrl)) && !(skill === "writing" && sharedWritingStimulus);
   const hasGappedContent = hasGappedDocument(group.contentHtml);
-  const matchingBank = sharedMatchingOptions(group.questions);
-  const gapNumbers = React.useMemo(() => new Set(gapNumbersIn(sanitizeGappedContent(group.contentHtml ?? ""))), [group.contentHtml]);
 
   // Resolve single-audio timestamp boundaries for this Listening part
   const stimTs = group.stimulusRef as { startSec?: number; endSec?: number | null } | null | undefined;
@@ -1878,7 +1878,14 @@ function GroupBlock({
   const [readingSplit, setReadingSplit] = useReadingSplit();
   const [writingSplit, setWritingSplit] = useWritingSplit();
   const splitRef = React.useRef<HTMLDivElement>(null);
-  const isMapSplit = Boolean(skill === "listening" && group.imageUrl);
+  const isDispatchableObjectiveGroup =
+    skill !== "writing" &&
+    skill !== "speaking" &&
+    !group.questions.some((q) => q.type === "speaking_task" || ESSAY.has(q.type));
+  const rendererType = React.useMemo(
+    () => (isDispatchableObjectiveGroup ? resolveGroupRendererType(group, skill) : "default"),
+    [isDispatchableObjectiveGroup, group, skill],
+  );
   React.useEffect(() => {
     if (!tabbed) return;
     try { sessionStorage.setItem(`${readingPositionKey}_tab`, readingMobileTab); } catch {}
@@ -2044,7 +2051,7 @@ function GroupBlock({
               isBoundedSplit && "flex min-h-0 flex-1 flex-col lg:overflow-hidden",
             )}
           >
-      {group.imageUrl && !(skill === "reading" && taskContent) && !isMapSplit && !isWritingSplit && (
+      {group.imageUrl && !(skill === "reading" && taskContent) && !(isDispatchableObjectiveGroup && rendererType === "map_diagram_label") && !isWritingSplit && (
         <div className="mt-2">
           <GroupImage groupId={group.id} compact={skill === "speaking"} alt={group.title ? tg("pictureFor", { title: group.title }) : tg("pictureForPart")} />
         </div>
@@ -2085,7 +2092,7 @@ function GroupBlock({
           isBoundedSplit ? "mt-2 min-h-0 flex-1" : "mt-2",
           isPassageSplit || isWritingSplit
             ? "lg:grid lg:h-full lg:grid-cols-[minmax(280px,var(--reading-passage))_auto_minmax(320px,var(--reading-questions))] lg:items-stretch lg:gap-2 lg:overflow-hidden"
-            : isMapSplit && !hasGappedContent && "lg:grid lg:grid-cols-2 lg:items-start lg:gap-6",
+            : undefined,
         )}
         style={isPassageSplit
           ? ({ "--reading-passage": `${readingSplit}fr`, "--reading-questions": `${100 - readingSplit}fr` } as React.CSSProperties)
@@ -2093,16 +2100,6 @@ function GroupBlock({
             ? ({ "--reading-passage": `${writingSplit}fr`, "--reading-questions": `${100 - writingSplit}fr` } as React.CSSProperties)
             : undefined}
       >
-        {isMapSplit && (
-          // Sticky only beside the questions on wide screens; on phones a sticky
-          // map would cover the questions it belongs to.
-          <div className="mb-3 flex flex-col items-center justify-center rounded-xl border border-border bg-bg-subtle/50 p-3 shadow-inner lg:sticky lg:top-0 lg:mb-0 lg:max-h-full lg:overflow-y-auto">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-fg-muted">
-              {group.title || tg("map")}
-            </p>
-            <GroupImage groupId={group.id} alt={group.title ? tg("mapFor", { title: group.title }) : tg("mapForPart")} />
-          </div>
-        )}
         {isWritingSplit && (() => {
           const singleQuestion = (group?.questions || []).length === 1 ? group.questions[0] : null;
           const deduped = singleQuestion
@@ -2196,55 +2193,12 @@ function GroupBlock({
           "min-h-0 min-w-0 space-y-3 lg:block lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin",
           tabbed && readingMobileTab === "passage" && "hidden",
         )}>{taskContent}</div> : <div className={cn("min-h-0 min-w-0", isWritingSplit ? "flex flex-col lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pl-2 lg:pr-1 scrollbar-thin" : "space-y-4")}>
-        {hasGappedContent && (
-          <div className="overflow-x-auto rounded-field border border-border bg-surface p-3 sm:p-4">
-            {practice && (skill === "listening" || skill === "reading") && (
-              <details className="mb-3 text-sm">
-                <summary className="cursor-pointer text-xs font-medium text-fg-muted">{tg("practiceShowAnswers")}</summary>
-                <ul className="mt-2 space-y-1">
-                  {group.questions.map((q) => (
-                    <li key={q.id} className="flex flex-wrap items-baseline gap-2">
-                      <span className="font-semibold tabular-nums text-fg">{(q as { displayNumber?: number }).displayNumber ?? q.number}</span>
-                      <RevealAnswer attemptId={attemptId} questionId={q.id} initiallyRevealed={practice.revealed.has(q.id)} />
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            <GappedContent
-              contentHtml={group.contentHtml!}
-              questions={group.questions}
-              highlightStorageKey={skill === "listening" || skill === "reading" ? `${attemptId}.${group.id}.content` : undefined}
-              highlightLabels={{ highlight: tt("highlight"), clear: tt("clearShort"), toolbar: tt("toolbar") }}
-              renderGap={({ number, question }) =>
-                question ? (
-                  <span id={`q-${question.id}`} className="mx-1 inline-flex max-w-full items-center gap-1 align-middle">
-                    <span className="grid size-6 shrink-0 place-items-center rounded-full bg-brand-subtle text-xs font-semibold text-brand-subtle-fg tabular-nums">
-                      {(question as { displayNumber?: number }).displayNumber ?? number}
-                    </span>
-                    <Input
-                      value={answers[question.id] ?? ""}
-                      onChange={(event) => onAnswer(question.id, event.target.value)}
-                      aria-label={tg("answerFor", { number: (question as { displayNumber?: number }).displayNumber ?? number })}
-                      className="inline-flex h-8 min-w-24 w-32 sm:w-40"
-                    />
-                  </span>
-                ) : (
-                  <span className="mx-1 inline-flex rounded bg-danger-bg px-2 py-1 text-xs text-danger" role="alert">
-                    Q{number}
-                  </span>
-                )
-              }
-            />
-          </div>
-        )}
           <div
             className={cn(
               isWritingSplit ? "flex min-h-0 flex-1 flex-col" : "space-y-3",
               "lg:block",
               isWritingSplit && "lg:flex lg:h-full lg:min-h-0 lg:flex-col",
               isPassageSplit && "lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin",
-              isMapSplit && "lg:pl-2 lg:pr-1",
               tabbed ? (readingMobileTab === "questions" ? "block" : "hidden") : "block"
             )}
           >
@@ -2261,32 +2215,42 @@ function GroupBlock({
                 </button>
               </div>
             )}
-            <MatchingOptionBank options={matchingBank} />
-            {group.questions.filter((q) => !gapNumbers.has(q.number)).map((q) => (
-              <div key={q.id} id={`q-${q.id}`} data-q-row className={cn("scroll-mt-[var(--bw-sticky-offset,7rem)] [&:has([data-compact-question])]:-my-1.5 [&:has([data-compact-question])]:border-b [&:has([data-compact-question])]:border-border/60", isWritingSplit && "flex min-h-0 flex-1 flex-col")} {...(isWritingSplit ? { "data-testid": "writing-answer-panel" } : {})}>
-                <QuestionInput
-                  key={q.id}
-                  question={q}
-                  groupTitle={group.title ?? undefined}
-                  groupInstructions={group.instructions}
-                  attemptId={attemptId}
-                  value={answers[q.id] ?? ""}
-                  hasAudio={audioSet.has(q.id)}
-                  audioDurationMs={audioDurations?.[q.id]}
-                  timed={timed}
-                  sharedBank={matchingBank.length > 0}
-                  unavailableOptions={group.optionsReusable === false ? usedMatchingOptions(group.questions, answers, q.id) : []}
-                  onChange={(v) => onAnswer(q.id, v)}
-                  multilevelSkill={skill}
-                  isFlagged={flaggedQuestions?.has(q.id)}
-                  onToggleFlag={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-                  promptInTaskPanel={isWritingSplit}
-                />
-                {practice && (skill === "listening" || skill === "reading") && (
-                  <RevealAnswer attemptId={attemptId} questionId={q.id} initiallyRevealed={practice.revealed.has(q.id)} />
-                )}
-              </div>
-            ))}
+            {isDispatchableObjectiveGroup ? (
+              <QuestionGroupDispatcher
+                group={group}
+                skill={skill}
+                attemptId={attemptId}
+                answers={answers}
+                onAnswer={onAnswer}
+                audioSet={audioSet}
+                audioDurations={audioDurations}
+                timed={timed}
+                flaggedQuestions={flaggedQuestions}
+                onToggleFlag={onToggleFlag}
+                practice={practice}
+              />
+            ) : (
+              group.questions.map((q) => (
+                <div key={q.id} id={`q-${q.id}`} data-q-row className={cn("scroll-mt-[var(--bw-sticky-offset,7rem)]", isWritingSplit && "flex min-h-0 flex-1 flex-col")} {...(isWritingSplit ? { "data-testid": "writing-answer-panel" } : {})}>
+                  <QuestionInput
+                    key={q.id}
+                    question={q}
+                    groupTitle={group.title ?? undefined}
+                    groupInstructions={group.instructions}
+                    attemptId={attemptId}
+                    value={answers[q.id] ?? ""}
+                    hasAudio={audioSet.has(q.id)}
+                    audioDurationMs={audioDurations?.[q.id]}
+                    timed={timed}
+                    onChange={(v) => onAnswer(q.id, v)}
+                    multilevelSkill={skill}
+                    isFlagged={flaggedQuestions?.has(q.id)}
+                    onToggleFlag={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+                    promptInTaskPanel={isWritingSplit}
+                  />
+                </div>
+              ))
+            )}
           </div>
         </div>}
       </div>
@@ -2596,43 +2560,20 @@ function QuestionInput({
     );
   }
 
-  const canAnnotateObjective = multilevelSkill === "listening" || multilevelSkill === "reading";
-  const questionLoc = `${groupTitle ? `${groupTitle} · ` : ""}Q${q.displayNumber ?? q.number}`;
-
   return (
-    <div className="space-y-2">
-      <ObjectiveQuestionInput
-        question={q}
-        value={value}
-        onChange={onChange}
-        unavailableOptions={unavailableOptions}
-        sharedBank={sharedBank}
-        headerAction={flagButton}
-        // Reading and Listening question prompts and option labels can be highlighted and annotated (kept with the attempt).
-        renderPrompt={canAnnotateObjective ? (text, part) => (
-          <CbtAnnotatedText
-            inline={part !== undefined}
-            text={text}
-            storageKey={`${attemptId}.${q.id}.prompt${part && part !== "a" ? `.${part}` : ""}`}
-            skill={multilevelSkill}
-            locationLabel={questionLoc}
-            questionId={q.id}
-          />
-        ) : undefined}
-        renderOption={canAnnotateObjective ? (optionText, optIdx) => (
-          <CbtAnnotatedText
-            inline
-            text={optionText}
-            storageKey={`${attemptId}.${q.id}.opt${optIdx}`}
-            skill={multilevelSkill}
-            locationLabel={questionLoc}
-            questionId={q.id}
-          />
-        ) : undefined}
-        compact={canAnnotateObjective}
-        groupInstructions={groupInstructions}
-      />
-    </div>
+    <ObjectiveQuestionRow
+      question={q}
+      groupTitle={groupTitle}
+      groupInstructions={groupInstructions}
+      attemptId={attemptId}
+      value={value}
+      onChange={onChange}
+      skill={multilevelSkill ?? "reading"}
+      sharedBank={sharedBank}
+      unavailableOptions={unavailableOptions}
+      isFlagged={isFlagged}
+      onToggleFlag={onToggleFlag}
+    />
   );
 }
 
