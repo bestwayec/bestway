@@ -7,6 +7,12 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 57-BLOK: CD-IELTS Exam UI — 2-bosqich: React-Safe Gapped Highlights, CD-IELTS Listening Audio State Machine & Compact Practice Bar (branch `feat/cd-ielts-exam-ui`)
+- **React-Safe `GappedContent` Highlighting (`frontend/src/components/mock/gapped-content.tsx`)**: Qo'lda `TreeWalker` orqali `<mark>` o'rash o'rniga `html-react-parser` ichida matn tugunlarini `[start, end)` ofsetlar bo'yicha deklarativ React `<mark>` elementlariga bo'lish joriy qilindi (`data-inline-slot="true"` inputlar yonida yozilganda `removeChild` / DOM moslashuv xatolari butunlay yo'qotildi).
+- **CD-IELTS Listening Audio & Timer State Machine (`frontend/src/lib/listening-exam-machine.ts`, `listening-engine.tsx`, `mock-runner.tsx`, `cbt-section-stepper.tsx`)**: Har bir qismdagi alohida `Play audio (once only)` tugmalari o'rniga yagona uzluksiz CD-IELTS oqimi (`IDLE -> PART_1 -> PART_2 -> PART_3 -> PART_4 -> FINAL_REVIEW (2:00) -> READY_TO_SUBMIT`) joriy qilindi; `IDLE` holatida umumiy taymer qulflanadi, qismlar avtomatik almashadi, sahifa yangilanganda saqlangan vaqt/server jadvali bo'yicha tiklanadi, exam rejimida pauza/seek/rewind berilmaydi (faqat ovoz balandligi).
+- **Compact Practice Audio Bar & Non-Overlapping Audioscript (`listening-engine.tsx`, `mock-runner.tsx`)**: Practice rejimida ijro, `-10s`, `+10s`, tezlik, ovoz va `Audioscript` tugmalari bitta ixcham yopishqoq qatorga (~48–52px) birlashtirildi; `Audioscript` yon split-panel (`practice-audioscript-pane`) ko'rinishida savollar ustiga chiqmaydigan qilib chiqarildi.
+- **Tekshiruv**: `npx tsc --noEmit` (0 xato); `gapped-content.spec.ts` (4/4), `listening-exam-machine.spec.ts` (6/6).
+
 ### 56-BLOK: CD-IELTS Exam UI — 1-bosqich: Word-Snap Highlight Engine, Theme Tokens & Synced Navigator (branch `feat/cd-ielts-exam-ui`)
 - **Word-Boundary Highlight Engine (`frontend/src/lib/highlight-engine.ts`)**: `Intl.Segmenter` (Unicode regex zaxirasi bilan) yordamida yarim kesilgan so'z tanlovlari (`Co[mplete]`, `reg[arded as a probl]em`) to'liq so'z chegaralariga tekislandi; double-click oxiridagi bo'sh joy tozalanadi. `TreeWalker` matn tugunlari orqali teglararo (`<strong>`, `<em>`, `<td>`) xavfsiz belgilash joriy qilindi (`surroundContents` olib tashlandi) va nisbiy matn ofsetlari har bir bo'lim/passaj bo'yicha (`CbtAnnotatedText`, `GappedContent`, `CdExamView`) alohida saqlanadi.
 - **Yagona mavzu va High-Contrast tokenlari (`globals.css`, `exam-settings.ts`, `theme-provider.tsx`)**: Listening/Reading dagi nomuvofiq highlight uslublari birxillashtirildi; Black/Yellow High Contrast rejimida belgilangan matn `#FACC15` fon va `#000000` matn (`text-decoration: none`) bilan berildi; tanlangan mavzu barcha imtihon yo'nalishlari bo'yicha `localStorage` + hodisalar orqali saqlanadi.
@@ -417,7 +423,7 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 - **Holat**: PR #184 merge qilindi (91ffbec), CI yashil. 2026-11-15 prod'ga deploy qilindi: `buildCommit` 91ffbec, bestwayec.uz va api 200, core.0010 migratsiyasi qo'llandi, deploydan keyin 5xx yo'q. Deploy 0b6073a dan keyingi barcha PR'larni (#103–#184) chiqardi.
 
 ## Keyingi qadamlar
-- **CD-IELTS Exam UI 2–5-bosqichlar (`docs/ielts_ui_roadmap.md`)**: 2-bosqich (Listening & Reading savol renderlari, audio/split), 3-bosqich (Writing & Speaking), 4-bosqich (Taymer/Autosave/Submit), 5-bosqich (Natijalar tahlili va baholash).
+- **CD-IELTS Exam UI 3–5-bosqichlar (`docs/ielts_ui_roadmap.md`)**: 3-bosqich (Listening & Visual polimorf `QuestionGroup` renderlari + Django validatsiya), 4-bosqich (Reading split-pane va renderlar), 5-bosqich (IELTS Band vs Multilevel CEFR ajratish va yakuniy tekshiruv).
 - Record Mock: prod'da faqat 8 s placeholder WAV bor — haqiqiy Listening audio `media/exams/record_mock_1/` ga qo'yilmaguncha imtihon nashr qilinmaydi.
 - Birinchi haqiqiy guruh imtihonidan keyin `SubmissionHandoff` jadvalida `done_at IS NULL` qatorlar qolmaganini tekshirish.
 
@@ -478,7 +484,7 @@ Muhim: `mock-result-view.tsx` main'da `\r\r\n` qator oxirlari bilan buzilgan edi
 6. **U1–U6**: qavsli tugma matni, i18n (uz/en), bir qatordagi teng balandlikdagi track kartalari, umumiy `LoadErrorPanel`, quiz skeletonlari, video kartalar tekislandi.
 
 ## Jarayonda
-- CD-IELTS Exam UI 5 bosqichli yangilanishi (`feat/cd-ielts-exam-ui`): 1-bosqich yakunlandi, 2-bosqichga tayyor.
+- CD-IELTS Exam UI 5 bosqichli yangilanishi (`feat/cd-ielts-exam-ui`): 1–2-bosqichlar yakunlandi, 3-bosqichga tayyor.
 - OpenRouter kalitini serverda almashtirish: skript tayyor (`~/set-openrouter-key.sh`), foydalanuvchi kalitni yashirin promptga kiritishi kerak.
 - `ru` locale mavjud emas (faqat uz/en) — to'liq tarjima alohida ish.
 

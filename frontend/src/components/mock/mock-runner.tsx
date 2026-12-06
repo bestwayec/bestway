@@ -44,7 +44,16 @@ import type {
   MockSkill,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { ListeningAudio } from "@/components/mock/listening-engine";
+import { ListeningAudio, UnifiedListeningExamBar, type UnifiedListeningPart } from "@/components/mock/listening-engine";
+import {
+  createInitialListeningState,
+  isListeningTimerRunning,
+  loadListeningExamState,
+  recoverListeningExamState,
+  saveListeningExamState,
+  transitionListeningState,
+  type ListeningExamState,
+} from "@/lib/listening-exam-machine";
 import { GappedContent, hasGappedDocument, sanitizeGappedContent } from "@/components/mock/gapped-content";
 import { MultilevelListening, MultilevelRecorder, type MediaPhase } from './multilevel-media';
 import { SpeakingRecorder } from './speaking-recorder';
@@ -85,7 +94,7 @@ import { examSettingsClasses, DEFAULT_EXAM_SETTINGS, EXAM_SETTINGS_EVENT, EXAM_V
 import { readLocal, resolveOnOpen, toDocument, touchLocal } from "@/lib/exam-workspace";
 import { ExamNotesPanel } from "./exam-notes-panel";
 import { VocabLookup, VOCAB_TEXT_ATTRIBUTE } from "./vocab-lookup";
-import { AudioScriptToggle, RevealAnswer } from "./practice-tools";
+import { RevealAnswer } from "./practice-tools";
 import { RunnerTools, PhoneToolsRow, ClearAnswersDialog } from "./runner-tools";
 import { ShortcutsDialog, useRunnerShortcuts } from "./runner-shortcuts";
 import { highlightCurrentSelection } from "./cbt-annotated-text";
@@ -682,8 +691,92 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       ? tr("timerSectionHint")
       : tr("timerExamHint");
   const serverOffset = openingOffset;
+  const activeSectionData = exam?.sections[activeSection];
+  const examAudioTimestamps: AudioTimestampItem[] = React.useMemo(
+    () => audioTimestampsQ.data?.timestamps ?? exam?.audioTimestamps ?? [],
+    [audioTimestampsQ.data?.timestamps, exam?.audioTimestamps],
+  );
+  const sharedSingleAudioUrl = audioTimestampsQ.data?.audioUrl ?? null;
+  const listeningUnitsForMachine = React.useMemo(
+    () =>
+      activeSectionData?.skill === "listening"
+        ? examContentUnits(activeSectionData.groups ?? [], "listening", exam?.type !== "multilevel").map((u) => u.source)
+        : [],
+    [activeSectionData, exam?.type],
+  );
+  const isUnifiedListeningExam = Boolean(
+    activeSectionData?.skill === "listening" &&
+      strict &&
+      !versioned &&
+      (Boolean(sharedSingleAudioUrl) || listeningUnitsForMachine.some((g) => Boolean(g?.hasAudio))),
+  );
+  const unifiedListeningParts: UnifiedListeningPart[] = React.useMemo(() => {
+    return listeningUnitsForMachine.map((g, idx) => {
+      const partNo = idx + 1;
+      const stimTs = g.stimulusRef as { startSec?: number; endSec?: number | null } | null | undefined;
+      const matchedTs =
+        examAudioTimestamps.find((ts) => ts.groupId === g.id) ??
+        examAudioTimestamps.find((ts) => ts.partNumber === partNo);
+      const startSec = g.startSec ?? stimTs?.startSec ?? matchedTs?.startSec ?? null;
+      const endSec = g.endSec ?? stimTs?.endSec ?? matchedTs?.endSec ?? null;
+      const sched = attempt.listeningSchedule?.[g.id];
+      const src = g.hasAudio
+        ? media(`/mock/groups/${g.id}/audio${strict ? `?attemptId=${attempt.id}` : ""}`)
+        : sharedSingleAudioUrl
+        ? sharedSingleAudioUrl.startsWith("/api/")
+          ? sharedSingleAudioUrl
+          : media(sharedSingleAudioUrl)
+        : "";
+      return {
+        groupId: g.id,
+        partNumber: partNo,
+        readingSeconds: sched?.readingSeconds ?? 0,
+        durationSec: sched?.durationSec ?? g.audioDurationSec ?? null,
+        startSec,
+        endSec,
+        src,
+        label: g.title || ts("partN", { n: partNo }),
+      };
+    });
+  }, [attempt.id, attempt.listeningSchedule, examAudioTimestamps, listeningUnitsForMachine, sharedSingleAudioUrl, strict, ts]);
+
+  const [listeningMachine, setListeningMachine] = React.useState<ListeningExamState>(() =>
+    createInitialListeningState(attempt.id, 4),
+  );
+  const [listeningPartIndex, setListeningPartIndex] = React.useState(0);
+  const listeningInitKeyRef = React.useRef<string | null>(null);
+  const listeningOpenedAtRef = React.useRef<number>(Date.now());
+  const [listeningIdleShiftMs, setListeningIdleShiftMs] = React.useState(0);
+  const listeningReviewFiredRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!isUnifiedListeningExam || unifiedListeningParts.length === 0) return;
+    const initKey = `${attempt.id}:${unifiedListeningParts.map((p) => p.groupId).join(",")}`;
+    if (listeningInitKeyRef.current === initKey) return;
+    listeningInitKeyRef.current = initKey;
+    const recovered = recoverListeningExamState(
+      attempt.id,
+      unifiedListeningParts,
+      Date.now() + serverOffset,
+      loadListeningExamState(attempt.id),
+      attempt.listeningSchedule,
+    );
+    setListeningMachine(recovered);
+    setListeningPartIndex(recovered.partIndex);
+    if (recovered.startedAtMs != null && recovered.startedAtMs > listeningOpenedAtRef.current) {
+      setListeningIdleShiftMs(recovered.startedAtMs - listeningOpenedAtRef.current);
+    }
+  }, [attempt.id, attempt.listeningSchedule, isUnifiedListeningExam, serverOffset, unifiedListeningParts]);
+
+  const listeningTimerLocked = isUnifiedListeningExam && !isListeningTimerRunning(listeningMachine);
+  const effectiveDeadline = React.useMemo(() => {
+    if (!deadline) return null;
+    if (!isUnifiedListeningExam || listeningIdleShiftMs <= 0) return deadline;
+    return Math.min(deadline + listeningIdleShiftMs, overallDeadline);
+  }, [deadline, isUnifiedListeningExam, listeningIdleShiftMs, overallDeadline]);
+
   const [remaining, setRemaining] = React.useState<number | null>(
-    () => (deadline ? deadline - Date.now() - serverOffset : null),
+    () => (effectiveDeadline ? effectiveDeadline - Date.now() - serverOffset : null),
   );
 
   // Server clock for the deadline math below. Reading it is an effect, never
@@ -843,16 +936,20 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   }, [activeQuestionIds, advanceMutateAsync, attempt.currentSkill, attempt.sections, refreshAttempt, savePending, tr]);
 
   React.useEffect(() => {
-    if (!deadline) {
+    if (!effectiveDeadline) {
       setRemaining(null);
       return;
     }
-    setRemaining(deadline - Date.now() - serverOffset);
+    if (listeningTimerLocked) {
+      setRemaining((prev) => prev ?? effectiveDeadline - Date.now() - serverOffset);
+      return;
+    }
+    setRemaining(effectiveDeadline - Date.now() - serverOffset);
     let nextRetry = 0;
     // One tick a second updates the clock and the server time together (one render, not two).
     const id = setInterval(() => {
       setServerNow(Date.now() + serverOffset);
-      const r = deadline - Date.now() - serverOffset;
+      const r = effectiveDeadline - Date.now() - serverOffset;
       setRemaining(r);
       if (r <= 0 && !sessionElsewhereRef.current) {
         if (Date.now() < nextRetry || submittingRef.current) return;
@@ -865,7 +962,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [deadline, doSubmit, serverOffset, overallDeadline, isFullTest, attempt.currentSkill, goNextSection, exam]);
+  }, [effectiveDeadline, listeningTimerLocked, doSubmit, serverOffset, overallDeadline, isFullTest, attempt.currentSkill, goNextSection, exam]);
 
   // Listening review tugashi: full_test da keyingi bo'limga, single_skill da
   // bo'lim yagona bo'lgani uchun to'g'ridan-to'g'ri auto-submit (advanceSection
@@ -874,6 +971,57 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     if (isFullTest) void goNextSection();
     else void doSubmit(true);
   }, [isFullTest, goNextSection, doSubmit]);
+
+  React.useEffect(() => {
+    if (!isUnifiedListeningExam || !isListeningTimerRunning(listeningMachine)) return;
+    const id = window.setInterval(() => {
+      setListeningMachine((prev) => {
+        const next = transitionListeningState(
+          prev,
+          { type: "TICK", nowMs: Date.now() + serverOffset },
+          unifiedListeningParts,
+        );
+        if (next.stage !== prev.stage || next.partIndex !== prev.partIndex || next.subphase !== prev.subphase) {
+          saveListeningExamState(next);
+        }
+        return next;
+      });
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [isUnifiedListeningExam, listeningMachine.stage, serverOffset, unifiedListeningParts]);
+
+  React.useEffect(() => {
+    if (!isUnifiedListeningExam) return;
+    setListeningPartIndex(listeningMachine.partIndex);
+    if (listeningMachine.stage === "READY_TO_SUBMIT" && !listeningReviewFiredRef.current) {
+      listeningReviewFiredRef.current = true;
+      onListeningReviewComplete();
+    }
+  }, [isUnifiedListeningExam, listeningMachine.partIndex, listeningMachine.stage, onListeningReviewComplete]);
+
+  const handleStartListeningExam = React.useCallback(() => {
+    const now = Date.now() + serverOffset;
+    const idleShift = Math.max(0, Date.now() - listeningOpenedAtRef.current);
+    setListeningIdleShiftMs(idleShift);
+    setListeningMachine((prev) => {
+      const next = transitionListeningState(prev, { type: "START_EXAM", nowMs: now }, unifiedListeningParts);
+      saveListeningExamState(next);
+      return next;
+    });
+    const firstGroup = listeningUnitsForMachine[0];
+    if (firstGroup?.hasAudio) {
+      void api.post<ListeningSchedule>(`/mock/attempts/${attempt.id}/listening/${firstGroup.id}/start`).catch(() => {});
+    }
+  }, [attempt.id, listeningUnitsForMachine, serverOffset, unifiedListeningParts]);
+
+  const handleListeningPartEnded = React.useCallback(() => {
+    const now = Date.now() + serverOffset;
+    setListeningMachine((prev) => {
+      const next = transitionListeningState(prev, { type: "PART_AUDIO_ENDED", nowMs: now }, unifiedListeningParts);
+      saveListeningExamState(next);
+      return next;
+    });
+  }, [serverOffset, unifiedListeningParts]);
 
   // Review panel jump: switch the visible section (full-test sections are locked
   // one-way, so the panel offers no jump there).
@@ -975,17 +1123,12 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
 
   const contrastClasses = examSettingsClasses(examSettings);
   // Index of the last Listening part that has a recording (all parts share one recording when a single audio is used).
-  const listeningGroups = section?.skill === "listening"
-    ? examContentUnits(section.groups ?? [], "listening", exam?.type !== "multilevel").map((unit) => unit.source) : [];
-  const sharedListeningAudio = Boolean(audioTimestampsQ.data?.audioUrl);
+  const listeningGroups = listeningUnitsForMachine;
+  const sharedListeningAudio = Boolean(sharedSingleAudioUrl);
   const lastListeningAudioPart = sharedListeningAudio
     ? listeningGroups.length - 1
     : listeningGroups.reduce((last, g, index) => (g?.hasAudio ? index : last), -1);
   const sectionQuestionTypes = [...new Set(sectionGroupsOf(section).flatMap((g) => (g?.questions || []).map((q) => String(q.type))))];
-
-  const examAudioTimestamps: AudioTimestampItem[] =
-    audioTimestampsQ.data?.timestamps ?? exam.audioTimestamps ?? [];
-  const sharedSingleAudioUrl = audioTimestampsQ.data?.audioUrl ?? null;
 
   // Practice help (never in a timed exam): the Listening audioscript and answer reveal.
   const practiceHelp = attempt.mode === "practice" && attempt.status === "in_progress";
@@ -1105,7 +1248,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           </RunnerTools>
           {remaining != null && (timeUp
             ? <StatusChip tone="danger" className="h-8 text-xs"><Clock className="size-3.5" aria-hidden />{tr("timeUpChip")}</StatusChip>
-            : <Timer ms={remaining} label={t("timeLeft")} hint={timerScopeHint} warn />)}
+            : <Timer ms={remaining} label={t("timeLeft")} hint={timerScopeHint} warn locked={listeningTimerLocked} />)}
           {isFullTest && activeSection < exam.sections.length - 1 ? (
             <Button size="sm" variant="outline" className="hidden min-h-[40px] shrink-0 px-2.5 text-xs touch-manipulation md:inline-flex md:h-8 md:min-h-8" loading={advance.isPending} onClick={() => (multilevelReview && missingWork ? setReview("advance") : setShowAdvanceConfirm(true))}>
               {tr("nextSection")}
@@ -1216,6 +1359,14 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
             {section.instructions && (
               <p className="shrink-0 truncate pt-1.5 text-xs text-fg-muted lg:text-sm" title={section.instructions}>{section.instructions}</p>
             )}
+            {isUnifiedListeningExam && (
+              <UnifiedListeningExamBar
+                state={listeningMachine}
+                parts={unifiedListeningParts}
+                onStartExam={handleStartListeningExam}
+                onPartAudioEnded={handleListeningPartEnded}
+              />
+            )}
             {guidedMultilevel && (section.skill === "writing" || section.skill === "speaking") ? <GuidedMultilevelGroups
               skill={section.skill}
               groups={section.groups || (section as any).parts || []}
@@ -1246,6 +1397,8 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
               flaggedQuestions={flaggedQuestions}
               unconfirmedQuestions={unconfirmedQuestions}
               onToggleFlag={toggleQuestionFlag}
+              activePartIndex={isUnifiedListeningExam ? listeningPartIndex : undefined}
+              onActivePartIndexChange={isUnifiedListeningExam ? setListeningPartIndex : undefined}
               onActiveQuestionChange={(number) => {
                 const sectionId = section?.id ?? null;
                 // Keep the same object when nothing changed: a new one would re-render the runner, which hands the
@@ -1286,6 +1439,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
                     : undefined}
                   serverOffsetMs={openingOffset}
                   practice={practiceHelp ? { script: practiceScripts.get(g.id), revealed: practiceRevealed } : null}
+                  hideListeningPlayer={isUnifiedListeningExam}
                 />;
                 if (section.skill === "reading") {
                   return render({ ...source, questions: [], contentHtml: null, instructions: null }, false,
@@ -1489,10 +1643,10 @@ function formatClock(ms: number) {
 }
 
 /** Always visible. Flashes after 10:00 and 5:00 in Reading/Writing; danger colour in the last minute. */
-function Timer({ ms, label, hint, warn }: { ms: number; label: string; hint?: string; warn: boolean }) {
+function Timer({ ms, label, hint, warn, locked = false }: { ms: number; label: string; hint?: string; warn: boolean; locked?: boolean }) {
   const t = useTranslations("mock.examTools");
-  const alert = timerAlert(ms, warn);
-  const tone = timerTone(ms);
+  const alert = locked ? "none" : timerAlert(ms, warn);
+  const tone = locked ? "normal" : timerTone(ms);
   const notice = alert === "five" ? t("timeWarning", { minutes: 5 }) : alert === "one" ? t("timeWarningOne") : "";
   return (
     <span className="relative inline-flex shrink-0">
@@ -1503,9 +1657,10 @@ function Timer({ ms, label, hint, warn }: { ms: number; label: string; hint?: st
         )}
         role="timer"
         aria-label={`${label}: ${formatClock(ms)}`}
-        title={hint}
+        title={locked ? t("listeningTimerLocked") : hint}
         data-timer-alert={alert}
         data-timer-tone={tone}
+        data-timer-locked={locked ? "true" : undefined}
       >
         <Clock className="size-3.5 sm:size-4" aria-hidden />
         {formatClock(ms)}
@@ -1646,6 +1801,7 @@ function GroupBlock({
   startListening,
   serverOffsetMs = 0,
   practice = null,
+  hideListeningPlayer = false,
 }: {
   group: MockSection["groups"][number];
   taskOnly?: boolean;
@@ -1676,9 +1832,12 @@ function GroupBlock({
   serverOffsetMs?: number;
   /** Practice only: the audioscript of this Listening part and the revealed answers. */
   practice?: { script?: string | null; revealed: Set<string> } | null;
+  hideListeningPlayer?: boolean;
 }) {
   const tg = useTranslations("mock.runnerUx");
   const tt = useTranslations("mock.textTools");
+  const tp = useTranslations("mock.practiceTools");
+  const [scriptOpen, setScriptOpen] = React.useState(false);
   const readingPositionKey = `bw_exam_reading_${attemptId}_v${contentVersion ?? 0}_${group.id}`;
   const [readingMobileTab, setReadingMobileTab] = React.useState<"passage" | "questions">(() => {
     try { return sessionStorage.getItem(`${readingPositionKey}_tab`) === "questions" ? "questions" : "passage"; }
@@ -1803,9 +1962,9 @@ function GroupBlock({
       style={{ "--bw-sticky-offset": `${stickyOffset}px` } as React.CSSProperties}
     >
       {group.title && !taskContent && <h3 className="shrink-0 font-semibold text-fg">{group.title}</h3>}
-      {hasListeningAudio && skill === "listening" ? (
+      {!hideListeningPlayer && hasListeningAudio && skill === "listening" ? (
         // The recording stays pinned above the scrollable questions on desktop (never clips question instructions).
-        <div data-layout-content data-testid="listening-sticky-audio" ref={stickyAudio} className={cn("z-10 -mx-3 mb-2 shrink-0 border-b border-border bg-surface/95 px-3 py-1.5 backdrop-blur-xl sm:-mx-4 sm:px-4 max-lg:[@media(min-height:720px)_and_(min-width:640px)]:sticky max-lg:[@media(min-height:720px)_and_(min-width:640px)]:top-14", group.title ? "mt-2" : "-mt-3 rounded-t-card sm:-mt-4")}>
+        <div data-layout-content data-testid="listening-sticky-audio" ref={stickyAudio} className={cn("z-10 -mx-3 mb-2 shrink-0 border-b border-border bg-surface/95 px-3 py-1 backdrop-blur-xl sm:-mx-4 sm:px-4 max-lg:[@media(min-height:720px)_and_(min-width:640px)]:sticky max-lg:[@media(min-height:720px)_and_(min-width:640px)]:top-14", group.title ? "mt-1.5" : "-mt-3 rounded-t-card sm:-mt-4")}>
           {group.questions[0]?.guidance && strict ? <MultilevelListening
             prepare={() => api.post<MediaPhase>(`/mock/attempts/${attemptId}/listening/${group.id}/prepare`)}
             play={() => api.post<MediaPhase>(`/mock/attempts/${attemptId}/listening/${group.id}/play`)}
@@ -1823,10 +1982,13 @@ function GroupBlock({
             schedule={listeningSchedule}
             startSchedule={group.hasAudio ? startListening : undefined}
             serverOffsetMs={serverOffsetMs}
+            hasScript={Boolean(practice && skill === "listening" && practice.script?.trim())}
+            scriptOpen={scriptOpen}
+            onToggleScript={() => setScriptOpen((v) => !v)}
           />}
         </div>
       ) : (
-        !taskOnly && group.hasAudio && (
+        !hideListeningPlayer && !taskOnly && group.hasAudio && (
           <audio
             controls
             src={audioSrc}
@@ -1837,8 +1999,7 @@ function GroupBlock({
           </audio>
         )
       )}
-      {skill === "listening" && !taskOnly && !hasListeningAudio && <p role="status" className="shrink-0 text-sm text-fg-muted">{tg("partAudioUnavailable")}</p>}
-      {practice && skill === "listening" && <div className="mt-2 shrink-0"><AudioScriptToggle script={practice.script} /></div>}
+      {!hideListeningPlayer && skill === "listening" && !taskOnly && !hasListeningAudio && <p role="status" className="shrink-0 text-sm text-fg-muted">{tg("partAudioUnavailable")}</p>}
 
       {/* Mobile Tab Switcher for Reading when passage exists */}
       {tabbed && (
@@ -1872,14 +2033,17 @@ function GroupBlock({
         </div>
       )}
 
-      <div
-        ref={!taskOnly && !isBoundedSplit ? bodyScrollRef : undefined}
-        data-scroll-panel={!taskOnly && !isBoundedSplit ? "" : undefined}
-        className={cn(
-          !taskOnly && !isBoundedSplit && "min-h-0 flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-6 scrollbar-thin",
-          isBoundedSplit && "flex min-h-0 flex-1 flex-col lg:overflow-hidden",
-        )}
-      >
+      {(() => {
+        const showPracticeScript = Boolean(practice && skill === "listening" && scriptOpen && practice.script?.trim());
+        const mainBody = (
+          <div
+            ref={!taskOnly && !isBoundedSplit ? bodyScrollRef : undefined}
+            data-scroll-panel={!taskOnly && !isBoundedSplit ? "" : undefined}
+            className={cn(
+              !taskOnly && !isBoundedSplit && "min-h-0 flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-6 scrollbar-thin",
+              isBoundedSplit && "flex min-h-0 flex-1 flex-col lg:overflow-hidden",
+            )}
+          >
       {group.imageUrl && !(skill === "reading" && taskContent) && !isMapSplit && !isWritingSplit && (
         <div className="mt-2">
           <GroupImage groupId={group.id} compact={skill === "speaking"} alt={group.title ? tg("pictureFor", { title: group.title }) : tg("pictureForPart")} />
@@ -2127,6 +2291,35 @@ function GroupBlock({
         </div>}
       </div>
       </div>
+        );
+        if (!showPracticeScript) return mainBody;
+        return (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 lg:grid lg:grid-cols-[minmax(280px,38%)_minmax(0,1fr)] lg:gap-4 lg:overflow-hidden">
+            <aside
+              data-testid="practice-audioscript-pane"
+              role="region"
+              aria-label={tp("scriptTitle")}
+              className="max-h-60 shrink-0 overflow-y-auto rounded-field border border-border bg-bg-subtle p-3 text-sm leading-relaxed text-fg lg:max-h-none lg:h-full scrollbar-thin"
+            >
+              <div className="mb-2 flex items-center justify-between gap-2 border-b border-border pb-1.5">
+                <span className="text-xs font-semibold uppercase tracking-wide text-fg-muted">{tp("scriptTitle")}</span>
+                <button
+                  type="button"
+                  onClick={() => setScriptOpen(false)}
+                  aria-label={tp("hideScript")}
+                  className="inline-flex size-6 items-center justify-center rounded text-fg-muted hover:bg-surface-hover hover:text-fg"
+                >
+                  <X className="size-3.5" aria-hidden />
+                </button>
+              </div>
+              <p className="whitespace-pre-line">{practice?.script}</p>
+            </aside>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:overflow-hidden">
+              {mainBody}
+            </div>
+          </div>
+        );
+      })()}
     </Card>
   );
 }

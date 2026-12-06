@@ -13,11 +13,10 @@ import {
   type CbtAnnotations,
   getContainerPlainText,
   getRelativeTextOffset,
+  highlightMarkClass,
   loadAnnotations,
   saveAnnotations,
   snapSelectionToWordBoundaries,
-  unwrapHighlightMarksInDom,
-  wrapHighlightRangeInDom,
 } from "@/lib/highlight-engine";
 
 const ALLOWED_TAGS = [
@@ -86,6 +85,63 @@ function positionPopover(rect: DOMRect): { x: number; y: number } {
 }
 
 /**
+ * Declaratively slices a single HTML text node around persisted `[start, end)` highlight ranges
+ * so React owns every `<mark>` element and adjacent inline `<input>` updates never cause DOM
+ * reconciliation mismatches (`NotFoundError: removeChild`).
+ */
+function renderHighlightedTextSlice(
+  text: string,
+  nodeStart: number,
+  ranges: WorkspaceRangeMark[],
+  nodeKeyPrefix: string,
+): React.JSX.Element | string {
+  if (!text || ranges.length === 0) return text;
+  const nodeEnd = nodeStart + text.length;
+  const owner = new Int32Array(text.length).fill(-1);
+  let hasOverlap = false;
+
+  for (let rIdx = 0; rIdx < ranges.length; rIdx++) {
+    const r = ranges[rIdx];
+    if (r.end <= nodeStart || r.start >= nodeEnd) continue;
+    hasOverlap = true;
+    const localStart = Math.max(0, r.start - nodeStart);
+    const localEnd = Math.min(text.length, r.end - nodeStart);
+    for (let i = localStart; i < localEnd; i++) {
+      owner[i] = rIdx;
+    }
+  }
+
+  if (!hasOverlap) return text;
+
+  const nodes: React.ReactNode[] = [];
+  let segStart = 0;
+  for (let i = 1; i <= text.length; i++) {
+    if (i < text.length && owner[i] === owner[segStart]) continue;
+    const chunk = text.slice(segStart, i);
+    const rIdx = owner[segStart];
+    if (rIdx < 0) {
+      nodes.push(<React.Fragment key={`${nodeKeyPrefix}-t-${segStart}`}>{chunk}</React.Fragment>);
+    } else {
+      const r = ranges[rIdx];
+      const color = r.color ?? "yellow";
+      nodes.push(
+        <mark
+          key={`${nodeKeyPrefix}-m-${segStart}-${r.id}`}
+          data-annotation-mark=""
+          data-annotation-id={r.id}
+          data-annotation-color={color}
+          className={cn(highlightMarkClass(color), "cursor-pointer")}
+        >
+          {chunk}
+        </mark>,
+      );
+    }
+    segStart = i;
+  }
+  return <>{nodes}</>;
+}
+
+/**
  * Shared rich document renderer. The caller owns the slot UI, so the exact
  * same sanitized document can host student inputs, preview inputs or builder
  * markers without duplicating document parsing.
@@ -134,19 +190,6 @@ export function GappedContent<Question extends GappedQuestionRef>({
     window.addEventListener(CBT_ANNOTATIONS_UPDATED_EVENT, onExternal);
     return () => window.removeEventListener(CBT_ANNOTATIONS_UPDATED_EVENT, onExternal);
   }, [highlightStorageKey]);
-
-  // Apply relative-offset ranges across tags safely using TreeWalker (no surroundContents).
-  React.useEffect(() => {
-    const root = rootRef.current;
-    if (!root || !highlightStorageKey) return;
-    unwrapHighlightMarksInDom(root);
-    for (const r of annotations.ranges ?? []) {
-      wrapHighlightRangeInDom(root, r.start, r.end, {
-        markId: r.id,
-        color: r.color ?? "yellow",
-      });
-    }
-  }, [annotations.ranges, highlightStorageKey, safeHtml]);
 
   const updateRanges = React.useCallback(
     (updater: (prev: WorkspaceRangeMark[]) => WorkspaceRangeMark[]) => {
@@ -260,12 +303,14 @@ export function GappedContent<Question extends GappedQuestionRef>({
     });
   };
 
+  const activeRanges = highlightStorageKey ? (annotations.ranges ?? []) : [];
   const rendered = new Set<number>();
-  const parsedBody = React.useMemo(() => {
-    rendered.clear();
-    return parse(safeHtml, {
-      replace(node) {
-        if (!(node instanceof Element) || node.name !== "span") return undefined;
+  let textCursor = 0;
+  let textNodeIndex = 0;
+
+  const parsedBody = parse(safeHtml, {
+    replace(node) {
+      if (node instanceof Element && node.name === "span") {
         const raw = node.attribs?.["data-gap"];
         if (!raw || !/^\d{1,3}$/.test(raw)) return undefined;
         const number = Number(raw);
@@ -276,9 +321,20 @@ export function GappedContent<Question extends GappedQuestionRef>({
             {renderGap({ number, question: byNumber.get(number) ?? null })}
           </span>
         );
-      },
-    });
-  }, [byNumber, renderGap, safeHtml]);
+      }
+
+      if (highlightStorageKey && node.type === "text" && "data" in node && typeof node.data === "string" && node.data.length > 0) {
+        const start = textCursor;
+        textCursor += node.data.length;
+        const idx = textNodeIndex++;
+        if (activeRanges.length === 0) return undefined;
+        const hasHit = activeRanges.some((r) => r.end > start && r.start < start + node.data.length);
+        if (!hasHit) return undefined;
+        return renderHighlightedTextSlice(node.data, start, activeRanges, `gn-${idx}`);
+      }
+      return undefined;
+    },
+  });
 
   const popoverNode =
     popover && typeof document !== "undefined"

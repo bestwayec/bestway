@@ -27,6 +27,8 @@ export interface CbtSectionStepperProps {
   unconfirmedQuestions?: Set<string>;
   onToggleFlag?: (qid: string) => void;
   onActiveQuestionChange?: (questionNumber: number) => void;
+  activePartIndex?: number;
+  onActivePartIndexChange?: (index: number) => void;
   renderGroupBlock: (
     group: MockSection["groups"][number],
     onReviewComplete?: () => void,
@@ -84,6 +86,8 @@ export function CbtSectionStepper({
   unconfirmedQuestions,
   onToggleFlag: externalToggleFlag,
   onActiveQuestionChange,
+  activePartIndex: externalPartIndex,
+  onActivePartIndexChange,
   renderGroupBlock,
   onReviewComplete,
   onNextSection,
@@ -99,8 +103,16 @@ export function CbtSectionStepper({
     try { return positionKey ? sessionStorage.getItem(positionKey) : null; }
     catch { return null; }
   });
-  const [activePartIndex, setActivePartIndex] = React.useState(() =>
+  const [internalPartIndex, setInternalPartIndex] = React.useState(() =>
     Math.max(0, units.findIndex((unit) => unit.groups.some((group) => group.questions?.some((q) => q.id === initialQuestion)))));
+  const activePartIndex = externalPartIndex ?? internalPartIndex;
+  const setActivePartIndex = React.useCallback(
+    (next: number) => {
+      if (onActivePartIndexChange) onActivePartIndexChange(next);
+      else setInternalPartIndex(next);
+    },
+    [onActivePartIndexChange],
+  );
   const [internalFlags, setInternalFlags] = React.useState<Set<string>>(new Set());
   const [activeQuestionId, setActiveQuestionId] = React.useState<string | null>(initialQuestion);
 
