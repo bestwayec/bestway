@@ -22,8 +22,8 @@ export function splitAtBlank(prompt: string): [string, string] | null {
  * Compact CBT row for a typed answer (completion / short answer): the number, the original
  * prompt with the field inline at its blank, and Flag on one line. Many questions stay visible.
  */
-function CompactTextEntry({ q, value, onChange, disabled, renderPrompt, headerAction, numberLabel, hint: rawHint, groupInstructions }: {
-  q: ObjectiveQuestion; value: string; onChange: (value: string) => void; disabled: boolean;
+function CompactTextEntry({ q, value, onChange, disabled, readOnly = false, inputClassName, renderPrompt, headerAction, numberLabel, hint: rawHint, groupInstructions }: {
+  q: ObjectiveQuestion; value: string; onChange: (value: string) => void; disabled: boolean; readOnly?: boolean; inputClassName?: string;
   renderPrompt?: (text: string, part?: string) => React.ReactNode; headerAction?: React.ReactNode; numberLabel: string; hint: string | null;
   groupInstructions?: string | null;
 }) {
@@ -35,10 +35,10 @@ function CompactTextEntry({ q, value, onChange, disabled, renderPrompt, headerAc
   const parts = splitAtBlank(prompt);
   const text = (chunk: string, part: string) => (renderPrompt ? renderPrompt(chunk, part) : chunk);
   const field = (
-    <Input value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled}
+    <Input value={value} onChange={(event) => { if (!readOnly) onChange(event.target.value); }} disabled={disabled} readOnly={readOnly}
       aria-label={t("answerFor", { number: numberLabel })} aria-describedby={hint ? `hint-${q.id}` : undefined}
       autoComplete="off" spellCheck={false} data-compact-answer
-      className={cn("mx-1 inline-flex h-8 min-h-8 w-40 max-w-full px-2 py-0 align-baseline text-base sm:w-48", answered && "border-brand/60")} />
+      className={cn("mx-1 inline-flex h-8 min-h-8 w-40 max-w-full px-2 py-0 align-baseline text-base sm:w-48", !inputClassName && answered && "border-brand/60", inputClassName)} />
   );
   return (
     <div className="flex items-start gap-2.5 py-2" data-compact-question data-answered={answered || undefined}>
@@ -55,12 +55,14 @@ function CompactTextEntry({ q, value, onChange, disabled, renderPrompt, headerAc
   );
 }
 
-export function ObjectiveQuestionInput({ question: q, value, onChange, unavailableOptions = [], disabled = false, renderPrompt, renderOption, headerAction, sharedBank = false, compact = false, groupInstructions }: {
+export function ObjectiveQuestionInput({ question: q, value, onChange, unavailableOptions = [], disabled = false, readOnly = false, inputClassName, renderPrompt, renderOption, headerAction, sharedBank = false, compact = false, groupInstructions }: {
   question: ObjectiveQuestion;
   value: string;
   onChange: (value: string) => void;
   unavailableOptions?: string[];
   disabled?: boolean;
+  readOnly?: boolean;
+  inputClassName?: string;
   /** Lets the exam window make question text highlightable (Reading & Listening). */
   renderPrompt?: (text: string, part?: string) => React.ReactNode;
   /** Lets the exam window make option labels highlightable without accidentally toggling answers. */
@@ -82,7 +84,7 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
   const isShortOptions = options.length >= 4 && options.every((o) => o.trim().length <= 3);
   const isDecisionType = !multiple && (q.type === "true_false_notgiven" || q.type === "yes_no_notgiven");
   if (compact && !sharedBank && !isObjectiveChoice(q)) {
-    return <CompactTextEntry q={q} value={value} onChange={onChange} disabled={disabled} renderPrompt={renderPrompt}
+    return <CompactTextEntry q={q} value={value} onChange={onChange} disabled={disabled} readOnly={readOnly} inputClassName={inputClassName} renderPrompt={renderPrompt}
       headerAction={headerAction} numberLabel={numberLabel} hint={hint} groupInstructions={groupInstructions} />;
   }
 

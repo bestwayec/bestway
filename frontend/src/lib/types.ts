@@ -911,6 +911,9 @@ export interface MockAttemptQuestion {
   feedback: string | null;
   rubricScores?: Record<string, number> | null;
   correctAnswers?: string[] | null;
+  userAnswer?: string | null;
+  status?: "correct" | "wrong" | "unanswered";
+  canonicalAnswer?: string | null;
   /** Released review only: the words of the passage / audioscript that hold the answer. */
   evidence?: { text: string; offset: number };
   reviewExplanation?: string;
@@ -928,7 +931,11 @@ export interface MockAttemptGroup {
   passageText: string | null;
   contentHtml?: string | null;
   contentLayout?: string | null;
+  optionsReusable?: boolean | null;
+  inputMode?: "letter_select" | "word_input" | null;
   hasAudio: boolean;
+  hasImage?: boolean;
+  imageUrl?: string | null;
   questions: MockAttemptQuestion[];
   /** Released review only, Listening: the audioscript (plain text) and the review recording. */
   audioScript?: string;

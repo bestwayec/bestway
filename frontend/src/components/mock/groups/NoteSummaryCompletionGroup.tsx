@@ -11,6 +11,9 @@ import {
   PracticeGroupAnswers,
   PromptWithInlineGap,
   QuestionFlagButton,
+  ReviewInlinePill,
+  reviewInputClasses,
+  reviewNumberBadgeClasses,
   type GroupRendererProps,
 } from "./CompletionShared";
 
@@ -23,6 +26,7 @@ export function NoteSummaryCompletionGroup({
   flaggedQuestions,
   onToggleFlag,
   practice,
+  review,
 }: GroupRendererProps) {
   const tg = useTranslations("mock.runnerUx");
   const unplacedQuestions = group.hasGappedHtml
@@ -49,6 +53,7 @@ export function NoteSummaryCompletionGroup({
           attemptId={attemptId}
           answers={answers}
           onAnswer={onAnswer}
+          review={review}
           className="leading-relaxed [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-5 [&_p]:my-2 [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5"
         />
       )}
@@ -66,18 +71,28 @@ export function NoteSummaryCompletionGroup({
             const answered = Boolean(value.trim());
             const prompt = (q.prompt ?? "").trim();
             const loc = `${group.title ? `${group.title} · ` : ""}Q${numberLabel}`;
+            const rState = review?.getQuestionState(q.id);
+            const isReadOnly = Boolean(review && (!rState || !rState.retryEditable));
             const inputField = (
-              <Input
-                value={value}
-                onChange={(event) => onAnswer(q.id, event.target.value)}
-                aria-label={tg("answerFor", { number: numberLabel })}
-                autoComplete="off"
-                spellCheck={false}
-                className={cn(
-                  "mx-1 inline-flex h-8 min-h-8 w-36 max-w-full px-2 py-0 align-baseline text-sm sm:w-44 sm:text-base",
-                  answered && "border-brand/60",
-                )}
-              />
+              <span className="inline-flex flex-wrap items-center align-baseline">
+                <Input
+                  value={value}
+                  readOnly={isReadOnly}
+                  onChange={(event) => {
+                    if (isReadOnly) return;
+                    onAnswer(q.id, event.target.value);
+                  }}
+                  aria-label={tg("answerFor", { number: numberLabel })}
+                  autoComplete="off"
+                  spellCheck={false}
+                  className={cn(
+                    "mx-1 inline-flex h-8 min-h-8 w-36 max-w-full px-2 py-0 align-baseline text-sm sm:w-44 sm:text-base",
+                    !rState && answered && "border-brand/60",
+                    reviewInputClasses(rState),
+                  )}
+                />
+                <ReviewInlinePill questionId={q.id} state={rState} onLocate={review?.onLocate} />
+              </span>
             );
 
             return (
@@ -86,15 +101,14 @@ export function NoteSummaryCompletionGroup({
                 id={`q-${q.id}`}
                 data-q-row
                 data-answered={answered || undefined}
+                onClick={() => review?.onLocate?.(q.id)}
                 className="scroll-mt-[var(--bw-sticky-offset,7rem)] py-2.5"
               >
                 <div className="flex items-start gap-2.5">
                   <span
                     className={cn(
                       "mt-0.5 grid h-7 min-w-7 shrink-0 place-items-center rounded-field px-1 text-xs font-bold tabular-nums sm:text-sm",
-                      answered
-                        ? "bg-brand text-brand-fg"
-                        : "border border-border-strong bg-bg-subtle text-fg",
+                      reviewNumberBadgeClasses(rState, answered),
                     )}
                   >
                     {numberLabel}
@@ -109,10 +123,12 @@ export function NoteSummaryCompletionGroup({
                       inputField={inputField}
                     />
                   </div>
-                  <QuestionFlagButton
-                    isFlagged={flaggedQuestions?.has(q.id)}
-                    onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-                  />
+                  {!review && (
+                    <QuestionFlagButton
+                      isFlagged={flaggedQuestions?.has(q.id)}
+                      onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+                    />
+                  )}
                 </div>
                 {!group.hasGappedHtml && practice && (skill === "listening" || skill === "reading") && (
                   <RevealAnswer

@@ -1030,11 +1030,15 @@ def detail(actor, attempt_id):
         section_groups = groups_by_section.get(section.id, [])
         sources = review_evidence.review_sources(section_groups, section.skill,
                                                  canonical_listening=attempt.exam.type != 'multilevel') if (show or practice_help) else {}
+        from .mock_media import media_url
         for gi, group in enumerate(section_groups):
             shaped_group = dict(id=group.id, title=group.title, instructions=group.instructions,
                 passageText=None if section.skill == 'listening' and not show else group.passage_text,
                 contentHtml=group.content_html, contentLayout=group.content_layout,
-                optionsReusable=group.options_reusable, hasAudio=bool(group.audio_key), questions=[])
+                optionsReusable=group.options_reusable, hasAudio=bool(group.audio_key),
+                hasImage=bool(group.image_key),
+                imageUrl=media_url(group.id, 'image') if group.image_key else None,
+                questions=[])
             if section.skill == 'reading':
                 shaped_group['stimulusRef'] = getattr(group, 'stimulus_ref', None)
             elif section.skill == 'listening':
@@ -1051,6 +1055,8 @@ def detail(actor, attempt_id):
                     shaped_group['audioScript'] = script
                 if show and review_recording is not None:
                     shaped_group['reviewAudioUrl'] = review_audio_url(attempt_id, review_recording.id)
+                elif show and group.audio_key:
+                    shaped_group['reviewAudioUrl'] = review_audio_url(attempt_id, group.id)
             for qi, q in enumerate(questions_by_group.get(group.id, [])):
                 a = answers.get(q.id)
                 item = dict(id=q.id, number=q.number, type=q.type, prompt=q.prompt, options=q.options,
@@ -1077,7 +1083,19 @@ def detail(actor, attempt_id):
                 if show:
                     variants = getattr(q, 'accepted_variants', None)
                     accepted = [variant for variant in variants if isinstance(variant, str)] if isinstance(variants, list) else []
-                    item['correctAnswers'] = list(dict.fromkeys([*(q.correct_answers or []), *accepted])) if accepted else q.correct_answers
+                    base_answers = [ans for ans in (q.correct_answers or []) if isinstance(ans, str)] if isinstance(q.correct_answers, list) else []
+                    all_correct = list(dict.fromkeys([*base_answers, *accepted])) if accepted else q.correct_answers
+                    user_ans = a.response if (a and a.response is not None) else ''
+                    if a and a.is_correct is True:
+                        review_status = 'correct'
+                    elif not user_ans.strip() and not (a and a.audio_key):
+                        review_status = 'unanswered'
+                    else:
+                        review_status = 'wrong'
+                    item['userAnswer'] = user_ans
+                    item['status'] = review_status
+                    item['canonicalAnswer'] = base_answers[0] if base_answers else (all_correct[0] if isinstance(all_correct, list) and all_correct else None)
+                    item['correctAnswers'] = all_correct
                     item.update(review_evidence.review_fields(q, review_source))
                 if q.id in shown_in_practice:
                     item['revealed'] = True

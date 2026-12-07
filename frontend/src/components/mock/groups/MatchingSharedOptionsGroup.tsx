@@ -8,6 +8,9 @@ import {
   AnnotatableQuestionText,
   PracticeInlineReveal,
   QuestionFlagButton,
+  ReviewInlinePill,
+  reviewInputClasses,
+  reviewNumberBadgeClasses,
   type GroupRendererProps,
 } from "./CompletionShared";
 import { parseSharedOptionEntry } from "./group-adapter";
@@ -21,6 +24,7 @@ export function MatchingSharedOptionsGroup({
   flaggedQuestions,
   onToggleFlag,
   practice,
+  review,
 }: GroupRendererProps) {
   const tg = useTranslations("mock.runnerUx");
   const bank = group.sharedOptionBank;
@@ -101,6 +105,8 @@ export function MatchingSharedOptionsGroup({
               : [];
           const useSelect = entries.length > 10;
           const loc = `${group.title ? `${group.title} · ` : ""}Q${numberLabel}`;
+          const rState = review?.getQuestionState(q.id);
+          const isReadOnly = Boolean(review && (!rState || !rState.retryEditable));
 
           return (
             <div
@@ -108,6 +114,7 @@ export function MatchingSharedOptionsGroup({
               id={`q-${q.id}`}
               data-q-row
               data-matching-row
+              onClick={() => review?.onLocate?.(q.id)}
               className="scroll-mt-[var(--bw-sticky-offset,7rem)] py-2"
             >
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -115,9 +122,7 @@ export function MatchingSharedOptionsGroup({
                   <span
                     className={cn(
                       "mt-0.5 grid h-7 min-w-7 shrink-0 place-items-center rounded-field px-1 text-xs font-bold tabular-nums sm:text-sm",
-                      answered
-                        ? "bg-brand text-brand-fg"
-                        : "border border-border-strong bg-bg-subtle text-fg",
+                      reviewNumberBadgeClasses(rState, answered),
                     )}
                   >
                     {numberLabel}
@@ -137,13 +142,20 @@ export function MatchingSharedOptionsGroup({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center justify-end gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                   {useSelect ? (
                     <select
                       aria-label={tg("questionOptions", { number: numberLabel })}
                       value={value}
-                      onChange={(event) => onAnswer(q.id, event.target.value)}
-                      className="h-9 max-w-44 rounded-field border border-border bg-surface px-2 text-sm text-fg"
+                      disabled={isReadOnly}
+                      onChange={(event) => {
+                        if (isReadOnly) return;
+                        onAnswer(q.id, event.target.value);
+                      }}
+                      className={cn(
+                        "h-9 max-w-44 rounded-field border border-border bg-surface px-2 text-sm text-fg",
+                        reviewInputClasses(rState),
+                      )}
                     >
                       <option value="">{tg("chooseMatchingOption")}</option>
                       {entries.map((entry) => (
@@ -163,20 +175,29 @@ export function MatchingSharedOptionsGroup({
                       aria-label={tg("questionOptions", { number: numberLabel })}
                     >
                       {entries.map((entry) => {
-                        const checked = value === entry.raw;
+                        const checked =
+                          value === entry.raw ||
+                          value.trim().toUpperCase() === entry.code.toUpperCase();
                         const isUnavailable = unavailable.includes(entry.raw) && !checked;
                         return (
                           <button
                             key={entry.raw}
                             type="button"
-                            disabled={isUnavailable}
+                            disabled={isReadOnly || isUnavailable}
                             aria-pressed={checked}
                             title={entry.label ? `${entry.code}: ${entry.label}` : entry.code}
-                            onClick={() => onAnswer(q.id, checked ? "" : entry.raw)}
+                            onClick={() => {
+                              if (isReadOnly) return;
+                              onAnswer(q.id, checked ? "" : entry.raw);
+                            }}
                             className={cn(
-                              "flex size-8 items-center justify-center rounded-md border text-xs font-bold transition-colors touch-manipulation max-md:size-9",
+                              "flex size-8 items-center justify-center rounded-md border text-xs font-bold transition-colors touch-manipulation max-md:size-9 disabled:cursor-default",
                               checked
-                                ? "border-brand bg-brand text-brand-fg shadow-xs"
+                                ? rState
+                                  ? rState.showCorrectCheck
+                                    ? "border-success bg-success text-white shadow-xs"
+                                    : "border-danger bg-danger text-white shadow-xs"
+                                  : "border-brand bg-brand text-brand-fg shadow-xs"
                                 : isUnavailable
                                   ? "cursor-not-allowed border-border/40 bg-bg-subtle/50 text-fg-muted/40 opacity-45"
                                   : "border-border bg-surface text-fg hover:border-brand/60 hover:bg-surface-hover",
@@ -188,10 +209,14 @@ export function MatchingSharedOptionsGroup({
                       })}
                     </div>
                   )}
-                  <QuestionFlagButton
-                    isFlagged={flaggedQuestions?.has(q.id)}
-                    onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-                  />
+                  {review ? (
+                    <ReviewInlinePill questionId={q.id} state={rState} onLocate={review.onLocate} />
+                  ) : (
+                    <QuestionFlagButton
+                      isFlagged={flaggedQuestions?.has(q.id)}
+                      onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+                    />
+                  )}
                 </div>
               </div>
 

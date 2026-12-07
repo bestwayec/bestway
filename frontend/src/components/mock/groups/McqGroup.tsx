@@ -13,6 +13,8 @@ import {
   AnnotatableQuestionText,
   PracticeInlineReveal,
   QuestionFlagButton,
+  ReviewInlinePill,
+  reviewNumberBadgeClasses,
   type GroupRendererProps,
 } from "./CompletionShared";
 import { parseMcqOptionBadge, resolveMultiSelectCount } from "./group-adapter";
@@ -34,6 +36,7 @@ export function McqGroup({
   flaggedQuestions,
   onToggleFlag,
   practice,
+  review,
 }: GroupRendererProps) {
   const tg = useTranslations("mock.runnerUx");
   const multiQuestion = group.questions.find((q) => q.type === "multi_select");
@@ -80,6 +83,8 @@ export function McqGroup({
         const atSelectionLimit = isMulti && selected.length >= maxSelect;
         const loc = `${group.title ? `${group.title} · ` : ""}Q${numberLabel}`;
         const parsedOptions = options.map((opt, idx) => parseMcqOptionBadge(opt, idx));
+        const rState = review?.getQuestionState(q.id);
+        const isReadOnly = Boolean(review && (!rState || !rState.retryEditable));
 
         return (
           <div
@@ -87,18 +92,23 @@ export function McqGroup({
             id={`q-${q.id}`}
             data-q-row
             data-question-type={q.type}
+            onClick={() => review?.onLocate?.(q.id)}
             className={cn(
               "scroll-mt-[var(--bw-sticky-offset,7rem)] rounded-field border px-3 py-2.5 transition-colors",
-              answered ? "border-brand/40 bg-brand-subtle/20" : "border-border bg-surface",
+              rState
+                ? rState.showCorrectCheck
+                  ? "border-success bg-success-bg/15"
+                  : "border-danger bg-danger-bg/10"
+                : answered
+                  ? "border-brand/40 bg-brand-subtle/20"
+                  : "border-border bg-surface",
             )}
           >
-            <div className="flex items-start gap-2.5">
+            <div className="flex flex-wrap items-start gap-2.5">
               <span
                 className={cn(
                   "mt-0.5 grid h-7 min-w-7 shrink-0 place-items-center rounded-field px-1.5 text-xs font-bold tabular-nums sm:text-sm",
-                  answered
-                    ? "bg-brand text-brand-fg"
-                    : "border border-border-strong bg-bg-subtle text-fg",
+                  reviewNumberBadgeClasses(rState, answered),
                 )}
               >
                 {numberLabel}
@@ -124,10 +134,14 @@ export function McqGroup({
                   {tg("mcqSelectedOf", { count: selected.length, total: maxSelect })}
                 </span>
               )}
-              <QuestionFlagButton
-                isFlagged={flaggedQuestions?.has(q.id)}
-                onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-              />
+              {review ? (
+                <ReviewInlinePill questionId={q.id} state={rState} onLocate={review.onLocate} />
+              ) : (
+                <QuestionFlagButton
+                  isFlagged={flaggedQuestions?.has(q.id)}
+                  onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+                />
+              )}
             </div>
 
             <div
@@ -136,8 +150,11 @@ export function McqGroup({
               aria-label={tg("questionOptions", { number: numberLabel })}
             >
               {parsedOptions.map((opt, optIdx) => {
-                const checked = selected.includes(opt.raw);
+                const checked =
+                  selected.includes(opt.raw) ||
+                  selected.some((s) => s.trim().toUpperCase() === opt.letter.toUpperCase());
                 const disabledByLimit = isMulti && atSelectionLimit && !checked;
+                const isDisabled = isReadOnly || disabledByLimit;
 
                 return (
                   <button
@@ -145,9 +162,10 @@ export function McqGroup({
                     type="button"
                     role={isMulti ? "checkbox" : "radio"}
                     aria-checked={checked}
-                    disabled={disabledByLimit}
+                    disabled={isDisabled}
                     data-testid={`mcq-opt-${q.id}-${opt.letter}`}
                     onClick={(event) => {
+                      if (isReadOnly) return;
                       if (shouldIgnoreOptionToggle(event.target as HTMLElement | null)) {
                         return;
                       }
@@ -159,9 +177,13 @@ export function McqGroup({
                       }
                     }}
                     className={cn(
-                      "flex min-h-9 w-full items-center gap-2.5 rounded-field border px-2.5 py-1.5 text-left text-sm leading-snug transition-colors touch-manipulation",
+                      "flex min-h-9 w-full items-center gap-2.5 rounded-field border px-2.5 py-1.5 text-left text-sm leading-snug transition-colors touch-manipulation disabled:cursor-default",
                       checked
-                        ? "border-brand bg-brand-subtle font-medium text-brand-subtle-fg"
+                        ? rState
+                          ? rState.showCorrectCheck
+                            ? "border-success bg-success-bg/30 font-medium text-fg"
+                            : "border-danger bg-danger-bg/25 font-medium text-fg"
+                          : "border-brand bg-brand-subtle font-medium text-brand-subtle-fg"
                         : disabledByLimit
                           ? "cursor-not-allowed border-border/50 bg-bg-subtle/40 text-fg-muted opacity-50"
                           : "border-border bg-surface text-fg hover:border-brand/50 hover:bg-bg-subtle",
@@ -171,7 +193,11 @@ export function McqGroup({
                       className={cn(
                         "grid size-6 shrink-0 place-items-center rounded border text-xs font-bold",
                         checked
-                          ? "border-brand bg-brand text-brand-fg"
+                          ? rState
+                            ? rState.showCorrectCheck
+                              ? "border-success bg-success text-white"
+                              : "border-danger bg-danger text-white"
+                            : "border-brand bg-brand text-brand-fg"
                           : "border-border-strong bg-bg-subtle text-fg",
                       )}
                     >

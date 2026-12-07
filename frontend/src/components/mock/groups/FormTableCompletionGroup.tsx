@@ -13,6 +13,9 @@ import {
   PracticeGroupAnswers,
   PromptWithInlineGap,
   QuestionFlagButton,
+  ReviewInlinePill,
+  reviewInputClasses,
+  reviewNumberBadgeClasses,
   type GroupRendererProps,
 } from "./CompletionShared";
 
@@ -25,6 +28,7 @@ export function FormTableCompletionGroup({
   flaggedQuestions,
   onToggleFlag,
   practice,
+  review,
 }: GroupRendererProps) {
   const tg = useTranslations("mock.runnerUx");
   const unplacedQuestions = group.hasGappedHtml
@@ -51,6 +55,7 @@ export function FormTableCompletionGroup({
           attemptId={attemptId}
           answers={answers}
           onAnswer={onAnswer}
+          review={review}
           className="[&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-3 [&_td]:py-2 [&_td]:align-middle [&_th]:border [&_th]:border-border [&_th]:bg-bg-subtle [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold"
         />
       )}
@@ -66,18 +71,28 @@ export function FormTableCompletionGroup({
                 const prompt = (q.prompt ?? "").trim();
                 const parts = splitAtBlank(prompt);
                 const loc = `${group.title ? `${group.title} · ` : ""}Q${numberLabel}`;
+                const rState = review?.getQuestionState(q.id);
+                const isReadOnly = Boolean(review && (!rState || !rState.retryEditable));
                 const inputField = (
-                  <Input
-                    value={value}
-                    onChange={(event) => onAnswer(q.id, event.target.value)}
-                    aria-label={tg("answerFor", { number: numberLabel })}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className={cn(
-                      "inline-flex h-8 min-h-8 w-40 max-w-full px-2 py-0 text-sm sm:w-48 sm:text-base",
-                      answered && "border-brand/60",
-                    )}
-                  />
+                  <span className="inline-flex flex-wrap items-center align-middle">
+                    <Input
+                      value={value}
+                      readOnly={isReadOnly}
+                      onChange={(event) => {
+                        if (isReadOnly) return;
+                        onAnswer(q.id, event.target.value);
+                      }}
+                      aria-label={tg("answerFor", { number: numberLabel })}
+                      autoComplete="off"
+                      spellCheck={false}
+                      className={cn(
+                        "inline-flex h-8 min-h-8 w-40 max-w-full px-2 py-0 text-sm sm:w-48 sm:text-base",
+                        !rState && answered && "border-brand/60",
+                        reviewInputClasses(rState),
+                      )}
+                    />
+                    <ReviewInlinePill questionId={q.id} state={rState} onLocate={review?.onLocate} />
+                  </span>
                 );
 
                 return (
@@ -86,15 +101,14 @@ export function FormTableCompletionGroup({
                     id={`q-${q.id}`}
                     data-q-row
                     data-answered={answered || undefined}
+                    onClick={() => review?.onLocate?.(q.id)}
                     className="scroll-mt-[var(--bw-sticky-offset,7rem)] border-b border-border/70 last:border-b-0"
                   >
                     <td className="w-12 py-2.5 pr-2 align-middle">
                       <span
                         className={cn(
                           "grid h-7 min-w-7 place-items-center rounded-field px-1 text-xs font-bold tabular-nums sm:text-sm",
-                          answered
-                            ? "bg-brand text-brand-fg"
-                            : "border border-border-strong bg-bg-subtle text-fg",
+                          reviewNumberBadgeClasses(rState, answered),
                         )}
                       >
                         {numberLabel}
