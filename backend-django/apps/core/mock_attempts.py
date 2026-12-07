@@ -1027,7 +1027,7 @@ def detail(actor, attempt_id):
             standardScore=standard.get('estimatedStandardScore') if isinstance(standard, dict) else standard, groups=[])
         section_groups = groups_by_section.get(section.id, [])
         sources = review_evidence.review_sources(section_groups, section.skill,
-                                                 canonical_listening=attempt.exam.type != 'multilevel') if show else {}
+                                                 canonical_listening=attempt.exam.type != 'multilevel') if (show or practice_help) else {}
         for gi, group in enumerate(section_groups):
             shaped_group = dict(id=group.id, title=group.title, instructions=group.instructions,
                 passageText=None if section.skill == 'listening' and not show else group.passage_text,
@@ -1037,17 +1037,17 @@ def detail(actor, attempt_id):
                 shaped_group['stimulusRef'] = getattr(group, 'stimulus_ref', None)
             elif section.skill == 'listening':
                 shaped_group['partNumber'] = getattr(group, 'part_number', None)
-            # Review only (released result): the Listening audioscript and its recording, so a wrong
-            # answer can be read and heard where it is said. Never during the exam.
+            # Review (released result) or active Practice mode: resolve the canonical Listening
+            # audioscript and recording for the part unit so Practice and Exam modes always match.
             review_source, review_recording = sources.get(group.id, ('', None))
-            if review_source and section.skill == 'reading':
+            if show and review_source and section.skill == 'reading':
                 shaped_group['reviewText'] = review_source
             if (show or practice_help) and section.skill == 'listening':
                 # Practice only (never a timed exam): the audioscript is a study aid while practising.
-                script = review_source if show else review_evidence.source_text(group, section.skill)
+                script = review_source or review_evidence.source_text(group, section.skill)
                 if script:
                     shaped_group['audioScript'] = script
-                if review_recording is not None:
+                if show and review_recording is not None:
                     shaped_group['reviewAudioUrl'] = review_audio_url(attempt_id, review_recording.id)
             for qi, q in enumerate(questions_by_group.get(group.id, [])):
                 a = answers.get(q.id)

@@ -82,6 +82,7 @@ from .mock_import_views import (
 from .mock_media import group_audio_view, group_image_view, group_media_view, review_audio_view
 from .mock27 import views as mock27_views
 from . import class_quiz_views as cq
+from . import teacher_gradebook
 from . import teacher_workspace_views as tws
 from .views import (
     desktop_authorize_view,
@@ -318,6 +319,8 @@ urlpatterns = [
     path('teacher/workspace/groups/<str:group_id>/homework/preview', tws.group_homework_preview),
     path('teacher/workspace/homework/<str:kind>/<str:assignment_id>/results', tws.homework_results),
     path('teacher/workspace/homework/<str:kind>/<str:assignment_id>/remind', tws.homework_remind),
+    path('teacher/exam-gradebook', teacher_gradebook.exam_gradebook_view),
+    path('teacher/exam-gradebook/', teacher_gradebook.exam_gradebook_view),
     path('student/homework', tws.student_homework),
     path('class-quizzes', cq.quizzes),
     path('class-quizzes/<str:quiz_id>', cq.quiz_detail),

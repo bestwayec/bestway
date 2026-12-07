@@ -3283,7 +3283,21 @@
     "listenChooseHint": "Tinglang va ma’nosini tanlang",
     "listenTypeHint": "Tinglang va so‘zni yozing",
     "synonymHint": "Sinonimini tanlang",
-    "fillBlankHint": "Tushib qolgan so‘zni yozing"
+    "fillBlankHint": "Tushib qolgan so‘zni yozing",
+    "audioSettings": "Audio",
+    "showHint": "Yordam",
+    "moreHint": "Ko‘proq yordam",
+    "maskedHintLabel": "Shablon:",
+    "retryMissed": "Xato so‘zlarni qayta mashq qilish ({count})",
+    "retryMissedTitle": "Xato so‘zlar mashqi",
+    "retryMissedComplete": "Barcha xato so‘zlar qayta ko‘rib chiqildi!",
+    "bestStreak": "Eng uzun seriya",
+    "pointsBadge": "Ball qoidasi",
+    "shortcutsOptionHint": "Tugmalar: 1–4 / A–D · R audio",
+    "shortcutsTypingHint": "Yuborish: Enter",
+    "correctLabel": "To‘g‘ri!",
+    "incorrectLabel": "Noto‘g‘ri",
+    "correctWas": "To‘g‘ri javob:"
   },
   "trackDashboard": {
     "officialStandard": "Rasmiy bo‘limlar tartibi",

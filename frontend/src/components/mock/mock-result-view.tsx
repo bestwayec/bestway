@@ -46,6 +46,7 @@ import { AttemptRecordingPlayer } from "./attempt-recording-player";
 
 const media = (path: string) => `/api/backend${path}`;
 const MANUAL_SKILLS = new Set<MockSkill>(["writing", "speaking"]);
+const countEssayWords = (text: string) => (text.trim() ? text.trim().split(/\s+/).length : 0);
 
 /** Shown only while a real assessment is outstanding; no scripted steps, the panel below shows the true job state. */
 function GradingNotice() {
@@ -703,7 +704,26 @@ function ReviewRow({  q,
           )}
 
           {/* Javob */}
-          {q.response && !q.hasAudio && (
+          {q.response && !q.hasAudio && skill === "writing" && (() => {
+            const words = countEssayWords(q.response);
+            const minWords = q.type === "essay_task2" ? 250 : q.type === "essay_task1" ? 150 : null;
+            const underMin = minWords != null && words < minWords;
+            return (
+              <div className="mt-2 rounded-field border border-border bg-bg-subtle/60 p-3" data-testid="writing-essay-review">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-fg-subtle">{t("yourAnswer")}</span>
+                  <Badge
+                    variant={underMin ? "warning" : "neutral"}
+                    data-testid="writing-essay-word-count"
+                  >
+                    {words} words{minWords != null ? ` (min ${minWords})` : ""}
+                  </Badge>
+                </div>
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-fg">{q.response}</p>
+              </div>
+            );
+          })()}
+          {q.response && !q.hasAudio && skill !== "writing" && (
             <p className="mt-1.5 text-sm">
               <span className="text-fg-subtle">{t("yourAnswer")}: </span>
               <span className={cn("font-medium", q.isCorrect === false ? "text-danger" : "text-fg")}>
@@ -752,15 +772,23 @@ const RUBRICS: Record<string, Array<{ key: string; label: string }>> = {
     { key: "ta", label: "Task Achievement" },
     { key: "cc", label: "Coherence & Cohesion" },
     { key: "lr", label: "Lexical Resource" },
-    { key: "gra", label: "Grammar Range & Accuracy" },
+    { key: "gra", label: "Grammatical Range & Accuracy" },
   ],
   speaking: [
     { key: "fluency", label: "Fluency & Coherence" },
     { key: "lexical", label: "Lexical Resource" },
-    { key: "grammar", label: "Grammar Range & Accuracy" },
+    { key: "grammar", label: "Grammatical Range & Accuracy" },
     { key: "pronunciation", label: "Pronunciation" },
   ],
 };
+
+function rubricsForQuestion(skill: MockSkill, questionType?: string) {
+  const base = RUBRICS[skill] ?? [];
+  if (skill === "writing" && questionType === "essay_task2") {
+    return base.map((item) => (item.key === "ta" ? { ...item, label: "Task Response" } : item));
+  }
+  return base;
+}
 
 function GradeForm({
   q,
@@ -801,7 +829,7 @@ function GradeForm({
   );
   const saving = grade.isPending && grade.variables?.questionId === q.id;
   const maximum = scoreMaximum(q.guidance) ?? q.points;
-  const rubricDefs = q.guidance ? [] : RUBRICS[skill] ?? [];
+  const rubricDefs = q.guidance ? [] : rubricsForQuestion(skill, q.type);
   const rubricsComplete =
     rubricDefs.length > 0 &&
     rubricDefs.every(

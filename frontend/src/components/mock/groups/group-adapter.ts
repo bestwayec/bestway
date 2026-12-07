@@ -25,6 +25,8 @@ export interface NormalizedIeltsQuestion extends MockQuestion {
 }
 
 export interface NormalizedIeltsGroup extends Omit<MockGroup, "questions"> {
+  /** Real database group ID (differs from synthetic `id` when a mixed group is partitioned). */
+  sourceGroupId?: string;
   questions: NormalizedIeltsQuestion[];
   rendererType: IeltsGroupRendererType;
   /** Explicit or inferred input mode when rendererType === "map_diagram_label". */
@@ -249,12 +251,17 @@ export function resolveGroupWordLimit(
   return null;
 }
 
-/** Check whether instructions already state the same word-limit constraint. */
+const EXPLICIT_WORD_LIMIT_RE =
+  /\b(?:one\s+word|two\s+words|three\s+words|and\/or\s+a?\s*number|no\s+more\s+than(?:\s+(?:\d+|one|two|three|four|five)\s+words?)?)\b/i;
+
+/** Check whether instructions already state an explicit IELTS word-limit constraint. */
 export function instructionsIncludeWordLimit(
   instructions: string | null | undefined,
   hint: string | null,
 ): boolean {
-  if (!instructions || !hint) return false;
+  if (!instructions) return false;
+  if (EXPLICIT_WORD_LIMIT_RE.test(instructions)) return true;
+  if (!hint) return false;
   return instructions.toLowerCase().includes(hint.toLowerCase());
 }
 
@@ -417,6 +424,96 @@ export function normalizeIeltsGroup(
   };
 }
 
+function questionRendererBucket(q: Pick<MockQuestion, "type">): IeltsGroupRendererType {
+  if (q.type === "map_labelling") return "map_diagram_label";
+  if (q.type === "matching_headings") return "matching_headings";
+  if (MATCHING_SHARED_TYPES.has(q.type)) return "matching_shared_options";
+  if (q.type === "true_false_notgiven" || q.type === "yes_no_notgiven") return "tfng_group";
+  if (q.type === "multiple_choice" || q.type === "multi_select") return "mcq_group";
+  if (TABLE_FORM_TYPES.has(q.type)) return "form_table_completion";
+  if (NOTE_SUMMARY_TYPES.has(q.type)) return "note_summary_completion";
+  return "default";
+}
+
+function subGroupLayoutForBucket(
+  bucket: IeltsGroupRendererType,
+  parentLayout: string | null | undefined,
+  questions: NormalizedIeltsQuestion[],
+): string | null {
+  const layout = (parentLayout ?? "").trim().toLowerCase();
+  switch (bucket) {
+    case "map_diagram_label":
+      return layout === "diagram" ? "diagram" : "map";
+    case "matching_headings":
+      return "headings";
+    case "matching_shared_options":
+      return ["speakers", "short_texts", "paragraphs", "matching"].includes(layout)
+        ? layout
+        : "matching";
+    case "mcq_group":
+      return layout === "multi_extract" ? "multi_extract" : null;
+    case "tfng_group":
+      return null;
+    case "form_table_completion":
+      if (layout === "table" || layout === "form") return layout;
+      return questions.some((q) => q.type === "table_completion") ? "table" : "form";
+    case "note_summary_completion":
+      if (["notes", "summary", "sentences", "flowchart"].includes(layout)) return layout;
+      return questions.some((q) => q.type === "summary_completion") ? "summary" : "notes";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Automatically partitions a single MockGroup that mixes consecutive question types
+ * (e.g., Listening Part 3 Q21–25 `matching` + Q26–30 `multiple_choice`, or Part 2
+ * `map_labelling` + `multiple_choice` + `short_answer`) into consecutive homogeneous
+ * NormalizedIeltsGroup sub-groups so each run gets its dedicated CD-IELTS renderer.
+ */
+export function partitionMixedGroup(
+  group: MockGroup,
+  skill?: MockSkill,
+): NormalizedIeltsGroup[] {
+  if (skill === "writing" || skill === "speaking") {
+    return [normalizeIeltsGroup(group, skill)];
+  }
+  const questions = normalizeQuestionsList(group);
+  if (questions.length <= 1 || hasGappedDocument(group.contentHtml)) {
+    return [normalizeIeltsGroup(group, skill)];
+  }
+
+  const runs: Array<{ bucket: IeltsGroupRendererType; questions: NormalizedIeltsQuestion[] }> = [];
+  for (const q of questions) {
+    const bucket = questionRendererBucket(q);
+    const prev = runs[runs.length - 1];
+    if (!prev || prev.bucket !== bucket) {
+      runs.push({ bucket, questions: [q] });
+    } else {
+      prev.questions.push(q);
+    }
+  }
+
+  if (runs.length <= 1) {
+    return [normalizeIeltsGroup(group, skill)];
+  }
+
+  return runs.map((run, idx) => {
+    const subGroup: MockGroup = {
+      ...group,
+      id: `${group.id}__sub_${idx}`,
+      contentLayout: subGroupLayoutForBucket(run.bucket, group.contentLayout, run.questions),
+      imageUrl: run.bucket === "map_diagram_label" ? group.imageUrl : null,
+      questions: run.questions,
+      items: undefined,
+    };
+    return {
+      ...normalizeIeltsGroup(subGroup, skill),
+      sourceGroupId: group.id,
+    };
+  });
+}
+
 function flatGroupSignature(q: MockQuestion): string {
   if (q.type === "map_labelling") return "map";
   if (TABLE_FORM_TYPES.has(q.type)) return "form_table";
@@ -476,7 +573,7 @@ export function groupQuestionsForIelts(
     if (input.length === 0) return [];
     const first = input[0] as unknown as Record<string, unknown>;
     if ("questions" in first || "items" in first) {
-      return (input as MockGroup[]).map((group) => normalizeIeltsGroup(group, skill));
+      return (input as MockGroup[]).flatMap((group) => partitionMixedGroup(group, skill));
     }
     const runs: MockQuestion[][] = [];
     for (const q of input as MockQuestion[]) {
@@ -487,18 +584,18 @@ export function groupQuestionsForIelts(
         prevRun.push(q);
       }
     }
-    return runs.map((run, idx) =>
-      normalizeIeltsGroup(synthesizeGroupFromQuestions(run, idx), skill),
+    return runs.flatMap((run, idx) =>
+      partitionMixedGroup(synthesizeGroupFromQuestions(run, idx), skill),
     );
   }
 
   if ("questions" in input && !("groups" in input) && ("id" in input || "sortOrder" in input)) {
-    return [normalizeIeltsGroup(input as MockGroup, skill)];
+    return partitionMixedGroup(input as MockGroup, skill);
   }
 
   const wrapper = input as { groups?: MockGroup[] | null; questions?: MockQuestion[] | null };
   if (wrapper.groups && wrapper.groups.length > 0) {
-    return wrapper.groups.map((group) => normalizeIeltsGroup(group, skill));
+    return wrapper.groups.flatMap((group) => partitionMixedGroup(group, skill));
   }
   if (wrapper.questions && wrapper.questions.length > 0) {
     return groupQuestionsForIelts(wrapper.questions, skill);

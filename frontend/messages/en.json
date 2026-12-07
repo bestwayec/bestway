@@ -3283,7 +3283,21 @@
     "listenChooseHint": "Listen and choose the meaning",
     "listenTypeHint": "Listen and type the word",
     "synonymHint": "Choose a synonym",
-    "fillBlankHint": "Type the missing word"
+    "fillBlankHint": "Type the missing word",
+    "audioSettings": "Audio",
+    "showHint": "Hint",
+    "moreHint": "More hint",
+    "maskedHintLabel": "Pattern:",
+    "retryMissed": "Retry missed words ({count})",
+    "retryMissedTitle": "Missed words practice",
+    "retryMissedComplete": "All missed words reviewed!",
+    "bestStreak": "Best streak",
+    "pointsBadge": "Points rule",
+    "shortcutsOptionHint": "Keys: 1–4 / A–D · R audio",
+    "shortcutsTypingHint": "Enter to submit",
+    "correctLabel": "Correct!",
+    "incorrectLabel": "Incorrect",
+    "correctWas": "Answer:"
   },
   "trackDashboard": {
     "officialStandard": "Official section order",

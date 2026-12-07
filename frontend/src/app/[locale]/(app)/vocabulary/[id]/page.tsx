@@ -54,7 +54,7 @@ export default function VocabularyDetailPage() {
 
   if (isQuizStarted) {
     return (
-      <div className="max-w-4xl mx-auto py-4">
+      <div className="mx-auto max-w-2xl px-2 py-2 sm:py-3">
         <VocabularyQuizRunner
           setId={setId}
           mode={mode}

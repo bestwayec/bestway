@@ -180,17 +180,93 @@ def optional_question_issues(question, group, skill, source=None):
     return found
 
 
+_SCRIPT_ALIASES = ('transcript', 'script', 'audio_script')
+_AUDIO_ALIASES = ('audioUrl', 'audio_url', 'audio', 'mediaUrl', 'media_url')
+
+
+def normalize_import_package(pkg):
+    """Return a copy of a schema-1.0 package with accepted audio/transcript key aliases normalized.
+
+    Normalizes:
+    - group.transcript / group.script / group.audio_script -> group.audioScript
+    - group.audioUrl / group.audio / group.mediaUrl -> group.audioRef (when matching a declared
+      media key or fileName) or group.audioUrl (preserved cleanly without UNKNOWN_FIELD)
+    """
+    if not isinstance(pkg, dict):
+        return pkg
+    import copy
+    out = copy.deepcopy(pkg)
+    media = out.get('media')
+    media_keys = set()
+    filename_to_key = {}
+    if isinstance(media, list):
+        for item in media:
+            if isinstance(item, dict) and isinstance(item.get('key'), str):
+                media_keys.add(item['key'])
+                if isinstance(item.get('fileName'), str) and item['fileName'].strip():
+                    filename_to_key[item['fileName'].strip()] = item['key']
+    exam = out.get('exam')
+    if not isinstance(exam, dict) or not isinstance(exam.get('sections'), list):
+        return out
+    for section in exam['sections']:
+        if not isinstance(section, dict) or not isinstance(section.get('groups'), list):
+            continue
+        for group in section['groups']:
+            if not isinstance(group, dict):
+                continue
+            # Normalize transcript/script -> audioScript
+            current_script = group.get('audioScript')
+            has_canonical_script = isinstance(current_script, str) and bool(current_script.strip())
+            alias_seen = False
+            alias_value = None
+            for alias in _SCRIPT_ALIASES:
+                if alias in group:
+                    alias_seen = True
+                    val = group.pop(alias)
+                    if alias_value is None and isinstance(val, str) and val.strip():
+                        alias_value = val
+                    elif alias_value is None and isinstance(val, str):
+                        alias_value = val
+            if not has_canonical_script and alias_seen:
+                group['audioScript'] = alias_value if alias_value is not None else ''
+            # Normalize audioUrl/audio/mediaUrl -> audioRef (if matches media declaration) or audioUrl
+            current_ref = group.get('audioRef')
+            has_ref = isinstance(current_ref, str) and bool(current_ref.strip())
+            audio_val = None
+            for alias in _AUDIO_ALIASES:
+                if alias in group:
+                    val = group.pop(alias)
+                    if audio_val is None and isinstance(val, str) and val.strip():
+                        audio_val = val.strip()
+            if audio_val:
+                if not has_ref:
+                    if audio_val in media_keys:
+                        group['audioRef'] = audio_val
+                    elif audio_val in filename_to_key:
+                        group['audioRef'] = filename_to_key[audio_val]
+                    else:
+                        group['audioUrl'] = audio_val
+                else:
+                    group['audioUrl'] = audio_val
+    return out
+
+
 def validate_package(pkg, media_bindings=None, raw_text=None):
+    pkg = normalize_import_package(pkg)
     issues, notes = [], []
     counts = dict(sections=0, skills=0, groups=0, questions=0, media=0)
     bindings = media_bindings or {}
     def add(code, path, message, blocks=('import',), source=None):
         if len(issues) < 500:
-            issues.append(dict(code=code, path=path, message=message, blocks=list(blocks), **({'sourceKey': source} if source else {})))
+            entry = dict(code=code, path=path, message=message, blocks=list(blocks), **({'sourceKey': source} if source else {}))
+            if not blocks:
+                entry['severity'] = 'warning'
+            issues.append(entry)
     def finish():
         ordered = sorted(issues, key=lambda x: (x['path'], x['code']))
         can_import = not any('import' in x['blocks'] for x in ordered)
-        return dict(checksum=canonical_checksum(pkg), issues=ordered, counts=counts,
+        warnings = [x for x in ordered if not x['blocks']]
+        return dict(checksum=canonical_checksum(pkg), issues=ordered, warnings=warnings, counts=counts,
                     canImport=can_import, canPublish=can_import and not any('publish' in x['blocks'] for x in ordered),
                     sanitizerNotes=notes, truncated=len(issues) >= 500, totalIssues=len(issues))
     def unknown(value, allowed, path, label):
@@ -301,7 +377,9 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                     if not isinstance(group, dict):
                         add('GROUP', gb, 'group must be an object')
                         continue
-                    unknown(group, ('key', 'title', 'instructions', 'passageText', 'contentHtml', 'contentLayout', 'inputMode', 'optionsReusable', 'audioScript', 'partNumber', 'audioPlayLimit', 'audioRef', 'imageRef', 'questions', 'maxScore', 'stimulusRef'), gb, 'group')
+                    unknown(group, ('key', 'title', 'instructions', 'passageText', 'contentHtml', 'contentLayout', 'inputMode', 'optionsReusable', 'audioScript', 'partNumber', 'audioPlayLimit', 'audioRef', 'audioUrl', 'imageRef', 'questions', 'maxScore', 'stimulusRef'), gb, 'group')
+                    if 'audioUrl' in group and group['audioUrl'] is not None and not isinstance(group['audioUrl'], str):
+                        add('AUDIO_URL', gb + '/audioUrl', 'group.audioUrl must be a string')
                     if group.get('maxScore') is not None:
                         if skill not in ('writing', 'speaking'):
                             add('MAX_SCORE', gb + '/maxScore', 'maxScore is only for Writing and Speaking parts')
@@ -556,22 +634,43 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                 add('ISSUE_SOURCEREF', rb + '/sourceRef', 'issue.sourceRef must be non-blank')
         if review:
             add('REVIEW_OPEN', '/reviewIssues', f'{len(review)} review issue(s) must be resolved before publish', ('publish',))
-    if isinstance(exam, dict) and exam.get('type') in ('ielts_academic', 'ielts_general'):
+    if isinstance(exam, dict):
+        is_ielts = exam.get('type') in ('ielts_academic', 'ielts_general')
         for index, section in enumerate(exam['sections'] if isinstance(exam.get('sections'), list) else []):
             if not isinstance(section, dict) or section.get('skill') not in ('reading', 'listening'):
                 continue
             skill = section['skill']
             groups = [g for g in (section['groups'] if isinstance(section.get('groups'), list) else []) if isinstance(g, dict)]
-            for ordinal, unit in enumerate(exam_content_units(groups, skill), 1):
-                if skill == 'reading':
+            units = exam_content_units(groups, skill) if is_ielts or skill == 'reading' else [[g] for g in groups]
+            for ordinal, unit in enumerate(units, 1):
+                if skill == 'reading' and is_ielts:
                     texts = {' '.join(g['passageText'].split()) for g in unit
                              if isinstance(g.get('passageText'), str) and g['passageText'].strip()}
                     if len(texts) != 1:
                         add('PASSAGE_SOURCE', f'/exam/sections/{index}/groups',
                             f'Passage {ordinal} needs exactly one source. Assign a shared stimulusRef to its groups.', ('publish',))
-                elif len({g['audioRef'] for g in unit if isinstance(g.get('audioRef'), str) and g['audioRef']}) != 1:
-                    add('PART_AUDIO', f'/exam/sections/{index}/groups',
-                        f'Part {unit[0].get("partNumber") or ordinal} needs one unambiguous recording.', ('publish',))
+                elif skill == 'listening':
+                    part_label = unit[0].get('partNumber') or ordinal
+                    audio_refs = {
+                        (g.get('audioRef') or g.get('audioUrl') or '').strip()
+                        for g in unit
+                        if (isinstance(g.get('audioRef'), str) and g['audioRef'].strip())
+                        or (isinstance(g.get('audioUrl'), str) and g['audioUrl'].strip())
+                    }
+                    if is_ielts and len(audio_refs) != 1:
+                        add('PART_AUDIO', f'/exam/sections/{index}/groups',
+                            f'Part {part_label} needs one unambiguous recording.', ('publish',))
+                    has_audio = bool(audio_refs)
+                    has_script = any(
+                        isinstance(g.get('audioScript'), str) and bool(g['audioScript'].strip())
+                        for g in unit
+                    )
+                    if has_audio and not has_script:
+                        add('LISTENING_AUDIO_WITHOUT_SCRIPT', f'/exam/sections/{index}/groups',
+                            f'Part {part_label} has an audio recording without a matching transcript (audioScript).', blocks=())
+                    elif has_script and not has_audio:
+                        add('LISTENING_SCRIPT_WITHOUT_AUDIO', f'/exam/sections/{index}/groups',
+                            f'Part {part_label} has a transcript (audioScript) without a matching audio recording.', blocks=())
     if isinstance(exam, dict) and profile in ('practice', 'full_mock'):
         if profile == 'practice' and not skills:
             add('PROFILE_BLUEPRINT', '/profile', 'practice packages need at least one skill', ('publish',))
