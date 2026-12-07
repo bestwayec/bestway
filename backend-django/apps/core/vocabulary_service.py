@@ -225,6 +225,7 @@ def quiz_from_words(vocab_set, words, mode):
             "contextSentence": word.context_sentence if q_type == "eng_uzb" else None,
             "partOfSpeech": word.part_of_speech,
             "firstLetter": word.english[0].upper() if word.english else "",
+            "maskedHint": vocabulary_questions.mask_word_hint(word.english) if q_type == "spelling" else None,
             # The spoken word is the English prompt only for eng_uzb; uzb_eng / spelling must not
             # play (or ship audio for) the answer before submission.
             "audioUrl": (getattr(word, "audio_url", "") or None) if q_type == "eng_uzb" else None,

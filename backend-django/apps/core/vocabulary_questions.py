@@ -76,25 +76,45 @@ def _options(correct: str, pool: list[str], excluded_keys: set[str], rng: random
     return options
 
 
+def mask_word_hint(english: str) -> str:
+    """Progressive hint mask showing first letter and underscores for remaining letters (never reveals answer)."""
+    cleaned = " ".join((english or "").strip().split())
+    if not cleaned:
+        return ""
+    out = []
+    first_seen = False
+    for ch in cleaned:
+        if ch == " ":
+            out.append("  ")
+        elif not first_seen and ch.isalnum():
+            out.append(ch.upper())
+            first_seen = True
+        elif ch.isalnum():
+            out.append("_")
+        else:
+            out.append(ch)
+    return " ".join(out)
+
+
 def build_question(word, q_type: str, words: list, rng: random.Random) -> dict:
     """One question for `word`. Never returns an answer key; the key is frozen server-side."""
     base = {
         "id": word.id, "wordId": word.id, "type": q_type, "options": [],
         "contextSentence": None, "partOfSpeech": getattr(word, "part_of_speech", None), "firstLetter": "",
+        "maskedHint": None,
         "speak": None,
-        # Stored pronunciation audio (teacher-provided). The IPA is only shown where it does not
-        # give away a listening answer.
-        "audioUrl": (getattr(word, "audio_url", "") or None),
-        "pronunciation": None if q_type in LISTENING_TYPES else (getattr(word, "pronunciation", "") or None),
+        # Stored pronunciation audio (teacher-provided). Never ship audio or IPA where it reveals the answer.
+        "audioUrl": None if q_type == "fill_blank" else (getattr(word, "audio_url", "") or None),
+        "pronunciation": None if q_type in LISTENING_TYPES or q_type == "fill_blank" else (getattr(word, "pronunciation", "") or None),
     }
     meanings_of = lambda w: {canon(t) for t in split_translations(w.uzbek)}
     if q_type == "listen_choose":
         pool = [w.uzbek for w in words if w.id != word.id and not (meanings_of(w) & meanings_of(word))]
         base.update(prompt="", speak=word.english, options=_options(word.uzbek, pool, meanings_of(word), rng))
     elif q_type == "listen_type":
-        base.update(prompt="", speak=word.english, firstLetter="")
+        base.update(prompt="", speak=word.english, firstLetter=word.english[:1].upper(), maskedHint=mask_word_hint(word.english))
     elif q_type == "fill_blank":
-        base.update(prompt=blanked_sentence(word), firstLetter=word.english[:1].upper())
+        base.update(prompt=blanked_sentence(word), firstLetter=word.english[:1].upper(), maskedHint=mask_word_hint(word.english))
     elif q_type == "context_meaning":
         pool = [w.uzbek for w in words if w.id != word.id and not (meanings_of(w) & meanings_of(word))]
         base.update(prompt=word.english, contextSentence=word.context_sentence,
