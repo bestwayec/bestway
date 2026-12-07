@@ -30,9 +30,9 @@ import { WritingResponseGuide } from "./exam-response-progress";
 import { hasGappedDocument } from "./gapped-content";
 import { GroupImage } from "./group-image";
 import { ObjectiveQuestionRow } from "./groups/CompletionShared";
-import { resolveGroupRendererType } from "./groups/group-adapter";
+import { partitionMixedGroup, resolveGroupRendererType } from "./groups/group-adapter";
 import { QuestionGroupDispatcher } from "./groups/QuestionGroupDispatcher";
-import { ListeningAudio } from "./listening-engine";
+import { ListeningAudio, resolveListeningPartMedia } from "./listening-engine";
 import {
   MultilevelListening,
   MultilevelRecorder,
@@ -49,7 +49,6 @@ import { VOCAB_TEXT_ATTRIBUTE } from "./vocab-lookup";
 import { WritingImageOcr } from "./writing-image-ocr";
 
 const ESSAY = new Set<MockQuestionType>(["essay_task1", "essay_task2"]);
-const media = (path: string) => `/api/backend${path}`;
 
 export function ExamGroupBlock({
   group,
@@ -135,23 +134,20 @@ export function ExamGroupBlock({
     !(skill === "writing" && sharedWritingStimulus);
   const hasGappedContent = hasGappedDocument(group.contentHtml);
 
-  // Resolve single-audio timestamp boundaries for this Listening part
-  const stimTs = group.stimulusRef as { startSec?: number; endSec?: number | null } | null | undefined;
-  const matchedTs =
-    audioTimestamps.find((ts) => ts.groupId === group.id) ??
-    audioTimestamps.find((ts) => ts.partNumber === (partNumber ?? partIndex + 1));
-  const startSec = group.startSec ?? stimTs?.startSec ?? matchedTs?.startSec;
-  const endSec = group.endSec ?? stimTs?.endSec ?? matchedTs?.endSec ?? null;
+  // Resolve canonical audio source & timestamp boundaries for this Listening part
+  const resolvedMedia = resolveListeningPartMedia({
+    fallbackGroup: group,
+    partNumber: partNumber ?? partIndex + 1,
+    attemptId,
+    strict,
+    audioTimestamps,
+    sharedSingleAudioUrl,
+  });
+  const startSec = resolvedMedia.startSec ?? undefined;
+  const endSec = resolvedMedia.endSec;
 
-  const hasListeningAudio =
-    !taskOnly && Boolean(group.hasAudio || (skill === "listening" && sharedSingleAudioUrl));
-  const audioSrc = group.hasAudio
-    ? media(`/mock/groups/${group.id}/audio${strict ? `?attemptId=${attemptId}` : ""}`)
-    : sharedSingleAudioUrl
-      ? sharedSingleAudioUrl.startsWith("/api/")
-        ? sharedSingleAudioUrl
-        : media(sharedSingleAudioUrl)
-      : "";
+  const hasListeningAudio = !taskOnly && (skill === "listening" ? resolvedMedia.hasAudio : Boolean(group.hasAudio));
+  const audioSrc = resolvedMedia.src;
 
   // Wide screens: passage | divider | questions, each column scrolling on its own.
   // Writing: the task (picture, instructions, text, prompt) beside the answer.
@@ -167,6 +163,12 @@ export function ExamGroupBlock({
     !group.questions.some((q) => q.type === "speaking_task" || ESSAY.has(q.type));
   const rendererType = React.useMemo(
     () => (isDispatchableObjectiveGroup ? resolveGroupRendererType(group, skill) : "default"),
+    [isDispatchableObjectiveGroup, group, skill],
+  );
+  const hasPartitionedMapRenderer = React.useMemo(
+    () =>
+      isDispatchableObjectiveGroup &&
+      partitionMixedGroup(group, skill).some((sub) => sub.rendererType === "map_diagram_label"),
     [isDispatchableObjectiveGroup, group, skill],
   );
 
@@ -383,7 +385,7 @@ export function ExamGroupBlock({
           >
             {group.imageUrl &&
               !(skill === "reading" && taskContent) &&
-              !(isDispatchableObjectiveGroup && rendererType === "map_diagram_label") &&
+              !(isDispatchableObjectiveGroup && (rendererType === "map_diagram_label" || hasPartitionedMapRenderer)) &&
               !isWritingSplit && (
                 <div className="mt-2">
                   <GroupImage

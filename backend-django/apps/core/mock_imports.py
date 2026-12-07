@@ -21,7 +21,7 @@ from common.api.exceptions import ContractAPIException
 
 from .mock_authoring import audit_event, bump, new_id
 from .mock_content import sanitize_content
-from .mock_import_validate import validate_package
+from .mock_import_validate import normalize_import_package, validate_package
 from .mock_rules import canonical_decision
 from .multilevel import CURRENT_SPEAKING_PROFILE, CURRENT_SPEC
 
@@ -137,6 +137,7 @@ def stage_media(actor, upload):
 
 def commit_import(actor, pkg, bindings, checksum, raw_text=None, target_id=None, *, replace=False):
     assert_staff(actor)
+    pkg = normalize_import_package(pkg)
     report = validate_package(pkg, bindings, raw_text)
     if not report['canImport']:
         first = next(i for i in report['issues'] if 'import' in i['blocks'])
@@ -188,6 +189,9 @@ def commit_import(actor, pkg, bindings, checksum, raw_text=None, target_id=None,
                     MockQuestionGroup.objects.filter(id__in=[g.id for g in old_groups]).delete()
                     MockSection.objects.filter(id=old.id).update(title=section.get('title'), instructions=section.get('instructions'),
                         duration_minutes=section.get('durationMinutes', old.duration_minutes))
+                    if section['skill'] == 'listening':
+                        from .exam_import_service import clear_listening_config
+                        clear_listening_config(exam.id)
                     old_groups = []
                 elif old:
                     numbers = set(MockQuestion.objects.filter(group__section_id=old.id).values_list('number', flat=True))
@@ -244,7 +248,10 @@ def commit_import(actor, pkg, bindings, checksum, raw_text=None, target_id=None,
         audit_event(actor, ('mock.exam.import.replace' if replace else 'mock.exam.import.append') if target else 'mock.exam.import', 'mockExam', exam.id,
             new=dict(packageId=pkg['packageId'], revision=pkg['revision'], checksum=checksum, targetExamId=target_id,
                      replacedSkills=[s['skill'] for s in pkg['exam']['sections']] if replace and target else []))
-        return status_payload(row, replay=False, added=bool(target))
+        payload = status_payload(row, replay=False, added=bool(target))
+        if report.get('warnings'):
+            payload['warnings'] = report['warnings']
+        return payload
     except IntegrityError:
         raced = MockExamImport.objects.filter(**identity).first()
         if raced:

@@ -74,7 +74,92 @@ def ensure_listening_config_table() -> None:
                 );
                 """
             )
-    _listening_table_ensured = True
+    if not connection.in_atomic_block:
+        _listening_table_ensured = True
+
+
+_PLACEHOLDER_MARKER_RE = re.compile(r"\bREPLACE(?:\s+[—–-]\s+|\s+WITH\s+THE\s+COMPLETE\s+TEXT\b)")
+_GROUP_URL_ID_RE = re.compile(r"/mock/groups/([^/?#]+)/audio\b")
+
+
+def clear_listening_config(exam_id: str) -> None:
+    """Remove any cached MockListeningConfig row for an exam so stale single-audio URLs cannot linger."""
+    ensure_listening_config_table()
+    with connection.cursor() as cursor:
+        cursor.execute('DELETE FROM "MockListeningConfig" WHERE "exam_id"=%s', [exam_id])
+
+
+def _is_placeholder_text(value: str | None) -> bool:
+    return isinstance(value, str) and bool(_PLACEHOLDER_MARKER_RE.search(value))
+
+
+def _extract_group_script(data: dict) -> tuple[bool, str | None]:
+    """Normalize audioScript / audio_script / transcript / script into (provided, sanitized_text)."""
+    from .mock_content import sanitize_content
+
+    for key in ("audioScript", "audio_script", "transcript", "script"):
+        if key in data:
+            raw = data.get(key)
+            if raw is None:
+                return True, None
+            if isinstance(raw, str):
+                cleaned = sanitize_content(raw)
+                return True, cleaned
+    return False, None
+
+
+def _extract_group_audio_key(data: dict) -> tuple[bool, str | None]:
+    """Normalize audioKey / audio_key / audioUrl / audio_url / audio / mediaUrl into (provided, key)."""
+    for key in ("audioKey", "audio_key", "audioUrl", "audio_url", "audio", "mediaUrl", "media_url"):
+        if key in data:
+            raw = data.get(key)
+            if raw is None:
+                return True, None
+            if isinstance(raw, str):
+                val = raw.strip()
+                if not val:
+                    return True, None
+                # If a group audio URL or external URL was supplied, keep direct storage keys cleanly;
+                # external/API URLs are ignored as storage keys unless they reference an existing group.
+                if val.startswith(("http://", "https://", "/api/", "/v1/", "/mock/")):
+                    m = _GROUP_URL_ID_RE.search(val)
+                    if m:
+                        existing = MockQuestionGroup.objects.filter(id=m.group(1)).values_list("audio_key", flat=True).first()
+                        if existing:
+                            return True, existing
+                    return False, None
+                return True, val
+    return False, None
+
+
+def _listening_integrity_warnings(groups: list[MockQuestionGroup]) -> list[dict]:
+    """Return clear warnings when a Listening part has audio without a script or a script without audio."""
+    warnings: list[dict] = []
+    for idx, g in enumerate(groups, 1):
+        part_num = g.part_number or idx
+        has_audio = bool((g.audio_key or "").strip())
+        has_script = bool((g.audio_script or "").strip())
+        if has_audio and not has_script:
+            warnings.append(
+                {
+                    "code": "LISTENING_AUDIO_WITHOUT_SCRIPT",
+                    "partNumber": part_num,
+                    "groupId": g.id,
+                    "severity": "warning",
+                    "message": f"Listening Part {part_num} has audio without a matching transcript (audioScript).",
+                }
+            )
+        elif has_script and not has_audio:
+            warnings.append(
+                {
+                    "code": "LISTENING_SCRIPT_WITHOUT_AUDIO",
+                    "partNumber": part_num,
+                    "groupId": g.id,
+                    "severity": "warning",
+                    "message": f"Listening Part {part_num} has a transcript (audioScript) without a matching audio file.",
+                }
+            )
+    return warnings
 
 
 PART_HEADER_RE = re.compile(
@@ -1711,6 +1796,8 @@ def bulk_import_to_group(actor, group_id: str, payload_data: dict) -> dict:
         passage_text = payload_data.get("passageText") or parsed_meta.get("passageText")
         instructions = payload_data.get("instructions") or parsed_meta.get("instructions")
         title = payload_data.get("title")
+        script_provided, script_val = _extract_group_script(payload_data)
+        audio_provided, audio_val = _extract_group_audio_key(payload_data)
         update_group_fields = []
         if isinstance(passage_text, str) and passage_text.strip():
             group.passage_text = passage_text.strip()
@@ -1721,6 +1808,20 @@ def bulk_import_to_group(actor, group_id: str, payload_data: dict) -> dict:
         if isinstance(title, str) and title.strip():
             group.title = title.strip()
             update_group_fields.append("title")
+        if script_provided:
+            group.audio_script = script_val
+            update_group_fields.append("audio_script")
+        elif replace_existing and _is_placeholder_text(group.audio_script):
+            group.audio_script = None
+            update_group_fields.append("audio_script")
+        if audio_provided and (replace_existing or not group.audio_key):
+            group.audio_key = audio_val
+            update_group_fields.append("audio_key")
+        if "contentHtml" in payload_data and isinstance(payload_data.get("contentHtml"), str):
+            from .mock_content import sanitize_content
+
+            group.content_html = sanitize_content(payload_data["contentHtml"])
+            update_group_fields.append("content_html")
         if update_group_fields:
             group.save(update_fields=update_group_fields)
 
@@ -1790,6 +1891,7 @@ def bulk_import_to_group(actor, group_id: str, payload_data: dict) -> dict:
         new={"imported": len(saved_questions), "replaceExisting": replace_existing},
     )
     all_group_questions = list(MockQuestion.objects.filter(group_id=group.id).order_by("sort_order", "number"))
+    warnings = _listening_integrity_warnings([group]) if skill == "listening" else []
     return {
         "imported": len(saved_questions),
         "groupId": group.id,
@@ -1797,6 +1899,7 @@ def bulk_import_to_group(actor, group_id: str, payload_data: dict) -> dict:
         "version": locked.content_version,
         "group": group_payload(group, questions=all_group_questions),
         "questions": [question_payload(q) for q in saved_questions],
+        "warnings": warnings,
     }
 
 
@@ -1827,25 +1930,45 @@ def bulk_import_to_exam(actor, exam_id: str, skill: str, payload_data: dict) -> 
     replace_existing = bool(payload_data.get("replaceExisting", True))
     incoming_questions = payload_data.get("questions")
     parts_meta_by_num: dict[int, dict] = {}
+    raw_parts = payload_data.get("parts") or payload_data.get("passages") or payload_data.get("groups") or []
 
     if not isinstance(incoming_questions, list):
-        raw_text = payload_data.get("text") or ""
-        parsed = parse_smart_exam_text(
-            raw_text,
-            default_skill=skill,
-            exam_type=exam.type,
-            provided_answers=payload_data.get("answers"),
-        )
-        incoming_questions = parsed["questions"]
-        for p in parsed.get("parts") or []:
-            parts_meta_by_num[p["partNumber"]] = p
+        # Support structured JSON payloads where questions are nested inside parts/groups
+        if isinstance(raw_parts, list) and any(isinstance(p, dict) and isinstance(p.get("questions"), list) for p in raw_parts):
+            incoming_questions = []
+            for p_idx, p in enumerate(raw_parts, 1):
+                if not isinstance(p, dict):
+                    continue
+                p_num = int(p.get("partNumber") or p.get("part") or p_idx)
+                parts_meta_by_num[p_num] = p
+                for raw_q in p.get("questions") or []:
+                    if isinstance(raw_q, dict):
+                        q_copy = dict(raw_q)
+                        q_copy.setdefault("partNumber", p_num)
+                        incoming_questions.append(q_copy)
+        else:
+            raw_text = payload_data.get("text") or ""
+            parsed = parse_smart_exam_text(
+                raw_text,
+                default_skill=skill,
+                exam_type=exam.type,
+                provided_answers=payload_data.get("answers"),
+            )
+            incoming_questions = parsed["questions"]
+            for p in parsed.get("parts") or []:
+                parts_meta_by_num[p["partNumber"]] = p
     else:
-        for p in payload_data.get("parts") or payload_data.get("passages") or []:
-            if isinstance(p, dict) and p.get("partNumber"):
-                parts_meta_by_num[int(p["partNumber"])] = p
+        for p_idx, p in enumerate(raw_parts, 1):
+            if isinstance(p, dict):
+                p_num = int(p.get("partNumber") or p.get("part") or p_idx)
+                parts_meta_by_num[p_num] = p
 
     if not incoming_questions:
         raise ContractAPIException("VALIDATION_ERROR", "Import qilish uchun savollar topilmadi", 400)
+
+    from .mock_content import sanitize_content
+
+    top_script_provided, top_script_val = _extract_group_script(payload_data)
 
     with transaction.atomic():
         locked = MockExam.objects.select_for_update().get(id=exam.id)
@@ -1881,6 +2004,7 @@ def bulk_import_to_exam(actor, exam_id: str, skill: str, payload_data: dict) -> 
             else "Part"
         )
 
+        audio_replaced = False
         for idx, p_num in enumerate(part_numbers):
             matched_group = next(
                 (g for g in existing_groups if g.part_number == p_num or g.sort_order == p_num - 1),
@@ -1888,8 +2012,14 @@ def bulk_import_to_exam(actor, exam_id: str, skill: str, payload_data: dict) -> 
             )
             if matched_group is None and idx < len(existing_groups):
                 matched_group = existing_groups[idx]
+            p_info = parts_meta_by_num.get(p_num) or {}
+            script_provided, script_val = _extract_group_script(p_info)
+            if not script_provided and len(part_numbers) == 1 and top_script_provided:
+                script_provided, script_val = True, top_script_val
+            audio_provided, audio_val = _extract_group_audio_key(p_info)
+            content_html_val = sanitize_content(p_info.get("contentHtml")) if isinstance(p_info.get("contentHtml"), str) else None
+
             if matched_group is None:
-                p_info = parts_meta_by_num.get(p_num) or {}
                 matched_group = MockQuestionGroup.objects.create(
                     id=new_id(),
                     section_id=section.id,
@@ -1897,19 +2027,23 @@ def bulk_import_to_exam(actor, exam_id: str, skill: str, payload_data: dict) -> 
                     title=p_info.get("title") or f"{unit_name} {p_num}",
                     instructions=p_info.get("instructions") or payload_data.get("instructions"),
                     passage_text=p_info.get("passageText") or payload_data.get("passageText"),
+                    content_html=content_html_val,
+                    audio_script=script_val if script_provided else None,
                     part_number=p_num if skill in {"listening", "speaking"} else None,
                     image_key=p_info.get("imageKey") or p_info.get("image_key"),
-                    audio_key=p_info.get("audioKey") or p_info.get("audio_key"),
+                    audio_key=audio_val if audio_provided else None,
                     audio_play_limit=2 if locked.type == "multilevel" and skill == "listening" else 1,
                     created_at=now(),
                 )
             else:
-                p_info = parts_meta_by_num.get(p_num) or {}
                 upd = []
                 if p_info.get("passageText") and (
                     replace_existing or not matched_group.passage_text or matched_group.passage_text != p_info["passageText"]
                 ):
                     matched_group.passage_text = p_info["passageText"]
+                    upd.append("passage_text")
+                elif replace_existing and _is_placeholder_text(matched_group.passage_text):
+                    matched_group.passage_text = None
                     upd.append("passage_text")
                 if p_info.get("instructions") and (
                     replace_existing or not matched_group.instructions or matched_group.instructions != p_info["instructions"]
@@ -1921,15 +2055,27 @@ def bulk_import_to_exam(actor, exam_id: str, skill: str, payload_data: dict) -> 
                 ):
                     matched_group.title = p_info["title"]
                     upd.append("title")
+                if "contentHtml" in p_info and isinstance(p_info.get("contentHtml"), str):
+                    matched_group.content_html = content_html_val
+                    upd.append("content_html")
+                elif replace_existing and _is_placeholder_text(matched_group.content_html):
+                    matched_group.content_html = None
+                    upd.append("content_html")
+                if script_provided:
+                    matched_group.audio_script = script_val
+                    upd.append("audio_script")
+                elif replace_existing and _is_placeholder_text(matched_group.audio_script):
+                    matched_group.audio_script = None
+                    upd.append("audio_script")
                 if (p_info.get("imageKey") or p_info.get("image_key")) and (
                     replace_existing or not matched_group.image_key
                 ):
                     matched_group.image_key = p_info.get("imageKey") or p_info.get("image_key")
                     upd.append("image_key")
-                if (p_info.get("audioKey") or p_info.get("audio_key")) and (
-                    replace_existing or not matched_group.audio_key
-                ):
-                    matched_group.audio_key = p_info.get("audioKey") or p_info.get("audio_key")
+                if audio_provided and (replace_existing or not matched_group.audio_key):
+                    if matched_group.audio_key != audio_val:
+                        audio_replaced = True
+                    matched_group.audio_key = audio_val
                     upd.append("audio_key")
                 if skill in {"listening", "speaking"} and matched_group.part_number != p_num:
                     matched_group.part_number = p_num
@@ -1940,7 +2086,14 @@ def bulk_import_to_exam(actor, exam_id: str, skill: str, payload_data: dict) -> 
 
         if replace_existing:
             target_group_ids = [g.id for g in groups_by_part.values()]
-            MockQuestion.objects.filter(group_id__in=target_group_ids).delete()
+            MockQuestion.objects.filter(group__section_id=section.id).delete()
+            stale_group_ids = [g.id for g in existing_groups if g.id not in target_group_ids]
+            if stale_group_ids:
+                MockQuestionGroup.objects.filter(id__in=stale_group_ids).delete()
+                if skill == "listening":
+                    audio_replaced = True
+            if skill == "listening" and audio_replaced:
+                clear_listening_config(locked.id)
 
         saved_questions: list[MockQuestion] = []
         sort_counters: dict[str, int] = {}
@@ -2003,6 +2156,8 @@ def bulk_import_to_exam(actor, exam_id: str, skill: str, payload_data: dict) -> 
         exam.id,
         new={"skill": skill, "imported": len(saved_questions), "parts": len(groups_by_part)},
     )
+    ordered_groups = [groups_by_part[p] for p in part_numbers]
+    warnings = _listening_integrity_warnings(ordered_groups) if skill == "listening" else []
     return {
         "imported": len(saved_questions),
         "examId": exam.id,
@@ -2011,6 +2166,7 @@ def bulk_import_to_exam(actor, exam_id: str, skill: str, payload_data: dict) -> 
         "partsUpdated": len(groups_by_part),
         "version": locked.content_version,
         "questions": [question_payload(q) for q in saved_questions],
+        "warnings": warnings,
     }
 
 
@@ -2506,6 +2662,7 @@ def get_listening_timestamps(exam_id: str) -> dict:
         )
         row = cursor.fetchone()
 
+    section = MockSection.objects.filter(exam_id=exam_id, skill="listening").first()
     if row:
         ts_val = row[5]
         if isinstance(ts_val, str):
@@ -2513,16 +2670,37 @@ def get_listening_timestamps(exam_id: str) -> dict:
                 ts_val = json.loads(ts_val)
             except Exception:
                 ts_val = []
-        return {
-            "examId": row[0],
-            "sectionId": row[1],
-            "audioKey": row[2],
-            "audioUrl": row[3],
-            "durationSec": row[4],
-            "timestamps": ts_val if isinstance(ts_val, list) else [],
-        }
+        audio_key = row[2]
+        audio_url = row[3]
+        timestamps = ts_val if isinstance(ts_val, list) else []
 
-    section = MockSection.objects.filter(exam_id=exam_id, skill="listening").first()
+        # Verify cached single-audio config still matches the current Listening groups
+        # so re-importing/replacing groups can never leave a stale demo recording active.
+        stale = False
+        if section is not None:
+            current_groups = list(
+                MockQuestionGroup.objects.filter(section_id=section.id).values("id", "audio_key")
+            )
+            if current_groups:
+                current_ids = {g["id"] for g in current_groups}
+                current_keys = {g["audio_key"] for g in current_groups if g["audio_key"]}
+                if isinstance(audio_url, str):
+                    url_match = _GROUP_URL_ID_RE.search(audio_url)
+                    if url_match and url_match.group(1) not in current_ids:
+                        stale = True
+                if audio_key and current_keys and audio_key not in current_keys:
+                    stale = True
+
+        if not stale:
+            return {
+                "examId": row[0],
+                "sectionId": row[1],
+                "audioKey": audio_key,
+                "audioUrl": audio_url,
+                "durationSec": row[4],
+                "timestamps": timestamps,
+            }
+
     return {
         "examId": exam_id,
         "sectionId": section.id if section else None,

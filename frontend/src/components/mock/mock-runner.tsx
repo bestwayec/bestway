@@ -39,7 +39,11 @@ import type {
   MockSkill,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { UnifiedListeningExamBar, type UnifiedListeningPart } from "@/components/mock/listening-engine";
+import {
+  resolveListeningPartMedia,
+  UnifiedListeningExamBar,
+  type UnifiedListeningPart,
+} from "@/components/mock/listening-engine";
 import {
   createInitialListeningState,
   isListeningTimerRunning,
@@ -143,7 +147,6 @@ function isSubmitted(status: unknown): boolean {
 
 
 /** Media backend proxy orqali oqadi вЂ” token httpOnly cookie'da */
-const media = (path: string) => `/api/backend${path}`;
 
 import { examContentUnits } from "@/lib/exam-content-units";
 import { nextSectionOnTimeout } from "@/lib/section-timeout";
@@ -686,49 +689,56 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     () => audioTimestampsQ.data?.timestamps ?? exam?.audioTimestamps ?? [],
     [audioTimestampsQ.data?.timestamps, exam?.audioTimestamps],
   );
-  const sharedSingleAudioUrl = audioTimestampsQ.data?.audioUrl ?? null;
-  const listeningUnitsForMachine = React.useMemo(
+  const sharedSingleAudioUrl =
+    audioTimestampsQ.data?.audioUrl ??
+    (exam as { listeningAudioUrl?: string | null } | undefined)?.listeningAudioUrl ??
+    (attempt as { listeningAudioUrl?: string | null }).listeningAudioUrl ??
+    null;
+  const listeningContentUnits = React.useMemo(
     () =>
       activeSectionData?.skill === "listening"
-        ? examContentUnits(activeSectionData.groups ?? [], "listening", exam?.type !== "multilevel").map((u) => u.source)
+        ? examContentUnits(activeSectionData.groups ?? [], "listening", exam?.type !== "multilevel")
         : [],
     [activeSectionData, exam?.type],
+  );
+  const listeningUnitsForMachine = React.useMemo(
+    () => listeningContentUnits.map((u) => u.source),
+    [listeningContentUnits],
   );
   const isUnifiedListeningExam = Boolean(
     activeSectionData?.skill === "listening" &&
       strict &&
       !versioned &&
-      (Boolean(sharedSingleAudioUrl) || listeningUnitsForMachine.some((g) => Boolean(g?.hasAudio))),
+      (Boolean(sharedSingleAudioUrl) ||
+        listeningContentUnits.some((u) => u.groups.some((g) => Boolean(g?.hasAudio)))),
   );
   const unifiedListeningParts: UnifiedListeningPart[] = React.useMemo(() => {
-    return listeningUnitsForMachine.map((g, idx) => {
-      const partNo = idx + 1;
-      const stimTs = g.stimulusRef as { startSec?: number; endSec?: number | null } | null | undefined;
-      const matchedTs =
-        examAudioTimestamps.find((ts) => ts.groupId === g.id) ??
-        examAudioTimestamps.find((ts) => ts.partNumber === partNo);
-      const startSec = g.startSec ?? stimTs?.startSec ?? matchedTs?.startSec ?? null;
-      const endSec = g.endSec ?? stimTs?.endSec ?? matchedTs?.endSec ?? null;
+    return listeningContentUnits.map((unit, idx) => {
+      const partNo = unit.source.partNumber ?? idx + 1;
+      const resolved = resolveListeningPartMedia({
+        unitGroups: unit.groups,
+        fallbackGroup: unit.source,
+        partNumber: partNo,
+        attemptId: attempt.id,
+        strict,
+        audioTimestamps: examAudioTimestamps,
+        sharedSingleAudioUrl,
+        listeningSchedule: attempt.listeningSchedule ?? null,
+      });
+      const g = resolved.audioGroup;
       const sched = attempt.listeningSchedule?.[g.id];
-      const src = g.hasAudio
-        ? media(`/mock/groups/${g.id}/audio${strict ? `?attemptId=${attempt.id}` : ""}`)
-        : sharedSingleAudioUrl
-        ? sharedSingleAudioUrl.startsWith("/api/")
-          ? sharedSingleAudioUrl
-          : media(sharedSingleAudioUrl)
-        : "";
       return {
         groupId: g.id,
         partNumber: partNo,
         readingSeconds: sched?.readingSeconds ?? 0,
         durationSec: sched?.durationSec ?? g.audioDurationSec ?? null,
-        startSec,
-        endSec,
-        src,
-        label: g.title || ts("partN", { n: partNo }),
+        startSec: resolved.startSec,
+        endSec: resolved.endSec,
+        src: resolved.src,
+        label: unit.source.title || g.title || ts("partN", { n: partNo }),
       };
     });
-  }, [attempt.id, attempt.listeningSchedule, examAudioTimestamps, listeningUnitsForMachine, sharedSingleAudioUrl, strict, ts]);
+  }, [attempt.id, attempt.listeningSchedule, examAudioTimestamps, listeningContentUnits, sharedSingleAudioUrl, strict, ts]);
 
   const [listeningMachine, setListeningMachine] = React.useState<ListeningExamState>(() =>
     createInitialListeningState(attempt.id, 4),
@@ -1405,7 +1415,26 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
                 setActiveQuestion((current) => (current.section === sectionId && current.number === number ? current : { section: sectionId, number }));
               }}
               renderGroupBlock={(source, reviewComplete, partIdx, taskGroups = [source], partNumber, unitKey) => {
-                const render = (g: MockSection["groups"][number], taskOnly = false, taskContent?: React.ReactNode) => <ExamGroupBlock
+                const resolvedListening =
+                  section.skill === "listening"
+                    ? resolveListeningPartMedia({
+                        unitGroups: taskGroups,
+                        fallbackGroup: source,
+                        partNumber: partNumber ?? (partIdx ?? 0) + 1,
+                        attemptId: attempt.id,
+                        strict,
+                        audioTimestamps: examAudioTimestamps,
+                        sharedSingleAudioUrl,
+                        listeningSchedule: attempt.listeningSchedule ?? null,
+                        practiceScripts,
+                      })
+                    : null;
+                const render = (
+                  g: MockSection["groups"][number],
+                  taskOnly = false,
+                  taskContent?: React.ReactNode,
+                  opts?: { hidePlayer?: boolean; scriptOverride?: string | null },
+                ) => <ExamGroupBlock
                   key={taskContent ? unitKey : g.id}
                   taskOnly={taskOnly}
                   taskContent={taskContent}
@@ -1437,8 +1466,15 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
                     ? () => api.post<ListeningSchedule>(`/mock/attempts/${attempt.id}/listening/${g.id}/start`)
                     : undefined}
                   serverOffsetMs={openingOffset}
-                  practice={practiceHelp ? { script: practiceScripts.get(g.id), revealed: practiceRevealed } : null}
-                  hideListeningPlayer={isUnifiedListeningExam}
+                  practice={
+                    practiceHelp
+                      ? {
+                          script: opts?.scriptOverride ?? resolvedListening?.script ?? practiceScripts.get(g.id),
+                          revealed: practiceRevealed,
+                        }
+                      : null
+                  }
+                  hideListeningPlayer={opts?.hidePlayer ?? isUnifiedListeningExam}
                 />;
                 if (section.skill === "reading") {
                   return render(
@@ -1461,14 +1497,24 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
                   );
                 }
                 if (section.skill === "listening" && taskGroups.length > 1) {
-                  const timestamp = examAudioTimestamps.find((item) => item.partNumber === partNumber);
-                  const audioSource = taskGroups.find((group) => attempt.listeningSchedule?.[group.id])
-                    ?? taskGroups.find((group) => group.hasAudio && group.id === timestamp?.groupId)
-                    ?? source;
+                  const audioSource = resolvedListening?.audioGroup ?? source;
                   return <div key={unitKey} className="flex min-h-0 flex-1 flex-col gap-2 lg:my-2 lg:overflow-hidden">
-                    <div className="shrink-0">{render({ ...audioSource, title: null, questions: [], contentHtml: null, instructions: null, imageUrl: null }, true)}</div>
+                    {!isUnifiedListeningExam && (
+                      <div className="shrink-0">
+                        {render(
+                          { ...audioSource, title: null, questions: [], contentHtml: null, instructions: null, imageUrl: null },
+                          false,
+                          undefined,
+                          { hidePlayer: false, scriptOverride: resolvedListening?.script ?? null },
+                        )}
+                      </div>
+                    )}
                     <div data-scroll-panel className="min-h-0 flex-1 space-y-3 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin">
-                      {taskGroups.map((group) => <div key={group.id}>{render(group, true)}</div>)}
+                      {taskGroups.map((group) => (
+                        <div key={group.id}>
+                          {render(group, true, undefined, { hidePlayer: true })}
+                        </div>
+                      ))}
                     </div>
                   </div>;
                 }

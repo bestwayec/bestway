@@ -51,7 +51,7 @@ export function MapDiagramLabelGroup({
         </p>
         {group.imageUrl ? (
           <GroupImage
-            groupId={group.id}
+            groupId={group.sourceGroupId ?? group.id}
             uncropped
             alt={group.title ? tg("mapFor", { title: group.title }) : tg("mapForPart")}
           />

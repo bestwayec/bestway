@@ -56,6 +56,108 @@ export interface UnifiedListeningPart extends ListeningPartSpec {
   label: string;
 }
 
+export interface ListeningPartGroupLike {
+  id: string;
+  hasAudio?: boolean;
+  audioUrl?: string | null;
+  audioDurationSec?: number | null;
+  partNumber?: number | null;
+  startSec?: number | null;
+  endSec?: number | null;
+  stimulusRef?: unknown;
+  audioScript?: string | null;
+}
+
+export interface ResolvedListeningPartMedia<T extends ListeningPartGroupLike = ListeningPartGroupLike> {
+  audioGroup: T;
+  src: string;
+  hasAudio: boolean;
+  startSec: number | null;
+  endSec: number | null;
+  script: string | null;
+}
+
+function normalizeAudioPath(url: string): string {
+  if (url.startsWith("/api/") || url.startsWith("http://") || url.startsWith("https://") || url.startsWith("blob:") || url.startsWith("data:")) {
+    return url;
+  }
+  return `/api/backend${url.startsWith("/") ? url : `/${url}`}`;
+}
+
+/**
+ * Single canonical audio & transcript resolver for Listening parts.
+ * Both Exam mode (UnifiedListeningExamBar) and Practice mode (ExamGroupBlock / PlainListeningAudio)
+ * call this helper so they always resolve the exact same recording, slice timestamps, and transcript.
+ */
+export function resolveListeningPartMedia<T extends ListeningPartGroupLike>({
+  unitGroups,
+  fallbackGroup,
+  partNumber,
+  attemptId,
+  strict,
+  audioTimestamps = [],
+  sharedSingleAudioUrl = null,
+  listeningSchedule = null,
+  practiceScripts = null,
+}: {
+  unitGroups?: T[];
+  fallbackGroup: T;
+  partNumber: number;
+  attemptId: string;
+  strict: boolean;
+  audioTimestamps?: AudioTimestampItem[] | null;
+  sharedSingleAudioUrl?: string | null;
+  listeningSchedule?: Record<string, ListeningSchedule> | null;
+  practiceScripts?: Map<string, string | undefined> | null;
+}): ResolvedListeningPartMedia<T> {
+  const members = unitGroups && unitGroups.length > 0 ? unitGroups : [fallbackGroup];
+  const timestamps = audioTimestamps ?? [];
+  const partTs = timestamps.find((ts) => ts.partNumber === partNumber);
+
+  const audioGroup =
+    members.find((g) => Boolean(listeningSchedule?.[g.id])) ??
+    members.find((g) => Boolean(g.hasAudio) && partTs?.groupId != null && g.id === partTs.groupId) ??
+    members.find((g) => Boolean(g.hasAudio)) ??
+    fallbackGroup;
+
+  const matchedTs =
+    timestamps.find((ts) => ts.groupId === audioGroup.id) ??
+    partTs;
+
+  const stimTs =
+    audioGroup.stimulusRef && typeof audioGroup.stimulusRef === "object"
+      ? (audioGroup.stimulusRef as { startSec?: number | null; endSec?: number | null })
+      : null;
+
+  const startSec = audioGroup.startSec ?? stimTs?.startSec ?? matchedTs?.startSec ?? null;
+  const endSec = audioGroup.endSec ?? stimTs?.endSec ?? matchedTs?.endSec ?? null;
+
+  const src = audioGroup.hasAudio
+    ? `/api/backend/mock/groups/${audioGroup.id}/audio${strict ? `?attemptId=${attemptId}` : ""}`
+    : sharedSingleAudioUrl
+      ? normalizeAudioPath(sharedSingleAudioUrl)
+      : "";
+
+  const orderedForScript = [audioGroup, ...members.filter((m) => m.id !== audioGroup.id)];
+  let script: string | null = null;
+  for (const m of orderedForScript) {
+    const candidate = practiceScripts?.get(m.id) ?? m.audioScript ?? null;
+    if (typeof candidate === "string" && candidate.trim()) {
+      script = candidate;
+      break;
+    }
+  }
+
+  return {
+    audioGroup,
+    src,
+    hasAudio: Boolean(src),
+    startSec,
+    endSec,
+    script,
+  };
+}
+
 /**
  * Unified CD-IELTS Listening Exam Header Bar:
  * Single continuous flow `IDLE -> PART_1..PART_4 -> FINAL_REVIEW -> READY_TO_SUBMIT`.
@@ -586,6 +688,9 @@ function PlainListeningAudio({
   });
 
   React.useEffect(() => {
+    lastSeekSecRef.current = null;
+    setCurrentTime(startSec != null && startSec > 0 ? startSec : 0);
+    setPlaying(false);
     if (!src || src.startsWith("blob:") || src.startsWith("data:")) {
       setActiveSrc(src);
       return;
@@ -608,7 +713,7 @@ function PlainListeningAudio({
       alive = false;
       ctrl.abort();
     };
-  }, [src]);
+  }, [src, startSec]);
 
   // Seek to startSec when switching Listening parts or when metadata loads
   const applyStartSeek = React.useCallback((targetSec: number | null | undefined) => {

@@ -232,6 +232,11 @@ def _resolve_points(exam_type: str, is_auto: bool, value, prefix: str = "") -> i
 def _group_payload(data: dict) -> dict:
     mapping = {"sortOrder": "sort_order", "title": "title", "instructions": "instructions", "passageText": "passage_text", "contentHtml": "content_html", "audioScript": "audio_script", "contentLayout": "content_layout", "optionsReusable": "options_reusable", "maxScore": "max_score", "stimulusRef": "stimulus_ref", "partNumber": "part_number", "audioDurationSec": "audio_duration_sec", "audioPlayLimit": "audio_play_limit"}
     values = {target: data[source] for source, target in mapping.items() if source in data}
+    if "audio_script" not in values:
+        for alias in ("transcript", "script"):
+            if alias in data:
+                values["audio_script"] = data[alias]
+                break
     from .mock_content import assert_draft_gaps, sanitize_content
     for field in ('content_html', 'audio_script'):
         if field in values:
@@ -986,7 +991,30 @@ def readiness(actor, exam_id: str, effective_profile: str | None = None) -> dict
     item('import_issues', open_issues == 0, f'{open_issues} open import issue(s) — resolve in Exam Builder' if open_issues else 'no open import issues')
     from .mock27.gates import gate_readiness_items
     items.extend(gate_readiness_items(exam))
-    output = {"examId": exam_id, "ready": all(item["ok"] for item in items), "items": items}
+    warnings = []
+    listening_section = by_skill.get('listening')
+    if listening_section is not None:
+        l_groups = persisted_groups[listening_section['id']]
+        l_units = (
+            exam_content_units(
+                [dict(group=g, title=g.title, stimulusRef=g.stimulus_ref, partNumber=g.part_number, passageText=g.passage_text) for g in l_groups],
+                'listening',
+            )
+            if ielts
+            else [[dict(group=g, partNumber=g.part_number)] for g in l_groups]
+        )
+        for ordinal, unit in enumerate(l_units, 1):
+            members = [u['group'] for u in unit]
+            part_num = members[0].part_number or ordinal
+            has_audio = any(bool((g.audio_key or '').strip()) for g in members)
+            has_script = any(bool((g.audio_script or '').strip()) for g in members)
+            if has_audio and not has_script:
+                warnings.append(dict(code='LISTENING_AUDIO_WITHOUT_SCRIPT', partNumber=part_num,
+                    message=f'Listening Part {part_num} has audio without a matching transcript (audioScript).'))
+            elif has_script and not has_audio:
+                warnings.append(dict(code='LISTENING_SCRIPT_WITHOUT_AUDIO', partNumber=part_num,
+                    message=f'Listening Part {part_num} has a transcript (audioScript) without a matching audio file.'))
+    output = {"examId": exam_id, "ready": all(item["ok"] for item in items), "items": items, "warnings": warnings}
     if exam.type == 'multilevel':
         from .mock_practice import metadata
         output.update(metadata(exam))
