@@ -715,6 +715,7 @@ export function ExamGroupBlock({
                           <QuestionInput
                             key={q.id}
                             question={q}
+                            partNumber={partNumber ?? group.partNumber ?? partIndex + 1}
                             groupTitle={group.title ?? undefined}
                             groupInstructions={group.instructions}
                             attemptId={attemptId}
@@ -970,6 +971,7 @@ export function EssayQuestionEditor({
 
 function QuestionInput({
   question: q,
+  partNumber,
   attemptId,
   value,
   hasAudio,
@@ -987,6 +989,7 @@ function QuestionInput({
 }: {
   promptInTaskPanel?: boolean;
   groupInstructions?: string | null;
+  partNumber?: number | null;
   question: MockQuestion;
   attemptId: string;
   value: string;
@@ -1086,6 +1089,10 @@ function QuestionInput({
               questionId={q.id}
               initialHasAudio={hasAudio}
               prompt={q.prompt}
+              partNumber={partNumber}
+              groupTitle={groupTitle}
+              fallbackResponse={value}
+              onFallbackResponse={onChange}
             />
           )}
         </div>

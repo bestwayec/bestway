@@ -66,14 +66,15 @@ export function WritingResponseGuide({ value, minimum = 0, maximum, taskKey = nu
     ? minimum === maximum ? `~${minimum}` : `${minimum}–${maximum}`
     : hasTarget ? `${minimum}+` : null;
   const remaining = Math.max(0, minimum - words);
+  const underTarget = hasTarget && words > 0 && words < minimum;
   return <div className="space-y-1.5 rounded-control border border-border bg-bg-subtle px-3 py-2">
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
         <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-fg">
-          {reached ? <CheckCircle2 className="size-4 text-success" /> : <PenLine className="size-4 text-brand" />}
-          <span className="tabular-nums">{t("wordCount", { count: words })}</span>
+          {reached ? <CheckCircle2 className="size-4 text-success" /> : <PenLine className={cn("size-4", underTarget ? "text-warning" : "text-brand")} />}
+          <span className="tabular-nums" data-testid="writing-word-count">{t("wordCount", { count: words })}</span>
         </p>
-        {target && <span className={cn("text-xs tabular-nums", overTarget ? "text-warning" : "text-fg-muted")}>{t("wordTarget", { target })}</span>}
+        {target && <span className={cn("text-xs tabular-nums", overTarget || underTarget ? "text-warning font-medium" : "text-fg-muted")}>{t("wordTarget", { target })}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted" data-testid="writing-stats">
         <span className="inline-flex items-center gap-1 tabular-nums"><Pilcrow className="size-3.5" aria-hidden />{t("paragraphCount", { count: paragraphs })}</span>
@@ -87,7 +88,11 @@ export function WritingResponseGuide({ value, minimum = 0, maximum, taskKey = nu
     </div>
     {hasTarget && <progress aria-label={t("wordTargetProgress")} value={Math.min(words, minimum)} max={minimum} className="block h-1.5 w-full overflow-hidden rounded-full accent-brand [&::-webkit-progress-bar]:bg-border [&::-webkit-progress-value]:bg-brand [&::-moz-progress-bar]:bg-brand" />}
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs">
-      <p className={cn(overTarget ? "text-warning" : reached ? "text-success" : "text-fg-muted")}>
+      <p
+        data-testid={underTarget ? "writing-word-warning" : undefined}
+        data-under-target={underTarget ? "true" : undefined}
+        className={cn(overTarget || underTarget ? "font-medium text-warning" : reached ? "text-success" : "text-fg-muted")}
+      >
         {overTarget ? t("aboveTarget") : reached ? t("targetReached") : hasTarget && words > 0 ? t("wordsRemaining", { count: remaining }) : t("writingStartHint")}
       </p>
       <p className="hidden text-fg-subtle xl:block">{t("writingReviewHint")}</p>
