@@ -310,6 +310,7 @@ export function useGradeMock(attemptId: string) {
       qc.invalidateQueries({ queryKey: ["attempt-assessments", attemptId] });
       qc.invalidateQueries({ queryKey: ["mock-attempts-mine"] });
       qc.invalidateQueries({ queryKey: ["group-ai-ranking"] });
+      qc.invalidateQueries({ queryKey: ["teacher", "exam-gradebook"] });
     },
   });
 }

@@ -107,4 +107,13 @@ def grade(actor,attempt_id,data):
         from .mock_submission_snapshots import notify
         notify(attempt)
         propagate_attempt_finalization(attempt, actor=actor)
-    return dict(saved=True,status=result['status'])
+    return dict(
+        saved=True,
+        status=result['status'],
+        score=final,
+        sectionBands=result.get('sectionBands'),
+        overallBand=result.get('overallBand'),
+        overallScore=result.get('overallScore'),
+        cefrLevel=result.get('cefrLevel'),
+        rawScores=result.get('rawScores'),
+    )

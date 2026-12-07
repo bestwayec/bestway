@@ -26,6 +26,7 @@ import {
   type ResultRow,
 } from "@/lib/teacher-workspace";
 import { cn } from "@/lib/utils";
+import { AllStudentsBandGradebook } from "@/components/teacher/AllStudentsBandGradebook";
 
 const STATUS_VARIANT: Record<HomeworkStatus, "neutral" | "info" | "success" | "warning" | "danger" | "brand"> = {
   not_started: "neutral",
@@ -58,22 +59,69 @@ function ResultsHome() {
   const router = useRouter();
   const overview = useWorkspaceOverview();
   const groups = overview.data?.groups ?? [];
+  const rawTab = params.get("tab");
+  const activeTab: "gradebook" | "homework" = rawTab === "homework" ? "homework" : "gradebook";
   const groupId = params.get("group") ?? groups[0]?.id;
+
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className={cn("mx-auto", activeTab === "gradebook" ? "max-w-6xl" : "max-w-4xl")}>
       <PageHeader title={t("res.title")} description={t("res.subtitle")} />
-      {groups.length > 1 && (
-        <div role="radiogroup" aria-label={t("att.chooseGroup")} className="mb-4 flex gap-2 overflow-x-auto pb-1">
-          {groups.map((g) => (
-            <button key={g.id} type="button" role="radio" aria-checked={g.id === groupId} onClick={() => router.replace(`/teacher/results?group=${g.id}`)}
-              className={cn("min-h-11 shrink-0 rounded-control border px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
-                g.id === groupId ? "border-brand bg-brand text-brand-fg" : "border-border-strong bg-surface text-fg hover:bg-surface-hover")}>
-              {g.name}
-            </button>
-          ))}
-        </div>
+
+      <div
+        role="tablist"
+        aria-label="Results view"
+        className="mb-5 inline-flex rounded-control border border-border bg-bg-subtle p-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "gradebook"}
+          data-testid="results-tab-gradebook"
+          onClick={() => router.replace(groupId ? `/teacher/results?tab=gradebook&group=${groupId}` : "/teacher/results?tab=gradebook")}
+          className={cn(
+            "min-h-9 rounded-chip px-4 text-sm font-medium transition-colors",
+            activeTab === "gradebook"
+              ? "bg-surface text-fg shadow-xs"
+              : "text-fg-muted hover:text-fg",
+          )}
+        >
+          All-Students Band Gradebook
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "homework"}
+          data-testid="results-tab-homework"
+          onClick={() => router.replace(groupId ? `/teacher/results?tab=homework&group=${groupId}` : "/teacher/results?tab=homework")}
+          className={cn(
+            "min-h-9 rounded-chip px-4 text-sm font-medium transition-colors",
+            activeTab === "homework"
+              ? "bg-surface text-fg shadow-xs"
+              : "text-fg-muted hover:text-fg",
+          )}
+        >
+          Homework Assignments
+        </button>
+      </div>
+
+      {activeTab === "gradebook" ? (
+        <AllStudentsBandGradebook initialGroupId={params.get("group") ?? ""} />
+      ) : (
+        <>
+          {groups.length > 1 && (
+            <div role="radiogroup" aria-label={t("att.chooseGroup")} className="mb-4 flex gap-2 overflow-x-auto pb-1">
+              {groups.map((g) => (
+                <button key={g.id} type="button" role="radio" aria-checked={g.id === groupId} onClick={() => router.replace(`/teacher/results?tab=homework&group=${g.id}`)}
+                  className={cn("min-h-11 shrink-0 rounded-control border px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                    g.id === groupId ? "border-brand bg-brand text-brand-fg" : "border-border-strong bg-surface text-fg hover:bg-surface-hover")}>
+                  {g.name}
+                </button>
+              ))}
+            </div>
+          )}
+          {groupId ? <GroupHomeworkList groupId={groupId} /> : overview.isLoading ? <Skeleton className="h-64" /> : <EmptyState title={t("home.noGroups")} />}
+        </>
       )}
-      {groupId ? <GroupHomeworkList groupId={groupId} /> : overview.isLoading ? <Skeleton className="h-64" /> : <EmptyState title={t("home.noGroups")} />}
     </div>
   );
 }
