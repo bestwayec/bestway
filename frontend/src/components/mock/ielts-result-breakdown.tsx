@@ -56,7 +56,7 @@ export function IeltsResultBreakdown({ attempt }: { attempt: MockAttemptDetail }
         const skillTitle = isReading ? "IELTS Reading" : "IELTS Listening";
 
         const isPractice = attempt.mode === "practice";
-        const band = isPractice ? null : section.band;
+        const band = isPractice ? null : (section.bandScore ?? section.band);
         const accuracy = total > 0 ? Math.round((correct / total) * 100) : 0;
 
         return (

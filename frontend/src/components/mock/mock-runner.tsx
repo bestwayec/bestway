@@ -913,7 +913,12 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
         throw new Error("Missing section acknowledgment");
       }
       setSelectedSection(null);
+      setListeningPartIndex(0);
+      setActiveQuestion({ section: null, number: 1 });
+      setInfoOpen(false);
+      setClearOpen(false);
       setTransitionModal({ completedSkill: currentSkill, nextSkill: result.currentSkill as MockSkill });
+      refreshAttempt?.();
       toast.success(tr("nextSectionDone"));
       if (hasPending) toast.warning(tr("saveExpired"));
     } catch (error) {
@@ -979,6 +984,10 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     }, 250);
     return () => window.clearInterval(id);
   }, [isUnifiedListeningExam, listeningMachine.stage, serverOffset, unifiedListeningParts]);
+
+  React.useEffect(() => {
+    listeningReviewFiredRef.current = false;
+  }, [attempt.currentSkill]);
 
   React.useEffect(() => {
     if (!isUnifiedListeningExam) return;

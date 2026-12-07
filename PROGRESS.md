@@ -7,6 +7,18 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 60-BLOK: CD-IELTS Exam UI — 5-bosqich: IELTS Band vs Multilevel CEFR Ajratish, Natija Mavzusi Saqlanishi & Yakuniy Tekshiruv (branch `feat/cd-ielts-exam-ui`)
+- **4-bosqich smoke tekshiruvi**: `cbt-annotated-text.spec.ts` (3/3) va `mock-runner-timer.spec.ts` (5/5) = 8/8 PASS.
+- **IELTS Band (`0.0–9.0`) vs Multilevel (`CEFR`) ajratish (`mock_scoring.py`, `mock_attempts.py`, `mock_submissions.py`)**:
+  - Rasmiy IELTS Listening / Academic Reading / General Training Reading jadvallari hamda `.25 -> .5` / `.75 -> keyingi butun` overall yaxlitlash tekshirildi.
+  - API javoblariga `gradingSystem` (`"ielts"` vs `"multilevel"`), bo'limlarda `bandScore`, `correct`, `total` maydonlari qo'shildi (`mock_attempts.detail()` dagi Phase 3 `normalized_map_input_mode` yetishmagan importi tuzatildi).
+  - IELTS urinish javoblarida (`summary`, `detail`, `saved_result`, `submit`) `cefrLevel=None` qaytariladi (Multilevel uchun `cefrLevel` to'liq saqlanadi).
+- **Natija ekrani UI va High-Contrast mavzu saqlanishi (`mock-result-view.tsx`, `ielts-result-breakdown.tsx`, `en.json`, `uz.json`, `types.ts`, `mock-runner.tsx`)**:
+  - IELTS bo'lim mashqida va to'liq mockda **IELTS Band Score** (`Band 4.0`, `10/40 correct`) ko'rsatiladi; `"The overall score and CEFR level appear after a full exam"` hamda CEFR nishonlari IELTS dan butunlay olib tashlandi (faqat Multilevel'da ko'rsatiladi).
+  - `MockResultView` faol `bw_exam_settings` (`exam-theme-yellow-on-black`, `exam-theme-black-on-cream`, matn o'lchami) ni `Finish` dan keyin ham saqlab qoladi va chop etishda toza qoladi.
+  - Full-mock `Listening -> Reading -> Writing` o'tishida `goNextSection` ortiqcha part indeksi, fokus holati va listening review flaglarini tozalaydi.
+- **Tekshiruv**: `tests.test_ielts_band_and_result_separation` (4/4 PASS), `mock-result-view.spec.ts` (23/23 PASS), `ielts-result-phase5.spec.ts` (3/3 PASS), `npx tsc --noEmit` (0 xato).
+
 ### 59-BLOK: CD-IELTS Exam UI — 4-bosqich: Reading Split-Pane, Matching, Headings, MCQ & TFNG Renderlari (branch `feat/cd-ielts-exam-ui`)
 - **Polimorf Reading & Choice renderlari (`frontend/src/components/mock/groups/`)**:
   - `group-adapter.ts` & `QuestionGroupDispatcher.tsx`: `matching`, `matching_headings`, `multiple_choice`, `multi_select`, `true_false_notgiven`, `yes_no_notgiven` turlari yangi ixcham renderlarga yo'naltirildi; `stripRedundantPassageTitle`, `parseMcqOptionBadge`, `parseMatchingHeadingOption`, `parseSharedOptionEntry`, `resolveMultiSelectCount` qo'shildi.
@@ -444,7 +456,8 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 - **Holat**: PR #184 merge qilindi (91ffbec), CI yashil. 2026-11-15 prod'ga deploy qilindi: `buildCommit` 91ffbec, bestwayec.uz va api 200, core.0010 migratsiyasi qo'llandi, deploydan keyin 5xx yo'q. Deploy 0b6073a dan keyingi barcha PR'larni (#103–#184) chiqardi.
 
 ## Keyingi qadamlar
-- **CD-IELTS Exam UI 5-bosqich (`docs/ielts_ui_roadmap.md`)**: 5-bosqich (IELTS Band `0.0–9.0` vs Multilevel CEFR scoring ajratish, natija mavzusi saqlanishi va yakuniy regressiya tekshiruvi).
+- `feat/cd-ielts-exam-ui` branch'ini GitHub'ga push qilib PR ochish (`git push -u origin feat/cd-ielts-exam-ui`) — GitHub Actions CI da to'liq `npm run build` va to'liq test suite'larni ishga tushirish.
+- Production bazadagi Part 2 map/diagram rasmi ("Condenser" vs Greenfield Park audio mismatch) ma'lumotini admin panel / media storage orqali tekshirish (lokal seed fayllarda uchramadi).
 - Record Mock: prod'da faqat 8 s placeholder WAV bor — haqiqiy Listening audio `media/exams/record_mock_1/` ga qo'yilmaguncha imtihon nashr qilinmaydi.
 - Birinchi haqiqiy guruh imtihonidan keyin `SubmissionHandoff` jadvalida `done_at IS NULL` qatorlar qolmaganini tekshirish.
 
@@ -505,7 +518,7 @@ Muhim: `mock-result-view.tsx` main'da `\r\r\n` qator oxirlari bilan buzilgan edi
 6. **U1–U6**: qavsli tugma matni, i18n (uz/en), bir qatordagi teng balandlikdagi track kartalari, umumiy `LoadErrorPanel`, quiz skeletonlari, video kartalar tekislandi.
 
 ## Jarayonda
-- CD-IELTS Exam UI 5 bosqichli yangilanishi (`feat/cd-ielts-exam-ui`): 1–4-bosqichlar yakunlandi, 5-bosqichga tayyor.
+- CD-IELTS Exam UI 5 bosqichli yangilanishi (`feat/cd-ielts-exam-ui`): barcha 1–5-bosqichlar yakunlandi, GitHub'ga push va PR ga tayyor.
 - OpenRouter kalitini serverda almashtirish: skript tayyor (`~/set-openrouter-key.sh`), foydalanuvchi kalitni yashirin promptga kiritishi kerak.
 - `ru` locale mavjud emas (faqat uz/en) — to'liq tarjima alohida ish.
 

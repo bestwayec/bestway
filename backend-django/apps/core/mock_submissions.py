@@ -16,9 +16,11 @@ from .mock_practice import is_partial, scope_sections
 
 
 def saved_result(attempt):
-    return dict(status=attempt.status, rawScores=attempt.raw_scores or {},
+    is_ielts = scoring.grading_system_for_exam(attempt.exam.type) == 'ielts'
+    return dict(status=attempt.status, gradingSystem='ielts' if is_ielts else 'multilevel',
+        rawScores=attempt.raw_scores or {},
         sectionBands=attempt.section_bands, overallBand=attempt.overall_band,
-        cefrLevel=attempt.cefr_level, standardScores=attempt.standard_scores,
+        cefrLevel=None if is_ielts else attempt.cefr_level, standardScores=attempt.standard_scores,
         overallScore=attempt.overall_score, specificationVersion=attempt.specification_version,
         scoreMethod=attempt.score_method, scoreVersion=attempt.score_version, isOfficial=False)
 
@@ -182,4 +184,6 @@ def submit(actor, attempt_id, skills=None, *, force=False, in_flight_answers=Non
         except Exception:
             pass
     handoff.record(attempt.id, skills)
+    if scoring.grading_system_for_exam(exam.type) == 'ielts':
+        return dict(result, cefrLevel=None)
     return result
