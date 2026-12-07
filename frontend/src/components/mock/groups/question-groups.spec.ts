@@ -138,7 +138,7 @@ describe("IELTS polymorphic question groups (Phase 3)", () => {
       expect(groups[1].groupWordLimitHint).toBeNull();
     });
 
-    it("keeps Phase 4 Reading choice and matching groups on default renderer", () => {
+    it("routes Phase 4 Reading matching_headings while keeping writing/short_answer on default", () => {
       const readingGroup = makeGroup({
         contentLayout: "headings",
         questions: [
@@ -151,7 +151,21 @@ describe("IELTS polymorphic question groups (Phase 3)", () => {
           }),
         ],
       });
-      expect(resolveGroupRendererType(readingGroup, "reading")).toBe("default");
+      expect(resolveGroupRendererType(readingGroup, "reading")).toBe("matching_headings");
+
+      const shortAnswerGroup = makeGroup({
+        contentLayout: null,
+        questions: [
+          makeQuestion({
+            id: "s1",
+            number: 2,
+            type: "short_answer",
+            wordLimit: 2,
+          }),
+        ],
+      });
+      expect(resolveGroupRendererType(shortAnswerGroup, "listening")).toBe("default");
+      expect(resolveGroupRendererType(readingGroup, "writing")).toBe("default");
     });
   });
 

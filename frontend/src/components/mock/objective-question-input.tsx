@@ -237,7 +237,7 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
           <Input value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} aria-label={t("answerFor", { number: numberLabel })} autoComplete="off" spellCheck={false} className="min-h-10" />
         )}
         {hint && <p className="mt-1 text-xs text-fg-muted">{hint}</p>}
-        {hasResponse && <div className={cn("flex flex-wrap items-center justify-between gap-2 text-xs", compact ? "mt-1" : "mt-2")}>
+        {hasResponse && !compact && <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 text-brand-subtle-fg"><CheckCircle2 aria-hidden className="size-3.5" />{multiple ? t("choicesSelected", { count: selected.length }) : t(isObjectiveChoice(q) ? "answerSelected" : "answerEntered")}</span>
           {!disabled && <button type="button" onClick={() => onChange("")} className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-fg-muted outline-offset-2 hover:bg-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-brand"><RotateCcw aria-hidden className="size-3" />{t("clearAnswer")}</button>}
         </div>}

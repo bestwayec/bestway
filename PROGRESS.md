@@ -7,6 +7,17 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 59-BLOK: CD-IELTS Exam UI — 4-bosqich: Reading Split-Pane, Matching, Headings, MCQ & TFNG Renderlari (branch `feat/cd-ielts-exam-ui`)
+- **Polimorf Reading & Choice renderlari (`frontend/src/components/mock/groups/`)**:
+  - `group-adapter.ts` & `QuestionGroupDispatcher.tsx`: `matching`, `matching_headings`, `multiple_choice`, `multi_select`, `true_false_notgiven`, `yes_no_notgiven` turlari yangi ixcham renderlarga yo'naltirildi; `stripRedundantPassageTitle`, `parseMcqOptionBadge`, `parseMatchingHeadingOption`, `parseSharedOptionEntry`, `resolveMultiSelectCount` qo'shildi.
+  - `MatchingSharedOptionsGroup.tsx`: umumiy `Options Box` guruh boshida **1 marta** chiqariladi; har bir savolda ixcham `A–G` harf tugmalari (`optionsReusable === false` da ishlatilgan harflar xiralashtiriladi).
+  - `MatchingHeadingsGroup.tsx`: `List of Headings` ochiq paneli drag-and-drop va click-to-assign (har ikkala yo'nalishda) hamda slot ichidagi `×` tozalash tugmasi bilan joriy qilindi; eski `<select>` kartalar va ortiqcha bannerlar olib tashlandi.
+  - `McqGroup.tsx` & `TfngGroup.tsx`: `A/B/C/D` harf belgilari, `multi_select` (`Choose TWO/THREE`) maksimal tanlov chegarasi, ixcham `TRUE | FALSE | NOT GIVEN` va `YES | NO | NOT GIVEN` segmentli tugmalari joriy qilindi.
+- **Reading Split-Pane sayqallash & `mock-runner.tsx` qisqartirish (`2579 -> 1780` qator, `-799` qator)**:
+  - `cbt-annotated-text.tsx`: Reading matnlarida `A`, `B`, `C` abzats belgilari ofsetlarga ta'sir qilmasdan ajratib ko'rsatildi (`highlightParagraphMarkers`).
+  - `mock-runner.tsx` & `exam-group-block.tsx`: `GroupBlock`, `EssayQuestionEditor`, `QuestionInput` alohida `exam-group-block.tsx` ga chiqarildi; quyi savol guruhlarida takroriy passage sarlavhalari tozalandi; `objective-question-input.tsx` kompakt holatida `"Answer selected on this device"` yozuvi olib tashlandi.
+- **Tekshiruv**: `npx tsc --noEmit` (0 xato); `question-groups.spec.ts` (9/9) va `phase4-groups.spec.ts` (7/7) = 16/16 PASS.
+
 ### 58-BLOK: CD-IELTS Exam UI — 3-bosqich: Regressiya tuzatishi, `mock-runner.tsx` modulizatsiyasi & Django xarita validatsiyasi (branch `feat/cd-ielts-exam-ui`)
 - **2-bosqich regressiya tuzatishi (`theme-provider.tsx`, `mock-runner.tsx`)**: `ThemeProvider`siz test/headless muhitda `useTheme()` har renderda yangi obyekt qaytargani sababli `MockRunner`dagi `useEffect` cheksiz render siklini keltirib chiqarayotgan xato bartaraf etildi (`FALLBACK_THEME` barqarorlashtirildi va `setExamSettings` tenglik tekshiruvi qo'shildi). 4 ta Listening/Timer testi: 15/15 PASS.
 - **`mock-runner.tsx` qisqartirildi (`2642 -> 2579` qator, `-63` qator)** va `frontend/src/components/mock/groups/` arxitekturasi joriy qilindi:
@@ -433,7 +444,7 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 - **Holat**: PR #184 merge qilindi (91ffbec), CI yashil. 2026-11-15 prod'ga deploy qilindi: `buildCommit` 91ffbec, bestwayec.uz va api 200, core.0010 migratsiyasi qo'llandi, deploydan keyin 5xx yo'q. Deploy 0b6073a dan keyingi barcha PR'larni (#103–#184) chiqardi.
 
 ## Keyingi qadamlar
-- **CD-IELTS Exam UI 4–5-bosqichlar (`docs/ielts_ui_roadmap.md`)**: 4-bosqich (Reading split-pane va Matching/MCQ/TFNG/YNNG renderlar), 5-bosqich (IELTS Band vs Multilevel CEFR ajratish, natija mavzusi saqlanishi va yakuniy tekshiruv).
+- **CD-IELTS Exam UI 5-bosqich (`docs/ielts_ui_roadmap.md`)**: 5-bosqich (IELTS Band `0.0–9.0` vs Multilevel CEFR scoring ajratish, natija mavzusi saqlanishi va yakuniy regressiya tekshiruvi).
 - Record Mock: prod'da faqat 8 s placeholder WAV bor — haqiqiy Listening audio `media/exams/record_mock_1/` ga qo'yilmaguncha imtihon nashr qilinmaydi.
 - Birinchi haqiqiy guruh imtihonidan keyin `SubmissionHandoff` jadvalida `done_at IS NULL` qatorlar qolmaganini tekshirish.
 
@@ -494,7 +505,7 @@ Muhim: `mock-result-view.tsx` main'da `\r\r\n` qator oxirlari bilan buzilgan edi
 6. **U1–U6**: qavsli tugma matni, i18n (uz/en), bir qatordagi teng balandlikdagi track kartalari, umumiy `LoadErrorPanel`, quiz skeletonlari, video kartalar tekislandi.
 
 ## Jarayonda
-- CD-IELTS Exam UI 5 bosqichli yangilanishi (`feat/cd-ielts-exam-ui`): 1–3-bosqichlar yakunlandi, 4-bosqichga tayyor.
+- CD-IELTS Exam UI 5 bosqichli yangilanishi (`feat/cd-ielts-exam-ui`): 1–4-bosqichlar yakunlandi, 5-bosqichga tayyor.
 - OpenRouter kalitini serverda almashtirish: skript tayyor (`~/set-openrouter-key.sh`), foydalanuvchi kalitni yashirin promptga kiritishi kerak.
 - `ru` locale mavjud emas (faqat uz/en) — to'liq tarjima alohida ish.
 

@@ -7,7 +7,11 @@ import type { MockGroup, MockSkill } from "@/lib/types";
 import { ObjectiveQuestionRow } from "./CompletionShared";
 import { FormTableCompletionGroup } from "./FormTableCompletionGroup";
 import { MapDiagramLabelGroup } from "./MapDiagramLabelGroup";
+import { MatchingHeadingsGroup } from "./MatchingHeadingsGroup";
+import { MatchingSharedOptionsGroup } from "./MatchingSharedOptionsGroup";
+import { McqGroup } from "./McqGroup";
 import { NoteSummaryCompletionGroup } from "./NoteSummaryCompletionGroup";
+import { TfngGroup } from "./TfngGroup";
 import { normalizeIeltsGroup } from "./group-adapter";
 
 export function QuestionGroupDispatcher({
@@ -64,6 +68,22 @@ export function QuestionGroupDispatcher({
 
   if (normalized.rendererType === "note_summary_completion") {
     return <NoteSummaryCompletionGroup {...sharedProps} />;
+  }
+
+  if (normalized.rendererType === "matching_headings") {
+    return <MatchingHeadingsGroup {...sharedProps} />;
+  }
+
+  if (normalized.rendererType === "matching_shared_options") {
+    return <MatchingSharedOptionsGroup {...sharedProps} />;
+  }
+
+  if (normalized.rendererType === "tfng_group") {
+    return <TfngGroup {...sharedProps} />;
+  }
+
+  if (normalized.rendererType === "mcq_group") {
+    return <McqGroup {...sharedProps} />;
   }
 
   return (

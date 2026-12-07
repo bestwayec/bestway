@@ -386,3 +386,27 @@ export function ObjectiveQuestionRow({
     </div>
   );
 }
+
+/** Compact inline answer reveal used by Phase 4 question rows in practice mode only. */
+export function PracticeInlineReveal({
+  attemptId,
+  questionId,
+  skill,
+  practice,
+}: {
+  attemptId: string;
+  questionId: string;
+  skill: MockSkill;
+  practice?: { script?: string | null; revealed: Set<string> } | null;
+}) {
+  if (!practice || (skill !== "listening" && skill !== "reading")) return null;
+  return (
+    <div className="mt-1">
+      <RevealAnswer
+        attemptId={attemptId}
+        questionId={questionId}
+        initiallyRevealed={practice.revealed.has(questionId)}
+      />
+    </div>
+  );
+}

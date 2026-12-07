@@ -7,6 +7,10 @@ export type IeltsGroupRendererType =
   | "map_diagram_label"
   | "form_table_completion"
   | "note_summary_completion"
+  | "matching_shared_options"
+  | "matching_headings"
+  | "mcq_group"
+  | "tfng_group"
   | "default";
 
 export type MapInputMode = "letter_select" | "word_input";
@@ -51,7 +55,162 @@ const CHOICE_BLOCK_TYPES = new Set<string>([
   "yes_no_notgiven",
   "matching",
   "matching_headings",
+  "matching_features",
+  "matching_information",
 ]);
+const MATCHING_SHARED_TYPES = new Set<string>([
+  "matching",
+  "matching_features",
+  "matching_information",
+]);
+const ROMAN_NUMERALS = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv"];
+
+function normalizeTitleText(value: string): string {
+  return value.toLowerCase().replace(/[—–\-:|]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function stripPassagePrefix(value: string): string {
+  return value.replace(/^(?:reading\s+)?passage\s+\d+\s*(?:[:—–-]\s*)?/i, "").trim();
+}
+
+/**
+ * Removes redundant passage titles repeated inside Reading question group headings
+ * when the passage title is already rendered at the top of the split-pane passage.
+ */
+export function stripRedundantPassageTitle(
+  groupTitle: string | null | undefined,
+  passageTitle: string | null | undefined,
+  partNumber?: number | null,
+): string | null {
+  const rawGroup = (groupTitle ?? "").trim();
+  if (!rawGroup) return null;
+
+  const rawPassage = (passageTitle ?? "").trim();
+  const normGroup = normalizeTitleText(rawGroup);
+  const groupCore = normalizeTitleText(stripPassagePrefix(rawGroup));
+  const passageCore = normalizeTitleText(stripPassagePrefix(rawPassage));
+
+  if (!rawPassage) {
+    if (partNumber && new RegExp(`^(?:reading\\s+)?passage\\s+${partNumber}$`, "i").test(normGroup)) {
+      return null;
+    }
+    return rawGroup;
+  }
+
+  if (normGroup === normalizeTitleText(rawPassage)) return null;
+  if (passageCore && (groupCore === passageCore || normGroup === passageCore)) return null;
+
+  const sepPattern = new RegExp(
+    `^${rawPassage.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*[:—–-]+\\s*(.+)$`,
+    "i",
+  );
+  const suffixMatch = rawGroup.match(sepPattern);
+  if (suffixMatch?.[1]?.trim()) {
+    return suffixMatch[1].trim();
+  }
+
+  return rawGroup;
+}
+
+/** Extracts an `A/B/C/D` letter badge and clean label while keeping the raw submitted option value intact. */
+export function parseMcqOptionBadge(
+  option: string,
+  index: number,
+): { letter: string; label: string; raw: string } {
+  const trimmed = option.trim();
+  const prefixed = trimmed.match(/^([A-Z])(?:[.)]\s*|\s{2,}|\s+[-–—]\s+|\s+(?=\S))(.*)$/);
+  if (prefixed) {
+    return {
+      letter: prefixed[1],
+      label: prefixed[2].trim(),
+      raw: option,
+    };
+  }
+  const letterOnly = trimmed.match(/^([A-Z])$/);
+  if (letterOnly) {
+    return { letter: letterOnly[1], label: "", raw: option };
+  }
+  return {
+    letter: String.fromCharCode(65 + index),
+    label: trimmed,
+    raw: option,
+  };
+}
+
+/** Extracts a Roman numeral (`i–xv`) badge and heading label while keeping `raw` intact. */
+export function parseMatchingHeadingOption(
+  option: string,
+  index: number,
+): { numeral: string; label: string; raw: string } {
+  const trimmed = option.trim();
+  const numeralOnly = trimmed.match(/^([ivxlcdm]+)$/i);
+  if (numeralOnly) {
+    return { numeral: numeralOnly[1].toLowerCase(), label: "", raw: option };
+  }
+  const prefixed = trimmed.match(/^([ivxlcdm]+)(?:[.)]\s*|\s{2,}|\s+[-–—]\s+|\s+)(.+)$/i);
+  if (prefixed) {
+    return {
+      numeral: prefixed[1].toLowerCase(),
+      label: prefixed[2].trim(),
+      raw: option,
+    };
+  }
+  return {
+    numeral: ROMAN_NUMERALS[index] ?? String(index + 1),
+    label: trimmed,
+    raw: option,
+  };
+}
+
+/** Extracts option code (`A–Z`) and description for shared-options matching boxes, preserving `raw`. */
+export function parseSharedOptionEntry(
+  option: string,
+  index: number,
+): { code: string; label: string; raw: string } {
+  const trimmed = option.trim();
+  if (/^[A-Z]$/i.test(trimmed)) {
+    return { code: trimmed.toUpperCase(), label: "", raw: option };
+  }
+  const prefixed = trimmed.match(/^([A-Z])(?:[.)]\s*|\s{2,}|\s+[-–—]\s+|\s+)(.+)$/i);
+  if (prefixed) {
+    return { code: prefixed[1].toUpperCase(), label: prefixed[2].trim(), raw: option };
+  }
+  return {
+    code: String.fromCharCode(65 + index),
+    label: trimmed,
+    raw: option,
+  };
+}
+
+const WORD_COUNT_KEYWORDS: Array<[RegExp, number]> = [
+  [/\b(?:choose|select)\s+(?:any\s+)?two\b|\btwo\s+letters\b|\bchoose\s+2\b/i, 2],
+  [/\b(?:choose|select)\s+(?:any\s+)?three\b|\bthree\s+letters\b|\bchoose\s+3\b/i, 3],
+  [/\b(?:choose|select)\s+(?:any\s+)?four\b|\bfour\s+letters\b|\bchoose\s+4\b/i, 4],
+  [/\b(?:choose|select)\s+(?:any\s+)?five\b|\bfive\s+letters\b|\bchoose\s+5\b/i, 5],
+];
+
+/** Determines the maximum allowed selections for `multi_select` questions ("Choose TWO/THREE letters"). */
+export function resolveMultiSelectCount(
+  question: Pick<MockQuestion, "number" | "displayNumber" | "displayNumberEnd" | "points" | "prompt">,
+  optionsLength: number,
+  groupInstructions?: string | null,
+): number {
+  const start = question.displayNumber ?? question.number;
+  const end = question.displayNumberEnd;
+  if (typeof end === "number" && end > start) {
+    return Math.min(Math.max(1, end - start + 1), Math.max(1, optionsLength));
+  }
+  const combined = `${groupInstructions ?? ""}\n${question.prompt ?? ""}`;
+  for (const [pattern, count] of WORD_COUNT_KEYWORDS) {
+    if (pattern.test(combined)) {
+      return Math.min(count, Math.max(1, optionsLength));
+    }
+  }
+  if (typeof question.points === "number" && question.points > 1 && question.points <= 5) {
+    return Math.min(question.points, Math.max(1, optionsLength));
+  }
+  return Math.min(2, Math.max(1, optionsLength));
+}
 
 function normalizeQuestionsList(group: Pick<MockGroup, "questions" | "items">): NormalizedIeltsQuestion[] {
   const source = group.questions?.length ? group.questions : group.items ?? [];
@@ -137,8 +296,8 @@ export function resolveMapOptionBank(
 
 /**
  * Determine which polymorphic group renderer handles a question group.
- * Strictly scopes Phase 3 to Listening & Visual completion/labelling groups while leaving
- * Phase 4 Reading Matching/MCQ/TFNG/YNNG groups on `"default"`.
+ * Handles Listening & Visual completion/labelling (Phase 3) and Reading/Listening
+ * Matching, Headings, MCQ Single/Multi, and TFNG/YNNG (Phase 4).
  */
 export function resolveGroupRendererType(
   group: Pick<MockGroup, "contentLayout" | "contentHtml" | "imageUrl" | "questions" | "items">,
@@ -157,18 +316,38 @@ export function resolveGroupRendererType(
     return "map_diagram_label";
   }
 
-  const hasChoiceQuestion = questions.some((q) => CHOICE_BLOCK_TYPES.has(q.type));
   if (
     layout === "headings" ||
+    (questions.length > 0 && questions.every((q) => q.type === "matching_headings"))
+  ) {
+    return "matching_headings";
+  }
+
+  if (
     layout === "speakers" ||
     layout === "short_texts" ||
     layout === "paragraphs" ||
-    layout === "multi_extract" ||
-    (skill === "reading" && hasChoiceQuestion)
+    layout === "matching" ||
+    (questions.length > 0 && questions.every((q) => MATCHING_SHARED_TYPES.has(q.type)))
   ) {
-    return "default";
+    return "matching_shared_options";
   }
 
+  if (
+    questions.length > 0 &&
+    questions.every((q) => q.type === "true_false_notgiven" || q.type === "yes_no_notgiven")
+  ) {
+    return "tfng_group";
+  }
+
+  if (
+    layout === "multi_extract" ||
+    (questions.length > 0 && questions.every((q) => q.type === "multiple_choice" || q.type === "multi_select"))
+  ) {
+    return "mcq_group";
+  }
+
+  const hasChoiceQuestion = questions.some((q) => CHOICE_BLOCK_TYPES.has(q.type));
   const hasGappedHtml = hasGappedDocument(group.contentHtml);
   if (
     layout === "table" ||
@@ -219,7 +398,9 @@ export function normalizeIeltsGroup(
         : null;
 
   const sharedOptionBank =
-    rendererType === "map_diagram_label" && mapInputMode === "letter_select"
+    (rendererType === "map_diagram_label" && mapInputMode === "letter_select") ||
+    rendererType === "matching_shared_options" ||
+    rendererType === "matching_headings"
       ? resolveMapOptionBank(questions)
       : sharedMatchingOptions(questions);
 

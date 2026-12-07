@@ -45,6 +45,8 @@ export interface CbtAnnotatedTextProps {
   skill?: string;
   locationLabel?: string;
   questionId?: string;
+  /** Highlight CD-IELTS paragraph labels (`A`, `B`, `C`, ...) cleanly in Reading passages. */
+  highlightParagraphMarkers?: boolean;
 }
 
 export type CbtHighlightRequest = { handled: boolean };
@@ -333,6 +335,25 @@ interface ActiveToolbarState {
   existingNoteId?: string;
 }
 
+function detectParagraphMarkerLengths(paragraphs: ParagraphMeta[]): number[] {
+  const strictMatches = paragraphs.map((p) => {
+    const m = p.text.match(/^(\[[A-Z]\]|[A-Z](?:[.)\]:]|\s{2,}|\n))(?=\s|\S)/);
+    if (m) return m[1].length;
+    if (/^[A-Z]$/.test(p.text)) return 1;
+    return 0;
+  });
+  const letterStarts = paragraphs.map((p) => {
+    const m = p.text.match(/^([A-Z])\s+\S/);
+    return m ? m[1] : null;
+  });
+  const validSequential = letterStarts.filter(Boolean).length >= 2 && letterStarts.includes("B");
+  return paragraphs.map((_, idx) => {
+    if (strictMatches[idx] > 0) return strictMatches[idx];
+    if (validSequential && letterStarts[idx]) return 1;
+    return 0;
+  });
+}
+
 export function CbtAnnotatedText({
   text,
   storageKey,
@@ -342,6 +363,7 @@ export function CbtAnnotatedText({
   skill,
   locationLabel,
   questionId,
+  highlightParagraphMarkers = false,
 }: CbtAnnotatedTextProps) {
   const t = useTranslations("mock.textTools");
   const [annotations, setAnnotations] = React.useState<CbtAnnotations>(() => loadAnnotations(storageKey));
@@ -367,6 +389,10 @@ export function CbtAnnotatedText({
       return { text: p, start };
     });
   }, [text]);
+  const markerLengths = React.useMemo(
+    () => (highlightParagraphMarkers && !inline ? detectParagraphMarkerLengths(paragraphs) : []),
+    [highlightParagraphMarkers, inline, paragraphs],
+  );
 
   React.useEffect(() => {
     setAnnotations(loadAnnotations(storageKey));
@@ -976,10 +1002,31 @@ export function CbtAnnotatedText({
       <WrapperTag className={inline ? "inline" : "space-y-3"}>
         {paragraphs.map((para, pIdx) => {
           const segments = buildParagraphSegments(para.text, para.start, annotations);
+          const markerLen = markerLengths[pIdx] ?? 0;
           return (
             <ParaTag key={pIdx} data-para-idx={pIdx} className={inline ? "inline" : "leading-relaxed"}>
               {segments.map((seg, sIdx) => {
                 let content: React.ReactNode = seg.text;
+                if (
+                  markerLen > 0 &&
+                  seg.start === para.start &&
+                  !seg.color &&
+                  !seg.isUnderline &&
+                  !seg.note &&
+                  seg.text.length >= markerLen
+                ) {
+                  content = (
+                    <>
+                      <span
+                        data-para-marker
+                        className="mr-1.5 inline-flex min-w-6 items-center justify-center rounded border border-border-strong bg-bg-subtle px-1.5 py-0.5 align-baseline text-xs font-bold tracking-wide text-fg"
+                      >
+                        {seg.text.slice(0, markerLen)}
+                      </span>
+                      {seg.text.slice(markerLen)}
+                    </>
+                  );
+                }
                 const isFlashed =
                   (seg.rangeId && flashedId === seg.rangeId) || (seg.note && flashedId === seg.note.id);
 
