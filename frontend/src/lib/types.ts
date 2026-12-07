@@ -981,6 +981,20 @@ export interface MockAttemptDetail extends MockAttemptSummary {
     discloseAt: string | null;
   };
   groupName?: string | null;
+  sessionSignature?: string;
+  proctorState?: {
+    isStrict?: boolean;
+    isLocked?: boolean;
+    lockReason?: string;
+    strikeCount?: number;
+    maxStrikes?: number;
+    awayTotalMs?: number;
+    riskScore?: number;
+    integrityStatus?: "CLEAN" | "REVIEW" | "FLAGGED" | "LOCKED" | "INVALIDATED";
+    pendingWarning?: string;
+    forceSubmit?: boolean;
+    invalidated?: boolean;
+  } | null;
 }
 
 export interface MockPurchaseItem {
