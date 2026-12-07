@@ -22,6 +22,7 @@ from . import group_report_views as group_reports
 from . import study_plan_views as study_plans
 from . import legacy_authoring_views as legacy_admin
 from . import live_exam_guard_views as guard_views
+from . import proctoring_views as proctor_views
 from . import legacy_test_views as legacy
 from . import mock_support_views as support
 from . import notification_views as notifications
@@ -304,6 +305,26 @@ urlpatterns = [
     path('mock/attempts/<str:attempt_id>/anomaly/', cheat_view),
     path('mock/attempts/<str:attempt_id>/guard-events', guard_views.record_guard_events_view),
     path('mock/attempts/<str:attempt_id>/guard-events/', guard_views.record_guard_events_view),
+    path('mock/attempts/<str:attempt_id>/proctor/event', proctor_views.proctor_event_view),
+    path('mock/attempts/<str:attempt_id>/proctor/event/', proctor_views.proctor_event_view),
+    path('mock/attempts/<str:attempt_id>/proctor/heartbeat', proctor_views.proctor_heartbeat_view),
+    path('mock/attempts/<str:attempt_id>/proctor/heartbeat/', proctor_views.proctor_heartbeat_view),
+    path('mock/attempts/<str:attempt_id>/proctor/unlock', proctor_views.proctor_unlock_view),
+    path('mock/attempts/<str:attempt_id>/proctor/unlock/', proctor_views.proctor_unlock_view),
+    path('mock/attempts/<str:attempt_id>/proctor/warn', proctor_views.proctor_warn_view),
+    path('mock/attempts/<str:attempt_id>/proctor/warn/', proctor_views.proctor_warn_view),
+    path('mock/attempts/<str:attempt_id>/proctor/force-submit', proctor_views.proctor_force_submit_view),
+    path('mock/attempts/<str:attempt_id>/proctor/force-submit/', proctor_views.proctor_force_submit_view),
+    path('mock/attempts/<str:attempt_id>/proctor/invalidate', proctor_views.proctor_invalidate_view),
+    path('mock/attempts/<str:attempt_id>/proctor/invalidate/', proctor_views.proctor_invalidate_view),
+    path('mock/attempts/<str:attempt_id>/proctor/timeline', proctor_views.proctor_timeline_view),
+    path('mock/attempts/<str:attempt_id>/proctor/timeline/', proctor_views.proctor_timeline_view),
+    path('proctor/live', proctor_views.proctor_live_view),
+    path('proctor/live/', proctor_views.proctor_live_view),
+    path('teacher/proctor/live', proctor_views.proctor_live_view),
+    path('teacher/proctor/live/', proctor_views.proctor_live_view),
+    path('mock/proctor/live', proctor_views.proctor_live_view),
+    path('mock/proctor/live/', proctor_views.proctor_live_view),
     path('teacher/guard-alerts', guard_views.teacher_guard_alerts_view),
     path('teacher/guard-alerts/<str:incident_id>/review', guard_views.review_guard_incident_view),
     path('teacher/groups/<str:group_id>/live-guard', guard_views.group_live_guard_view),

@@ -458,9 +458,11 @@ def answer_revision(row):
 
 
 def save_answers(actor, attempt_id, items, *, bulk=False):
+    from . import proctoring
     with transaction.atomic():
         attempt = own(actor, attempt_id, lock=True)
         assert_in_progress(attempt)
+        proctoring.assert_not_proctor_locked(attempt)
         assert_time(attempt)
         if not bulk:
             assert_question(attempt, items[0]['questionId'])
@@ -1103,6 +1105,14 @@ def detail(actor, attempt_id):
     result.update(serverTime=timezone.now(), annotations=attempt.annotations or [], sections=scope_sections(attempt, sections),
         sessionSignature=attempt_signature.sign(attempt), attemptId=attempt.id, answerDisclosure=disclosure)
     try:
+        from . import proctoring
+        from .models import ProctorAttemptState
+        pstate = ProctorAttemptState.objects.filter(attempt_id=attempt.id).first()
+        if pstate is not None:
+            result['proctorState'] = proctoring.serialize_state(pstate)
+    except Exception:
+        pass
+    try:
         from apps.legacy_schema.models import AssessmentEvaluation, AssessmentJob
 
         from .assessment_results import assessment_reviewed_job_ids, format_diagnostic_feedback, provisional_skills
@@ -1216,6 +1226,8 @@ def upload_speaking(actor, attempt_id, question_id, upload):
         with transaction.atomic():
             attempt = own(actor, attempt_id, lock=True)
             assert_in_progress(attempt)
+            from . import proctoring
+            proctoring.assert_not_proctor_locked(attempt)
             if not versioned(attempt):
                 assert_time(attempt)
             if is_partial(attempt) or attempt.flow_mode == 'full_test' and attempt.current_skill:

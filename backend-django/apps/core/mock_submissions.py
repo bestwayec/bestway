@@ -72,7 +72,7 @@ def band_tables():
 
 
 @transaction.atomic
-def submit(actor, attempt_id, skills=None, *, force=False, in_flight_answers=None, require_expired=False):
+def submit(actor, attempt_id, skills=None, *, force=False, in_flight_answers=None, require_expired=False, proctor_authorized=False):
     """Lock shared with response/media writers; a timeout uses this same route.
 
     Only the deterministic result is computed while the attempt row is locked. The
@@ -82,8 +82,14 @@ def submit(actor, attempt_id, skills=None, *, force=False, in_flight_answers=Non
     """
     from . import mock_submission_handoff as handoff
     if force:
-        from .mock_support import locked
-        attempt = locked(actor, attempt_id)
+        if proctor_authorized:
+            from apps.legacy_schema.models import MockAttempt
+            attempt = MockAttempt.objects.select_for_update().filter(id=attempt_id).first()
+            if attempt is None:
+                attempts.fail('MOCK_ATTEMPT_NOT_FOUND', 'Urinish topilmadi', 404)
+        else:
+            from .mock_support import locked
+            attempt = locked(actor, attempt_id)
     else:
         attempt = attempts.own(actor, attempt_id, lock=True)
     versioned = attempts.versioned(attempt)
