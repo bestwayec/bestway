@@ -1032,12 +1032,13 @@ def detail(actor, attempt_id):
                                                  canonical_listening=attempt.exam.type != 'multilevel') if (show or practice_help) else {}
         from .mock_media import media_url
         for gi, group in enumerate(section_groups):
+            image_key = getattr(group, 'image_key', None)
             shaped_group = dict(id=group.id, title=group.title, instructions=group.instructions,
                 passageText=None if section.skill == 'listening' and not show else group.passage_text,
                 contentHtml=group.content_html, contentLayout=group.content_layout,
                 optionsReusable=group.options_reusable, hasAudio=bool(group.audio_key),
-                hasImage=bool(group.image_key),
-                imageUrl=media_url(group.id, 'image') if group.image_key else None,
+                hasImage=bool(image_key),
+                imageUrl=media_url(group.id, 'image') if image_key else None,
                 questions=[])
             if section.skill == 'reading':
                 shaped_group['stimulusRef'] = getattr(group, 'stimulus_ref', None)

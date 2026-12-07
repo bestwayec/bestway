@@ -157,6 +157,8 @@ def get_or_init_state(attempt: MockAttempt, *, is_strict: bool | None = None, lo
 
 def assert_not_proctor_locked(attempt: MockAttempt) -> None:
     """Reject answer mutations with HTTP 423 PROCTOR_LOCKED while locked/invalidated on a strict attempt."""
+    if not isinstance(attempt, MockAttempt):
+        return
     state = ProctorAttemptState.objects.filter(attempt_id=attempt.id).first()
     if state is None:
         return

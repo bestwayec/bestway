@@ -244,9 +244,10 @@ export function findAnswerMatchInText(
 /**
  * Convert a `MockAttemptGroup` (from `/mock/attempts/:id`) to the `MockGroup` shape expected by `QuestionGroupDispatcher`.
  */
-export function toDispatcherGroup(group: MockAttemptGroup): MockGroup {
+export function toDispatcherGroup(group: MockAttemptGroup, groupIdx = 0): MockGroup {
   return {
     id: group.id,
+    sortOrder: groupIdx,
     title: group.title,
     instructions: group.instructions,
     passageText: group.passageText,
@@ -256,16 +257,17 @@ export function toDispatcherGroup(group: MockAttemptGroup): MockGroup {
     inputMode: group.inputMode ?? null,
     hasAudio: group.hasAudio,
     audioUrl: group.reviewAudioUrl ?? null,
+    audioDurationSec: null,
     audioPlayLimit: 99,
-    hasImage: Boolean(group.hasImage || group.imageUrl),
     imageUrl: group.imageUrl ?? null,
     partNumber: group.partNumber ?? null,
     stimulusRef: group.stimulusRef ?? null,
     questions: group.questions.map(
-      (q): MockQuestion => ({
+      (q, qIdx): MockQuestion => ({
         id: q.id,
         number: q.number,
         displayNumber: q.displayNumber,
+        sortOrder: qIdx,
         type: q.type,
         prompt: q.prompt,
         options: q.options,
