@@ -7,6 +7,14 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 61-BLOK: PR #237 CI Xatolarini Tuzatish (`CI / django` & `CI / frontend`, branch `feat/cd-ielts-exam-ui`)
+- **Django CI (`mock_catalog.py`, `mock_rules.py`, `mock_submissions.py`)**:
+  - `mock_catalog.py` da `shape_exam()` ichida `normalized_map_input_mode` importi yo'qligi sababli kelib chiqqan `NameError` tuzatildi.
+  - `mock_rules.py` da `normalized_map_input_mode()` va `objective_group_issues()` xarita (`map`/`diagram`) tekshiruvlari `contentLayout: "document"` bo'lgan aralash guruhlarda (masalan, `listening-part-2` Q11–15 `map_labelling` + Q16–20 `multiple_choice`) faqat `map_labelling` savollari bilan cheklandi.
+  - `mock_submissions.py` da `saved_result()` `attempt.exam` mavjud bo'lmagan test stublarida (`SimpleNamespace`) `AttributeError` bermasligi uchun `_exam_type(attempt)` yordamchisi qo'shildi.
+- **Frontend CI (`objective-question-input.tsx`)**:
+  - `compact` rejimda `"Answer selected on this device"` matnini yashirgan holda radio tugmalar uchun `Clear` tugmasi qayta tiklandi (`objective-question-input.spec.ts` 3/3 PASS, `exam-response-progress.spec.ts` 10/10 PASS, `npx tsc --noEmit` 0 xato).
+
 ### 60-BLOK: CD-IELTS Exam UI — 5-bosqich: IELTS Band vs Multilevel CEFR Ajratish, Natija Mavzusi Saqlanishi & Yakuniy Tekshiruv (branch `feat/cd-ielts-exam-ui`)
 - **4-bosqich smoke tekshiruvi**: `cbt-annotated-text.spec.ts` (3/3) va `mock-runner-timer.spec.ts` (5/5) = 8/8 PASS.
 - **IELTS Band (`0.0–9.0`) vs Multilevel (`CEFR`) ajratish (`mock_scoring.py`, `mock_attempts.py`, `mock_submissions.py`)**:

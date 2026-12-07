@@ -124,7 +124,7 @@ def shape_question(question, answers: bool):
         "wordLimit": question.word_limit,
         "answerRule": question.answer_rule,
     }
-    from .mock_rules import canonical_decision, normalized_map_input_mode
+    from .mock_rules import canonical_decision
     if question.type in ('true_false_notgiven', 'yes_no_notgiven') and value['options']:
         value['options'] = ['NOT GIVEN' if canonical_decision(o) == 'NOT_GIVEN' else canonical_decision(o) for o in value['options']]
     if answers:
@@ -151,6 +151,7 @@ def shape_exam(exam, answers: bool, include_sections: bool = True):
     }
     if answers: result["assessmentPolicy"] = exam.assessment_policy
     from .mock_media import media_url
+    from .mock_rules import normalized_map_input_mode
     from .multilevel import speaking_profile, specification_payload, task_guidance
     specification = specification_payload(exam.specification_version) if exam.type == 'multilevel' else None
     profile = speaking_profile(exam.speaking_profile_version)

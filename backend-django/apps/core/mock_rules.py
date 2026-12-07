@@ -136,13 +136,14 @@ def normalized_map_input_mode(group, questions=None) -> str | None:
         if hasattr(raw_questions, "all"):
             raw_questions = list(raw_questions.all())
     q_list = list(raw_questions or [])
-    is_map = layout in {"map", "diagram"} or any(_field(q, "type") == "map_labelling" for q in q_list)
-    if not is_map:
+    is_dedicated_map = layout in {"map", "diagram"}
+    map_questions = q_list if is_dedicated_map else [q for q in q_list if _field(q, "type") == "map_labelling"]
+    if not is_dedicated_map and not map_questions:
         return None
     explicit = _field(group, "inputMode", "input_mode")
     if explicit in MAP_INPUT_MODES:
         return explicit
-    if any(string_array(_field(q, "options")) for q in q_list):
+    if any(string_array(_field(q, "options")) for q in map_questions):
         return "letter_select"
     return "word_input"
 
@@ -172,13 +173,15 @@ def objective_group_issues(
             issues.append(f"{layout} layout requires {expected} questions")
     if layout == "multi_extract" and any(question.get("type") != "multiple_choice" for question in questions):
         issues.append("multi-extract layout requires multiple-choice questions")
-    is_map_group = layout in {"map", "diagram"} or any(question.get("type") == "map_labelling" for question in questions)
+    is_dedicated_map = layout in {"map", "diagram"}
+    map_questions = questions if is_dedicated_map else [q for q in questions if q.get("type") == "map_labelling"]
+    is_map_group = is_dedicated_map or bool(map_questions)
     if is_map_group and require_media and not group.get("imageKey"):
         issues.append("map/plan questions require an image")
     if is_map_group:
-        letter_rows = [q for q in questions if string_array(q.get("options"))]
+        letter_rows = [q for q in map_questions if string_array(q.get("options"))]
         word_rows = [
-            q for q in questions
+            q for q in map_questions
             if not string_array(q.get("options")) and (
                 q.get("wordLimit") is not None
                 or q.get("answerRule") is not None
@@ -189,9 +192,9 @@ def objective_group_issues(
         if letter_rows and word_rows:
             issues.append("map/diagram questions in one group cannot mix letter_select and word_input modes")
         if input_mode == "letter_select":
-            if any(q.get("wordLimit") is not None or q.get("answerRule") is not None or q.get("type") in TEXT_TYPES for q in questions):
+            if any(q.get("wordLimit") is not None or q.get("answerRule") is not None or q.get("type") in TEXT_TYPES for q in map_questions):
                 issues.append("letter_select map questions cannot specify wordLimit or answerRule")
-            if any(q.get("type") == "map_labelling" and not string_array(q.get("options")) for q in questions):
+            if any(q.get("type") == "map_labelling" and not string_array(q.get("options")) for q in map_questions):
                 issues.append("letter_select map questions require option letters")
         elif input_mode == "word_input":
             if letter_rows:

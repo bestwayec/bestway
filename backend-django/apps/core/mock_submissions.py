@@ -15,8 +15,21 @@ from . import mock_scoring as scoring
 from .mock_practice import is_partial, scope_sections
 
 
+def _exam_type(attempt):
+    exam = getattr(attempt, 'exam', None)
+    if exam is not None:
+        return getattr(exam, 'type', None)
+    if (
+        getattr(attempt, 'specification_version', None)
+        or getattr(attempt, 'overall_score', None) is not None
+        or getattr(attempt, 'standard_scores', None)
+    ):
+        return 'multilevel'
+    return 'ielts_academic'
+
+
 def saved_result(attempt):
-    is_ielts = scoring.grading_system_for_exam(attempt.exam.type) == 'ielts'
+    is_ielts = scoring.grading_system_for_exam(_exam_type(attempt)) == 'ielts'
     return dict(status=attempt.status, gradingSystem='ielts' if is_ielts else 'multilevel',
         rawScores=attempt.raw_scores or {},
         sectionBands=attempt.section_bands, overallBand=attempt.overall_band,
