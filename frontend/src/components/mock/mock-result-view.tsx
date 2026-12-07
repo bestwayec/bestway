@@ -18,6 +18,8 @@ import {
 } from "@/hooks/use-mock";
 import { useMe } from "@/hooks/use-me";
 import { PracticeResultSharing } from "./practice-result-sharing";
+import { ForensicTimelineDrawer } from "../teacher/ForensicTimelineDrawer";
+import { IntegrityBadge } from "../teacher/IntegrityBadge";
 import { ExamLogPanel } from "./exam-log-panel";
 import type { MockAttemptDetail, MockAttemptQuestion, MockAttemptSection, MockSkill } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -77,6 +79,7 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
   const grade = useGradeMock(attempt.id);
   const [certModalOpen, setCertModalOpen] = React.useState(false);
   const [feedbackModalOpen, setFeedbackModalOpen] = React.useState(false);
+  const [timelineOpen, setTimelineOpen] = React.useState(false);
   const [examSettings, setExamSettings] = React.useState<ExamSettings>(DEFAULT_EXAM_SETTINGS);
 
   React.useEffect(() => {
@@ -187,6 +190,14 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
         </h1>
         <div className="mt-2 flex flex-wrap items-center gap-2 print:hidden">
           <Badge variant={completed ? "success" : "warning"}>{t(`status.${attempt.status}`)}</Badge>
+          {isStaff && (
+            <IntegrityBadge
+              status={attempt.proctorState?.integrityStatus ?? "CLEAN"}
+              strikeCount={attempt.proctorState?.strikeCount ?? attempt.antiCheatCount}
+              riskScore={attempt.proctorState?.riskScore}
+              onClick={() => setTimelineOpen(true)}
+            />
+          )}
           {partialPractice && <Badge variant="outline">{t("resultView.sectionPractice")}</Badge>}
           {!hasManualSkill ? null : teacherConfirmed ? (
             <Badge variant="brand"><Award aria-hidden /> {t("resultView.teacherReviewed")}</Badge>
@@ -454,6 +465,9 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
         overallScore={isIelts ? attempt.overallBand : attempt.overallScore}
         examType={attempt.examType}
       />
+      {isStaff && timelineOpen && (
+        <ForensicTimelineDrawer attemptId={attempt.id} onClose={() => setTimelineOpen(false)} />
+      )}
 
       {!isIelts && attempt.specificationVersion && <MultilevelResultBreakdown attempt={attempt} />}
       {isIelts && (completed || partialPractice) && <IeltsResultBreakdown attempt={attempt} />}

@@ -146,6 +146,7 @@ function Overview({ data }: { data: WorkspaceOverview }) {
           <Button asChild variant="outline" size="sm"><Link href="/exam-builder">{t("home.examBuilder")}</Link></Button>
           <Button asChild variant="outline" size="sm"><Link href="/teacher/insights">{t("home.insights")}</Link></Button>
           <Button asChild variant="outline" size="sm"><Link href="/teacher/cohorts">{t("home.cohorts")}</Link></Button>
+          <Button asChild variant="outline" size="sm"><Link href="/teacher/results?tab=proctor">{t("home.liveProctor")}</Link></Button>
         </div>
       </details>
     </div>

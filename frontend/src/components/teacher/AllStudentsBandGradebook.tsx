@@ -30,6 +30,8 @@ import {
   type GradebookRow,
   type GradebookSortKey,
 } from "./gradebook-helpers";
+import { ForensicTimelineDrawer } from "./ForensicTimelineDrawer";
+import { IntegrityBadge } from "./IntegrityBadge";
 
 type StatusFilter = "all" | "needs_grading" | "graded";
 
@@ -48,6 +50,7 @@ export function AllStudentsBandGradebook({ initialGroupId = "" }: { initialGroup
   const [status, setStatus] = React.useState<StatusFilter>("all");
   const [search, setSearch] = React.useState("");
   const [sort, setSort] = React.useState<GradebookSortKey>("date_desc");
+  const [timelineAttemptId, setTimelineAttemptId] = React.useState<string | null>(null);
 
   const queryParams = React.useMemo(() => {
     const sp = new URLSearchParams();
@@ -271,23 +274,44 @@ export function AllStudentsBandGradebook({ initialGroupId = "" }: { initialGroup
                 <th className="px-3 py-2.5 text-center">Writing</th>
                 <th className="px-3 py-2.5 text-center">Speaking</th>
                 <th className="px-3 py-2.5 text-center">Overall</th>
+                <th className="px-3 py-2.5">Integrity</th>
                 <th className="px-3 py-2.5">Status</th>
                 <th className="px-3 py-2.5 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {rows.map((row) => (
-                <GradebookTableRow key={row.attemptId} row={row} />
+                <GradebookTableRow
+                  key={row.attemptId}
+                  row={row}
+                  onOpenTimeline={() => setTimelineAttemptId(row.attemptId)}
+                />
               ))}
             </tbody>
           </table>
         </div>
       )}
+
+      {timelineAttemptId && (
+        <ForensicTimelineDrawer
+          attemptId={timelineAttemptId}
+          onClose={() => setTimelineAttemptId(null)}
+          onActionCompleted={() => {
+            void q.refetch();
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function GradebookTableRow({ row }: { row: GradebookRow }) {
+function GradebookTableRow({
+  row,
+  onOpenTimeline,
+}: {
+  row: GradebookRow;
+  onOpenTimeline: () => void;
+}) {
   const pending = row.gradingStatus === "needs_grading";
   const listening = formatObjectiveSkillCell(row.listening, row.gradingSystem);
   const reading = formatObjectiveSkillCell(row.reading, row.gradingSystem);
@@ -342,6 +366,14 @@ function GradebookTableRow({ row }: { row: GradebookRow }) {
         {overall.secondary && (
           <div className="text-[11px] font-medium text-fg-muted">{overall.secondary}</div>
         )}
+      </td>
+      <td className="px-3 py-2.5 whitespace-nowrap">
+        <IntegrityBadge
+          status={row.integrityStatus ?? "CLEAN"}
+          strikeCount={row.strikeCount}
+          riskScore={row.riskScore}
+          onClick={onOpenTimeline}
+        />
       </td>
       <td className="px-3 py-2.5 whitespace-nowrap">
         {row.gradingStatus === "needs_grading" ? (

@@ -39,6 +39,12 @@ export interface GradebookRow {
   overallScore: number | null;
   cefrLevel: string | null;
   canGrade: boolean;
+  integrityStatus?: "CLEAN" | "REVIEW" | "FLAGGED" | "LOCKED" | "INVALIDATED";
+  strikeCount?: number;
+  maxStrikes?: number;
+  riskScore?: number;
+  awayTotalMs?: number;
+  isProctorLocked?: boolean;
 }
 
 export interface GradebookSummary {
