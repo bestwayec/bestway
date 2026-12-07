@@ -136,9 +136,9 @@ def _listening_integrity_warnings(groups: list[MockQuestionGroup]) -> list[dict]
     """Return clear warnings when a Listening part has audio without a script or a script without audio."""
     warnings: list[dict] = []
     for idx, g in enumerate(groups, 1):
-        part_num = g.part_number or idx
-        has_audio = bool((g.audio_key or "").strip())
-        has_script = bool((g.audio_script or "").strip())
+        part_num = getattr(g, "part_number", None) or idx
+        has_audio = bool((getattr(g, "audio_key", None) or "").strip())
+        has_script = bool((getattr(g, "audio_script", None) or "").strip())
         if has_audio and not has_script:
             warnings.append(
                 {
@@ -2042,42 +2042,42 @@ def bulk_import_to_exam(actor, exam_id: str, skill: str, payload_data: dict) -> 
                 ):
                     matched_group.passage_text = p_info["passageText"]
                     upd.append("passage_text")
-                elif replace_existing and _is_placeholder_text(matched_group.passage_text):
+                elif replace_existing and _is_placeholder_text(getattr(matched_group, "passage_text", None)):
                     matched_group.passage_text = None
                     upd.append("passage_text")
                 if p_info.get("instructions") and (
-                    replace_existing or not matched_group.instructions or matched_group.instructions != p_info["instructions"]
+                    replace_existing or not getattr(matched_group, "instructions", None) or getattr(matched_group, "instructions", None) != p_info["instructions"]
                 ):
                     matched_group.instructions = p_info["instructions"]
                     upd.append("instructions")
                 if p_info.get("title") and (
-                    replace_existing or not matched_group.title or matched_group.title != p_info["title"]
+                    replace_existing or not getattr(matched_group, "title", None) or getattr(matched_group, "title", None) != p_info["title"]
                 ):
                     matched_group.title = p_info["title"]
                     upd.append("title")
                 if "contentHtml" in p_info and isinstance(p_info.get("contentHtml"), str):
                     matched_group.content_html = content_html_val
                     upd.append("content_html")
-                elif replace_existing and _is_placeholder_text(matched_group.content_html):
+                elif replace_existing and _is_placeholder_text(getattr(matched_group, "content_html", None)):
                     matched_group.content_html = None
                     upd.append("content_html")
                 if script_provided:
                     matched_group.audio_script = script_val
                     upd.append("audio_script")
-                elif replace_existing and _is_placeholder_text(matched_group.audio_script):
+                elif replace_existing and _is_placeholder_text(getattr(matched_group, "audio_script", None)):
                     matched_group.audio_script = None
                     upd.append("audio_script")
                 if (p_info.get("imageKey") or p_info.get("image_key")) and (
-                    replace_existing or not matched_group.image_key
+                    replace_existing or not getattr(matched_group, "image_key", None)
                 ):
                     matched_group.image_key = p_info.get("imageKey") or p_info.get("image_key")
                     upd.append("image_key")
-                if audio_provided and (replace_existing or not matched_group.audio_key):
-                    if matched_group.audio_key != audio_val:
+                if audio_provided and (replace_existing or not getattr(matched_group, "audio_key", None)):
+                    if getattr(matched_group, "audio_key", None) != audio_val:
                         audio_replaced = True
                     matched_group.audio_key = audio_val
                     upd.append("audio_key")
-                if skill in {"listening", "speaking"} and matched_group.part_number != p_num:
+                if skill in {"listening", "speaking"} and getattr(matched_group, "part_number", None) != p_num:
                     matched_group.part_number = p_num
                     upd.append("part_number")
                 if upd:

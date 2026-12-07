@@ -7,6 +7,24 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 62-BLOK: 5-Bosqichli E2E Imtihon, Teacher Gradebook, Vocabulary UX & Subway Runner Overhaul (branch `feat/exam-e2e-vocab-runner-overhaul`)
+- **Milestone 1 — Exam JSON Import Integrity, Listening Audio/Transcript Sync & Mixed-Group UI (`mock_import_validate.py`, `mock_imports.py`, `exam_import_service.py`, `mock_attempts.py`, `listening-engine.tsx`, `group-adapter.ts`, `CompletionShared.tsx`)**:
+  - `audioScript`/`transcript`/`script` va `audioUrl`/`audio`/`mediaUrl` JSON kalitlari normallashtirildi; qayta importda eskirgan template skript/savollar hamda `MockListeningConfig` tozalanadi; audio-skript mos kelmasligi bo'yicha ogohlantirishlar qo'shildi.
+  - Exam va Practice rejimlarida yagona kanonik `resolveListeningPartMedia()` va `review_evidence` manbasi birlashtirildi.
+  - `partitionMixedGroup` aralash savol guruhlarini (`matching` + `multiple_choice`, `map_labelling` + `multiple_choice` + `short_answer`) ketma-ket bir jinsli kichik guruhlarga ajratadi; yo'riqnomada so'z limiti aniq ko'rsatilganda takroriy `GroupWordLimitBanner` bostiriladi.
+- **Milestone 2 — 4-Skill Student Exam Execution Hardening (`exam-response-progress.tsx`, `speaking-recorder.tsx`, `exam-group-block.tsx`)**:
+  - Writing Task 1 (150+) va Task 2 (250+) real-vaqt so'z hisoblagichida kam so'z uchun submitni bloklamaydigan ogohlantirish holati kuchaytirildi.
+  - Speaking qismlarida Part 1/2/3 belgilari, Part 2 uchun 1 daqiqa tayyorgarlik + 2 daqiqa nutq taymeri (avto-to'xtash va `Skip Prep & Record`), muvaffaqiyatsiz yuklashdan tiklanish (`Discard`/retry) va mikrofonsiz matnli zaxira rejimi qo'shildi.
+- **Milestone 3 — Teacher Grading Workspace & All-Students Band Gradebook (`mock_grading.py`, `teacher_gradebook.py`, `urls.py`, `mock-result-view.tsx`, `AllStudentsBandGradebook.tsx`, `homework-results.tsx`)**:
+  - Teacher baholash javobi qayta hisoblangan `sectionBands`, `overallBand` (`.25 -> .5`, `.75 -> keyingi butun`), `overallScore` va `cefrLevel` ni qaytaradi; Writing ko'rib chiqishda so'z soni va Task 1 (`Task Achievement`) / Task 2 (`Task Response`) mezonlari aniq ajratildi (Multilevel/CEFR saqlangan).
+  - Yangi `GET /v1/teacher/exam-gradebook` va `/teacher/results` ichidagi **All-Students Band Gradebook** jadvali barcha talabalarning L/R/W/S va Overall ballarini filtr (Group, Exam, Status, Search), saralash, `Grade`/`View Report` amallari va CSV eksport bilan ko'rsatadi.
+- **Milestone 4 — Vocabulary Practice (Topshirish) UX Overhaul (`VocabularyQuizRunner.tsx`, `question-types.ts`, `vocabulary/[id]/page.tsx`, `vocabulary_service.py`, `vocabulary_questions.py`, `en.json`, `uz.json`)**:
+  - Audio sozlamalari karta o'rtasidan yuqori-o'ng ixcham popoverga ko'chirildi; `UZB -> ENG`, `SPELLING` va `FILL_BLANK` da javobni ochib qo'ymaydigan anti-spoiler TTS kafolatlandi.
+  - Chap `A/B/C/D` nishonlari, klaviatura tugmalari (`1–4`/`A–D`, `Enter`, `R`), o'zbekcha tarjima va inglizcha izohni vizual ajratish, bir qatorli `Stop practice` + ixcham `Points rule` tooltip, progressiv spelling yordamlari (`First letter` -> `Masked letters`) va yakuniy **Retry missed words** mashqi qo'shildi.
+- **Milestone 5 — Subway Vocab Runner Overhaul (`runner-engine.ts`, `VocabRunnerGame.tsx`, `runner_game_service.py`, `runner_game_views.py`)**:
+  - To'qnashuvdan oldin to'g'ri darvozani yashil rangda ochib qo'yadigan spoiler xatosi bartaraf etildi (barcha 3 darvoza neytral; faqat to'qnashuvda yashil/qizil chaqnaydi).
+  - Aniq perspektiva geometriyasi (`gateRectForLane`) barcha darvozalarni 3 yo'lak chegarasi ichida ushlab turadi; ixcham HUD (Lives, Score, Streak/Combo `x2`/`x3`, Progress, Mute, Pause `Esc`/`Space`), `1/2/3` va click/swipe boshqaruvi, vizual effektlar hamda start ekranidan **Vocabulary Sets** tanlash (`setId`) qo'shildi.
+
 ### 61-BLOK: PR #237 CI Xatolarini Tuzatish (`CI / django` & `CI / frontend`, branch `feat/cd-ielts-exam-ui`)
 - **Django CI (`mock_catalog.py`, `mock_rules.py`, `mock_submissions.py`)**:
   - `mock_catalog.py` da `shape_exam()` ichida `normalized_map_input_mode` importi yo'qligi sababli kelib chiqqan `NameError` tuzatildi.
