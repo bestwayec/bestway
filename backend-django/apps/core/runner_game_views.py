@@ -22,7 +22,8 @@ def runner_questions_view(request: Request) -> Response:
     """Return a randomized batch of 40 vocabulary runner questions."""
     limit = _bounded_int(request.query_params.get("limit"), 40)
     category = request.query_params.get("category")
-    questions = service.get_runner_questions(limit=limit, category=category)
+    set_id = request.query_params.get("setId") or request.query_params.get("set_id")
+    questions = service.get_runner_questions(limit=limit, category=category, set_id=set_id)
     user = getattr(request, "user", None)
     if request.query_params.get("session") == "1":
         # A scored game: the server keeps the issued answers and the start time.

@@ -427,8 +427,62 @@ RUNNER_QUESTION_BANK: List[Dict[str, Any]] = [
 ]
 
 
-def get_runner_questions(limit: int = 40, category: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Return a randomized batch of 3-lane vocabulary questions."""
+def _questions_from_vocabulary_set(set_id: str, limit: int = 40) -> List[Dict[str, Any]]:
+    from apps.core.models import VocabularySet, VocabularyWord
+
+    vocab_set = VocabularySet.objects.filter(id=set_id).first()
+    if vocab_set is None:
+        return []
+    words = list(VocabularyWord.objects.filter(set_id=vocab_set.id))
+    if not words:
+        return []
+
+    def primary_meaning(text: str) -> str:
+        raw = (text or "").strip()
+        for sep in (" — ", " – ", " | "):
+            if sep in raw:
+                raw = raw.split(sep, 1)[0].strip()
+        return raw
+
+    all_meanings = [primary_meaning(w.uzbek) for w in words if primary_meaning(w.uzbek)]
+    fallback_pool = ["time", "place", "idea", "action", "result", "change"]
+    random.shuffle(words)
+    selected = words[: min(limit, len(words))]
+
+    result: List[Dict[str, Any]] = []
+    for w in selected:
+        correct = primary_meaning(w.uzbek)
+        if not correct or not w.english:
+            continue
+        distractor_pool = list({m for m in all_meanings if m.lower() != correct.lower()})
+        if len(distractor_pool) < 2:
+            extras = [f for f in fallback_pool if f.lower() != correct.lower() and f not in distractor_pool]
+            distractor_pool.extend(extras)
+        distractors = random.sample(distractor_pool, min(2, len(distractor_pool)))
+        opts = [correct, *distractors]
+        random.shuffle(opts)
+        result.append({
+            "id": f"vset-{w.id}",
+            "category": vocab_set.title or "Vocabulary Set",
+            "prompt": w.english.strip(),
+            "correct": correct,
+            "options": opts,
+            "explanation": (w.context_sentence or "").strip(),
+        })
+    return result
+
+
+def get_runner_questions(
+    limit: int = 40,
+    category: Optional[str] = None,
+    set_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return a randomized batch of 3-lane vocabulary questions (built-in bank or a VocabularySet)."""
+    if set_id:
+        set_questions = _questions_from_vocabulary_set(set_id, limit=limit)
+        if set_questions:
+            return set_questions
+
     pool = list(RUNNER_QUESTION_BANK)
     if category:
         filtered = [q for q in pool if q["category"].lower() == category.lower()]
