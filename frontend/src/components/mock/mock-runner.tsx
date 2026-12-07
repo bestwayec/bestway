@@ -1086,9 +1086,19 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     reportProgressMutate,
   ]);
 
+  const activeQuestionRef = section?.skill
+    ? `${section.skill.charAt(0).toUpperCase()}${section.skill.slice(1)} ${
+        section.skill === "writing" ? `Task ${activeQuestionNumber}` : `Q${activeQuestionNumber}`
+      }`
+    : "";
+
   function blockClipboard(e: React.ClipboardEvent | React.MouseEvent | React.DragEvent) {
     if (!strict) return;
-    const kind = e.type === "copy" || e.type === "cut" || e.type === "paste" ? e.type : null;
+    if (e.type === "paste") {
+      e.preventDefault();
+      return;
+    }
+    const kind = e.type === "copy" || e.type === "cut" ? e.type : null;
     // The locker already decided (and logged) clipboard events; repeat its decision here.
     if (kind && clipboardDecision(kind, e as unknown as { target: EventTarget | null; clipboardData?: DataTransfer | null }) === "allow") return;
     e.preventDefault();
@@ -1187,8 +1197,15 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     <StrictErrorBoundary fallbackTitle="Mock Runner Render Crash">
       <ExamLocker
         active={strict}
+        strictV2={strict}
         attemptId={attempt.id}
+        currentSkill={section?.skill ?? ""}
+        currentQuestionRef={activeQuestionRef}
+        sessionSignature={attempt.sessionSignature}
+        initialProctorState={attempt.proctorState}
         onAnomaly={(event) => flagMutate(event)}
+        onForceSubmit={() => refreshAttempt?.()}
+        onInvalidated={() => refreshAttempt?.()}
       >
       {examSession.state.status === "elsewhere" && (
         <ExamSessionGate claimedAt={examSession.state.claimedAt} onTakeOver={examSession.takeOver} />

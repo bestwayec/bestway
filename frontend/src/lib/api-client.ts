@@ -72,6 +72,19 @@ function signatureHeader(path: string): Record<string, string> {
   return signature ? { "x-attempt-signature": signature } : {};
 }
 
+export function getAttemptSignature(attemptId: string): string | undefined {
+  const fromMap = attemptSignatures.get(attemptId);
+  if (fromMap) return fromMap;
+  if (typeof window !== "undefined") {
+    try {
+      return sessionStorage.getItem(`bw_attempt_token_${attemptId}`) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 /**
  * One active exam session per attempt: the tab that holds it sends its session id on every
  * change, and the server refuses changes from another tab or device (409
@@ -80,6 +93,7 @@ function signatureHeader(path: string): Record<string, string> {
 const examSessions = new Map<string, string>();
 const ATTEMPT_CHANGE = /^\/mock\/attempts\/([^/]+)\/(?!session(?:\/|$))[^?]+/;
 export const EXAM_SESSION_ELSEWHERE_EVENT = "bw-exam-session-elsewhere";
+export const PROCTOR_LOCKED_EVENT = "bw-proctor-locked";
 
 export function setExamSession(attemptId: string, sessionId: string | null): void {
   if (sessionId) examSessions.set(attemptId, sessionId);
@@ -94,10 +108,17 @@ function examSessionHeader(path: string, method: string | undefined): Record<str
 }
 
 function reportSessionElsewhere(path: string, code: string | undefined, details: unknown): void {
-  if (code !== "EXAM_SESSION_ELSEWHERE" || typeof window === "undefined") return;
+  if (typeof window === "undefined") return;
   const id = /^\/mock\/attempts\/([^/]+)/.exec(normalizePath(path))?.[1];
-  const claimedAt = (details as { claimedAt?: number } | undefined)?.claimedAt ?? null;
-  window.dispatchEvent(new CustomEvent(EXAM_SESSION_ELSEWHERE_EVENT, { detail: { attemptId: id, claimedAt } }));
+  if (code === "EXAM_SESSION_ELSEWHERE") {
+    const claimedAt = (details as { claimedAt?: number } | undefined)?.claimedAt ?? null;
+    window.dispatchEvent(new CustomEvent(EXAM_SESSION_ELSEWHERE_EVENT, { detail: { attemptId: id, claimedAt } }));
+    return;
+  }
+  if (code === "PROCTOR_LOCKED") {
+    const info = (details as { lockReason?: string; strikeCount?: number; maxStrikes?: number } | undefined) ?? {};
+    window.dispatchEvent(new CustomEvent(PROCTOR_LOCKED_EVENT, { detail: { attemptId: id, ...info } }));
+  }
 }
 
 interface RequestOptions extends Omit<RequestInit, "body"> {

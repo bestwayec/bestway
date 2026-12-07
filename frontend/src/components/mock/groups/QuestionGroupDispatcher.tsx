@@ -3,6 +3,7 @@
 import * as React from "react";
 import { MatchingOptionBank } from "@/components/mock/objective-question-input";
 import { usedMatchingOptions } from "@/lib/objective-question";
+import type { GroupReviewContext } from "@/lib/cd-review";
 import type { MockGroup, MockSkill } from "@/lib/types";
 import { ObjectiveQuestionRow } from "./CompletionShared";
 import { FormTableCompletionGroup } from "./FormTableCompletionGroup";
@@ -27,6 +28,7 @@ function renderNormalizedGroup({
   flaggedQuestions,
   onToggleFlag,
   practice,
+  review,
 }: {
   normalized: NormalizedIeltsGroup;
   originalGroup: MockGroup;
@@ -40,6 +42,7 @@ function renderNormalizedGroup({
   flaggedQuestions?: Set<string>;
   onToggleFlag?: (qid: string) => void;
   practice?: { script?: string | null; revealed: Set<string> } | null;
+  review?: GroupReviewContext | null;
 }) {
   const sharedProps = {
     group: normalized,
@@ -53,6 +56,7 @@ function renderNormalizedGroup({
     flaggedQuestions,
     onToggleFlag,
     practice,
+    review,
   };
 
   if (normalized.rendererType === "map_diagram_label") {
@@ -105,6 +109,7 @@ function renderNormalizedGroup({
           isFlagged={flaggedQuestions?.has(q.id)}
           onToggleFlag={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
           practice={practice}
+          review={review}
         />
       ))}
     </div>
@@ -123,6 +128,7 @@ export function QuestionGroupDispatcher({
   flaggedQuestions,
   onToggleFlag,
   practice,
+  review,
 }: {
   group: MockGroup;
   skill: MockSkill;
@@ -135,6 +141,7 @@ export function QuestionGroupDispatcher({
   flaggedQuestions?: Set<string>;
   onToggleFlag?: (qid: string) => void;
   practice?: { script?: string | null; revealed: Set<string> } | null;
+  review?: GroupReviewContext | null;
 }) {
   const partitioned = React.useMemo(
     () => partitionMixedGroup(group, skill),
@@ -155,6 +162,7 @@ export function QuestionGroupDispatcher({
       flaggedQuestions,
       onToggleFlag,
       practice,
+      review,
     });
   }
 
@@ -174,6 +182,7 @@ export function QuestionGroupDispatcher({
           flaggedQuestions,
           onToggleFlag,
           practice,
+          review,
         }),
       )}
     </div>

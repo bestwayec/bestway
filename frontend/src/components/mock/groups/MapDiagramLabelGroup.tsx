@@ -15,6 +15,9 @@ import {
   PracticeGroupAnswers,
   PromptWithInlineGap,
   QuestionFlagButton,
+  ReviewInlinePill,
+  reviewInputClasses,
+  reviewNumberBadgeClasses,
   type GroupRendererProps,
 } from "./CompletionShared";
 
@@ -27,6 +30,7 @@ export function MapDiagramLabelGroup({
   flaggedQuestions,
   onToggleFlag,
   practice,
+  review,
 }: GroupRendererProps) {
   const tg = useTranslations("mock.runnerUx");
   const mode = group.mapInputMode ?? "word_input";
@@ -88,6 +92,7 @@ export function MapDiagramLabelGroup({
               attemptId={attemptId}
               answers={answers}
               onAnswer={onAnswer}
+              review={review}
             />
           </div>
         )}
@@ -110,6 +115,8 @@ export function MapDiagramLabelGroup({
                 group.optionsReusable === false
                   ? usedMatchingOptions(group.questions, answers, q.id)
                   : [];
+              const rState = review?.getQuestionState(q.id);
+              const isReadOnly = Boolean(review && (!rState || !rState.retryEditable));
 
               if (isLetterSelect) {
                 return (
@@ -118,15 +125,14 @@ export function MapDiagramLabelGroup({
                     id={`q-${q.id}`}
                     data-q-row
                     data-map-question-mode="letter_select"
+                    onClick={() => review?.onLocate?.(q.id)}
                     className="scroll-mt-[var(--bw-sticky-offset,7rem)] py-2.5"
                   >
                     <div className="flex items-start gap-2.5">
                       <span
                         className={cn(
                           "mt-0.5 grid h-7 min-w-7 shrink-0 place-items-center rounded-field px-1 text-xs font-bold tabular-nums sm:text-sm",
-                          answered
-                            ? "bg-brand text-brand-fg"
-                            : "border border-border-strong bg-bg-subtle text-fg",
+                          reviewNumberBadgeClasses(rState, answered),
                         )}
                       >
                         {numberLabel}
@@ -145,60 +151,79 @@ export function MapDiagramLabelGroup({
                             />
                           </div>
                         )}
-                        {compactLetterPills ? (
-                          <div
-                            className="flex flex-wrap gap-1.5"
-                            role="radiogroup"
-                            aria-label={tg("questionOptions", { number: numberLabel })}
-                          >
-                            {options.map((opt) => {
-                              const checked = value === opt;
-                              const isUnavailable = unavailable.includes(opt) && !checked;
-                              return (
-                                <button
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {compactLetterPills ? (
+                            <div
+                              className="flex flex-wrap gap-1.5"
+                              role="radiogroup"
+                              aria-label={tg("questionOptions", { number: numberLabel })}
+                            >
+                              {options.map((opt) => {
+                                const checked = value.trim().toUpperCase() === opt.trim().toUpperCase();
+                                const isUnavailable = unavailable.includes(opt) && !checked;
+                                return (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    disabled={isReadOnly || isUnavailable}
+                                    aria-pressed={checked}
+                                    onClick={() => {
+                                      if (isReadOnly) return;
+                                      onAnswer(q.id, checked ? "" : opt);
+                                    }}
+                                    className={cn(
+                                      "flex size-9 items-center justify-center rounded-lg border text-sm font-bold transition-colors touch-manipulation max-md:size-10 disabled:cursor-default",
+                                      checked
+                                        ? rState
+                                          ? rState.showCorrectCheck
+                                            ? "border-success bg-success text-white shadow-xs"
+                                            : "border-danger bg-danger text-white shadow-xs"
+                                          : "border-brand bg-brand text-brand-fg shadow-xs"
+                                        : isUnavailable
+                                          ? "cursor-not-allowed border-border/40 bg-bg-subtle/50 text-fg-muted/40 opacity-50"
+                                          : "border-border bg-surface text-fg hover:border-brand/60 hover:bg-surface-hover",
+                                    )}
+                                  >
+                                    {opt}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <select
+                              aria-label={tg("questionOptions", { number: numberLabel })}
+                              value={value}
+                              disabled={isReadOnly}
+                              onChange={(event) => {
+                                if (isReadOnly) return;
+                                onAnswer(q.id, event.target.value);
+                              }}
+                              className={cn(
+                                "h-9 w-full max-w-xs rounded-field border border-border bg-surface px-2.5 text-sm text-fg",
+                                reviewInputClasses(rState),
+                              )}
+                            >
+                              <option value="">{tg("mapSelectLetter")}</option>
+                              {options.map((opt) => (
+                                <option
                                   key={opt}
-                                  type="button"
-                                  disabled={isUnavailable}
-                                  aria-pressed={checked}
-                                  onClick={() => onAnswer(q.id, checked ? "" : opt)}
-                                  className={cn(
-                                    "flex size-9 items-center justify-center rounded-lg border text-sm font-bold transition-colors touch-manipulation max-md:size-10",
-                                    checked
-                                      ? "border-brand bg-brand text-brand-fg shadow-xs"
-                                      : isUnavailable
-                                        ? "cursor-not-allowed border-border/40 bg-bg-subtle/50 text-fg-muted/40 opacity-50"
-                                        : "border-border bg-surface text-fg hover:border-brand/60 hover:bg-surface-hover",
-                                  )}
+                                  value={opt}
+                                  disabled={opt !== value && unavailable.includes(opt)}
                                 >
                                   {opt}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <select
-                            aria-label={tg("questionOptions", { number: numberLabel })}
-                            value={value}
-                            onChange={(event) => onAnswer(q.id, event.target.value)}
-                            className="h-9 w-full max-w-xs rounded-field border border-border bg-surface px-2.5 text-sm text-fg"
-                          >
-                            <option value="">{tg("mapSelectLetter")}</option>
-                            {options.map((opt) => (
-                              <option
-                                key={opt}
-                                value={opt}
-                                disabled={opt !== value && unavailable.includes(opt)}
-                              >
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                        )}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <ReviewInlinePill questionId={q.id} state={rState} onLocate={review?.onLocate} />
+                        </div>
                       </div>
-                      <QuestionFlagButton
-                        isFlagged={flaggedQuestions?.has(q.id)}
-                        onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-                      />
+                      {!review && (
+                        <QuestionFlagButton
+                          isFlagged={flaggedQuestions?.has(q.id)}
+                          onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+                        />
+                      )}
                     </div>
                     {practice && (skill === "listening" || skill === "reading") && (
                       <RevealAnswer
@@ -212,17 +237,25 @@ export function MapDiagramLabelGroup({
               }
 
               const inputField = (
-                <Input
-                  value={value}
-                  onChange={(event) => onAnswer(q.id, event.target.value)}
-                  aria-label={tg("answerFor", { number: numberLabel })}
-                  autoComplete="off"
-                  spellCheck={false}
-                  className={cn(
-                    "mx-1 inline-flex h-8 min-h-8 w-36 max-w-full px-2 py-0 align-baseline text-sm sm:w-44 sm:text-base",
-                    answered && "border-brand/60",
-                  )}
-                />
+                <span className="inline-flex flex-wrap items-center align-baseline">
+                  <Input
+                    value={value}
+                    readOnly={isReadOnly}
+                    onChange={(event) => {
+                      if (isReadOnly) return;
+                      onAnswer(q.id, event.target.value);
+                    }}
+                    aria-label={tg("answerFor", { number: numberLabel })}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className={cn(
+                      "mx-1 inline-flex h-8 min-h-8 w-36 max-w-full px-2 py-0 align-baseline text-sm sm:w-44 sm:text-base",
+                      !rState && answered && "border-brand/60",
+                      reviewInputClasses(rState),
+                    )}
+                  />
+                  <ReviewInlinePill questionId={q.id} state={rState} onLocate={review?.onLocate} />
+                </span>
               );
 
               return (
@@ -231,15 +264,14 @@ export function MapDiagramLabelGroup({
                   id={`q-${q.id}`}
                   data-q-row
                   data-map-question-mode="word_input"
+                  onClick={() => review?.onLocate?.(q.id)}
                   className="scroll-mt-[var(--bw-sticky-offset,7rem)] py-2.5"
                 >
                   <div className="flex items-start gap-2.5">
                     <span
                       className={cn(
                         "mt-0.5 grid h-7 min-w-7 shrink-0 place-items-center rounded-field px-1 text-xs font-bold tabular-nums sm:text-sm",
-                        answered
-                          ? "bg-brand text-brand-fg"
-                          : "border border-border-strong bg-bg-subtle text-fg",
+                        reviewNumberBadgeClasses(rState, answered),
                       )}
                     >
                       {numberLabel}
@@ -254,10 +286,12 @@ export function MapDiagramLabelGroup({
                         inputField={inputField}
                       />
                     </div>
-                    <QuestionFlagButton
-                      isFlagged={flaggedQuestions?.has(q.id)}
-                      onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-                    />
+                    {!review && (
+                      <QuestionFlagButton
+                        isFlagged={flaggedQuestions?.has(q.id)}
+                        onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+                      />
+                    )}
                   </div>
                   {practice && (skill === "listening" || skill === "reading") && (
                     <RevealAnswer

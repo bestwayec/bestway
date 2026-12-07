@@ -9,6 +9,9 @@ import {
   AnnotatableQuestionText,
   PracticeInlineReveal,
   QuestionFlagButton,
+  ReviewInlinePill,
+  reviewInputClasses,
+  reviewNumberBadgeClasses,
   type GroupRendererProps,
 } from "./CompletionShared";
 import { parseMatchingHeadingOption } from "./group-adapter";
@@ -22,6 +25,7 @@ export function MatchingHeadingsGroup({
   flaggedQuestions,
   onToggleFlag,
   practice,
+  review,
 }: GroupRendererProps) {
   const tg = useTranslations("mock.runnerUx");
   const [selectedHeading, setSelectedHeading] = React.useState<string | null>(null);
@@ -50,8 +54,14 @@ export function MatchingHeadingsGroup({
     return set;
   }, [answers, group.questions]);
 
+  const canEditQuestion = (qid: string) => {
+    if (!review) return true;
+    return Boolean(review.getQuestionState(qid)?.retryEditable);
+  };
+
   const handleHeadingClick = (raw: string) => {
-    if (activeSlotId) {
+    if (review && !review.retryMode) return;
+    if (activeSlotId && canEditQuestion(activeSlotId)) {
       onAnswer(activeSlotId, raw);
       setActiveSlotId(null);
       setSelectedHeading(null);
@@ -61,6 +71,7 @@ export function MatchingHeadingsGroup({
   };
 
   const handleSlotClick = (questionId: string) => {
+    if (!canEditQuestion(questionId)) return;
     if (selectedHeading) {
       onAnswer(questionId, selectedHeading);
       setSelectedHeading(null);
@@ -95,7 +106,8 @@ export function MatchingHeadingsGroup({
                 <button
                   key={`${entry.numeral}-${idx}`}
                   type="button"
-                  draggable
+                  draggable={!review || review.retryMode}
+                  disabled={Boolean(review && !review.retryMode)}
                   data-testid={`heading-pill-${idx}`}
                   data-used={isUsed || undefined}
                   aria-pressed={isSelected}
@@ -105,7 +117,7 @@ export function MatchingHeadingsGroup({
                   }}
                   onClick={() => handleHeadingClick(entry.raw)}
                   className={cn(
-                    "flex w-full items-start gap-2 rounded-field border px-2.5 py-1.5 text-left text-sm transition-colors touch-manipulation",
+                    "flex w-full items-start gap-2 rounded-field border px-2.5 py-1.5 text-left text-sm transition-colors touch-manipulation disabled:cursor-default",
                     isSelected
                       ? "border-brand bg-brand text-brand-fg shadow-xs"
                       : isUsed
@@ -149,12 +161,15 @@ export function MatchingHeadingsGroup({
           const unavailable = reusable
             ? []
             : usedMatchingOptions(group.questions, answers, q.id);
+          const rState = review?.getQuestionState(q.id);
+          const isReadOnly = Boolean(review && (!rState || !rState.retryEditable));
 
           return (
             <div
               key={q.id}
               id={`q-${q.id}`}
               data-q-row
+              onClick={() => review?.onLocate?.(q.id)}
               className="scroll-mt-[var(--bw-sticky-offset,7rem)] py-2"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -162,9 +177,7 @@ export function MatchingHeadingsGroup({
                   <span
                     className={cn(
                       "grid h-7 min-w-7 shrink-0 place-items-center rounded-field px-1 text-xs font-bold tabular-nums sm:text-sm",
-                      answered
-                        ? "bg-brand text-brand-fg"
-                        : "border border-border-strong bg-bg-subtle text-fg",
+                      reviewNumberBadgeClasses(rState, answered),
                     )}
                   >
                     {numberLabel}
@@ -184,18 +197,21 @@ export function MatchingHeadingsGroup({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
+                      disabled={isReadOnly}
                       data-testid={`heading-slot-${q.id}`}
                       aria-pressed={isTarget}
                       onClick={() => handleSlotClick(q.id)}
                       onDragOver={(event) => {
+                        if (isReadOnly) return;
                         event.preventDefault();
                         event.dataTransfer.dropEffect = "move";
                       }}
                       onDrop={(event) => {
+                        if (isReadOnly) return;
                         event.preventDefault();
                         const dropped = event.dataTransfer.getData("text/plain");
                         if (!dropped) return;
@@ -205,12 +221,14 @@ export function MatchingHeadingsGroup({
                         setActiveSlotId(null);
                       }}
                       className={cn(
-                        "inline-flex min-h-8 max-w-60 items-center gap-1.5 rounded-field border px-2.5 py-1 text-left text-xs transition-colors sm:text-sm",
-                        answered
-                          ? "border-brand bg-brand-subtle font-medium text-brand-subtle-fg"
-                          : isTarget || selectedHeading
-                            ? "border-brand border-dashed bg-brand-subtle/40 text-fg ring-2 ring-brand/25"
-                            : "border-border-strong border-dashed bg-bg-subtle text-fg-muted hover:border-brand/60 hover:text-fg",
+                        "inline-flex min-h-8 max-w-60 items-center gap-1.5 rounded-field border px-2.5 py-1 text-left text-xs transition-colors sm:text-sm disabled:cursor-default",
+                        rState
+                          ? reviewInputClasses(rState)
+                          : answered
+                            ? "border-brand bg-brand-subtle font-medium text-brand-subtle-fg"
+                            : isTarget || selectedHeading
+                              ? "border-brand border-dashed bg-brand-subtle/40 text-fg ring-2 ring-brand/25"
+                              : "border-border-strong border-dashed bg-bg-subtle text-fg-muted hover:border-brand/60 hover:text-fg",
                       )}
                     >
                       {assigned ? (
@@ -229,7 +247,7 @@ export function MatchingHeadingsGroup({
                       )}
                     </button>
 
-                    {answered && (
+                    {answered && !isReadOnly && (
                       <button
                         type="button"
                         data-testid={`heading-slot-clear-${q.id}`}
@@ -243,10 +261,14 @@ export function MatchingHeadingsGroup({
                     )}
                   </div>
 
-                  <QuestionFlagButton
-                    isFlagged={flaggedQuestions?.has(q.id)}
-                    onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-                  />
+                  {review ? (
+                    <ReviewInlinePill questionId={q.id} state={rState} onLocate={review.onLocate} />
+                  ) : (
+                    <QuestionFlagButton
+                      isFlagged={flaggedQuestions?.has(q.id)}
+                      onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+                    />
+                  )}
                 </div>
               </div>
 

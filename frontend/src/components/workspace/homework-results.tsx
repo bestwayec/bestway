@@ -27,6 +27,7 @@ import {
 } from "@/lib/teacher-workspace";
 import { cn } from "@/lib/utils";
 import { AllStudentsBandGradebook } from "@/components/teacher/AllStudentsBandGradebook";
+import { LiveProctorDashboard } from "@/components/teacher/LiveProctorDashboard";
 
 const STATUS_VARIANT: Record<HomeworkStatus, "neutral" | "info" | "success" | "warning" | "danger" | "brand"> = {
   not_started: "neutral",
@@ -55,22 +56,24 @@ export function ResultsScreen() {
 
 function ResultsHome() {
   const t = useTranslations("tw");
+  const tp = useTranslations("proctor");
   const params = useSearchParams();
   const router = useRouter();
   const overview = useWorkspaceOverview();
   const groups = overview.data?.groups ?? [];
   const rawTab = params.get("tab");
-  const activeTab: "gradebook" | "homework" = rawTab === "homework" ? "homework" : "gradebook";
+  const activeTab: "gradebook" | "homework" | "proctor" =
+    rawTab === "homework" ? "homework" : rawTab === "proctor" ? "proctor" : "gradebook";
   const groupId = params.get("group") ?? groups[0]?.id;
 
   return (
-    <div className={cn("mx-auto", activeTab === "gradebook" ? "max-w-6xl" : "max-w-4xl")}>
+    <div className={cn("mx-auto", activeTab === "homework" ? "max-w-4xl" : "max-w-6xl")}>
       <PageHeader title={t("res.title")} description={t("res.subtitle")} />
 
       <div
         role="tablist"
         aria-label="Results view"
-        className="mb-5 inline-flex rounded-control border border-border bg-bg-subtle p-1"
+        className="mb-5 inline-flex flex-wrap rounded-control border border-border bg-bg-subtle p-1"
       >
         <button
           type="button"
@@ -86,6 +89,21 @@ function ResultsHome() {
           )}
         >
           All-Students Band Gradebook
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "proctor"}
+          data-testid="results-tab-proctor"
+          onClick={() => router.replace(groupId ? `/teacher/results?tab=proctor&group=${groupId}` : "/teacher/results?tab=proctor")}
+          className={cn(
+            "min-h-9 rounded-chip px-4 text-sm font-medium transition-colors",
+            activeTab === "proctor"
+              ? "bg-surface text-fg shadow-xs"
+              : "text-fg-muted hover:text-fg",
+          )}
+        >
+          {tp("tabLiveProctoring")}
         </button>
         <button
           type="button"
@@ -106,6 +124,11 @@ function ResultsHome() {
 
       {activeTab === "gradebook" ? (
         <AllStudentsBandGradebook initialGroupId={params.get("group") ?? ""} />
+      ) : activeTab === "proctor" ? (
+        <LiveProctorDashboard
+          initialGroupId={params.get("group") ?? ""}
+          initialAttemptId={params.get("attempt")}
+        />
       ) : (
         <>
           {groups.length > 1 && (

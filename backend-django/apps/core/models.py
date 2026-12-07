@@ -1327,3 +1327,158 @@ class ExamReportState(models.Model):
 
     class Meta:
         db_table = "ExamReportState"
+
+
+# ============================================================================
+# STRICT PROCTORING V2: SERVER-AUTHORITATIVE LOCK, RISK SCORING & FORENSICS
+# ============================================================================
+
+class ProctorExamPolicy(models.Model):
+    """Optional per-exam strict proctoring policy (defaults apply when absent)."""
+
+    exam_id = models.CharField(max_length=255, unique=True)
+    strict_mode = models.BooleanField(default=False)
+    max_strikes = models.PositiveSmallIntegerField(default=3)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "ProctorExamPolicy"
+
+
+class ProctorAttemptState(models.Model):
+    """Normalized server-authoritative proctoring state for a MockAttempt."""
+
+    INTEGRITY_STATUS_CHOICES = [
+        ("CLEAN", "Clean"),
+        ("REVIEW", "Review"),
+        ("FLAGGED", "Flagged"),
+        ("LOCKED", "Locked"),
+        ("INVALIDATED", "Invalidated"),
+    ]
+
+    attempt = models.OneToOneField(
+        MockAttempt,
+        primary_key=True,
+        on_delete=models.CASCADE,
+        db_constraint=False,
+        related_name="proctor_state",
+    )
+    is_strict = models.BooleanField(default=False, db_index=True)
+    max_strikes = models.PositiveSmallIntegerField(default=3)
+    strike_count = models.PositiveIntegerField(default=0)
+    away_total_ms = models.BigIntegerField(default=0)
+    risk_score = models.PositiveSmallIntegerField(default=0)
+    integrity_status = models.CharField(
+        max_length=20,
+        choices=INTEGRITY_STATUS_CHOICES,
+        default="CLEAN",
+        db_index=True,
+    )
+    is_proctor_locked = models.BooleanField(default=False, db_index=True)
+    lock_reason = models.TextField(blank=True, default="")
+    locked_at = models.DateTimeField(null=True, blank=True)
+    unlocked_by_id = models.CharField(max_length=255, null=True, blank=True)
+    unlocked_at = models.DateTimeField(null=True, blank=True)
+    active_session_token = models.CharField(max_length=128, blank=True, default="")
+    last_heartbeat_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_skill = models.CharField(max_length=24, blank=True, default="")
+    last_question_ref = models.CharField(max_length=120, blank=True, default="")
+    is_away_now = models.BooleanField(default=False)
+    away_since = models.DateTimeField(null=True, blank=True)
+    pending_teacher_warning = models.TextField(blank=True, default="")
+    pending_warning_at = models.DateTimeField(null=True, blank=True)
+    pending_warning_by_id = models.CharField(max_length=255, null=True, blank=True)
+    force_submitted_by_teacher = models.BooleanField(default=False)
+    invalidated_by_id = models.CharField(max_length=255, null=True, blank=True)
+    invalidated_reason = models.TextField(blank=True, default="")
+    invalidated_at = models.DateTimeField(null=True, blank=True)
+    last_strike_at = models.DateTimeField(null=True, blank=True)
+    last_strike_event_id = models.CharField(max_length=255, blank=True, default="")
+    last_strike_event_type = models.CharField(max_length=40, blank=True, default="")
+    last_telegram_alert_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True, db_index=True)
+
+    class Meta:
+        db_table = "ProctorAttemptState"
+        indexes = [
+            models.Index(fields=["is_proctor_locked", "-updated_at"], name="proctor_state_locked_idx"),
+            models.Index(fields=["integrity_status", "-updated_at"], name="proctor_state_status_idx"),
+        ]
+
+
+class ProctorEvent(models.Model):
+    """Structured forensic proctoring timeline event linked to a MockAttempt."""
+
+    EVENT_TYPE_CHOICES = [
+        ("FULLSCREEN_EXIT", "Fullscreen Exit"),
+        ("WINDOW_BLUR", "Window Blur"),
+        ("TAB_HIDDEN", "Tab Hidden"),
+        ("TAB_CLOSED", "Tab Closed"),
+        ("SPLIT_SCREEN", "Split Screen"),
+        ("MULTI_MONITOR", "Multi Monitor"),
+        ("PASTE_ATTEMPT", "Paste Attempt"),
+        ("BURST_INPUT", "Burst Input"),
+        ("DEVTOOLS_ATTEMPT", "DevTools Attempt"),
+        ("OFFLINE_GAP", "Offline Gap"),
+        ("DUPLICATE_SESSION", "Duplicate Session"),
+        ("TEACHER_UNLOCK", "Teacher Unlock"),
+        ("TEACHER_WARNING", "Teacher Warning"),
+        ("TEACHER_FORCE_SUBMIT", "Teacher Force Submit"),
+        ("TEACHER_INVALIDATE", "Teacher Invalidate"),
+    ]
+
+    SEVERITY_CHOICES = [
+        ("LOW", "Low"),
+        ("MEDIUM", "Medium"),
+        ("HIGH", "High"),
+        ("CRITICAL", "Critical"),
+    ]
+
+    id = models.CharField(primary_key=True, max_length=255, default=uuid4_str)
+    attempt = models.ForeignKey(
+        MockAttempt,
+        on_delete=models.CASCADE,
+        db_constraint=False,
+        related_name="proctor_events",
+    )
+    student = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        db_constraint=False,
+        related_name="+",
+    )
+    exam = models.ForeignKey(
+        MockExam,
+        on_delete=models.CASCADE,
+        db_constraint=False,
+        related_name="+",
+    )
+    group = models.ForeignKey(
+        Group,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        db_constraint=False,
+        related_name="+",
+    )
+    actor_id = models.CharField(max_length=255, null=True, blank=True)
+    event_type = models.CharField(max_length=40, choices=EVENT_TYPE_CHOICES, db_index=True)
+    severity = models.CharField(max_length=16, choices=SEVERITY_CHOICES, default="LOW", db_index=True)
+    skill = models.CharField(max_length=24, blank=True, default="")
+    question_ref = models.CharField(max_length=120, blank=True, default="")
+    away_duration_ms = models.BigIntegerField(default=0)
+    strike_delta = models.PositiveSmallIntegerField(default=0)
+    risk_delta = models.PositiveSmallIntegerField(default=0)
+    coalesced_into_id = models.CharField(max_length=255, null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "ProctorEvent"
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["attempt", "created_at"], name="proctor_event_attempt_idx"),
+            models.Index(fields=["severity", "-created_at"], name="proctor_event_severity_idx"),
+        ]
+

@@ -160,6 +160,12 @@ def build_gradebook(actor, params):
     group_map = _attempt_group_map(all_attempts, teacher_id=actor.id if actor.role == "teacher" else None)
     tables = band_tables()
 
+    from .models import ProctorAttemptState
+    proctor_map = {
+        st.attempt_id: st
+        for st in ProctorAttemptState.objects.filter(attempt_id__in=[a.id for a in all_attempts])
+    } if all_attempts else {}
+
     # Build available filter options before applying user filters
     group_options = {}
     exam_options = {}
@@ -186,6 +192,7 @@ def build_gradebook(actor, params):
         student_name = (a.student.user.name if a.student and a.student.user else "") or ""
         date_val = a.submitted_at or a.finished_at or a.started_at
         can_grade = True if actor.role in ("admin", "super_admin") else (a.id in (gradable_ids or set()))
+        pstate = proctor_map.get(a.id)
 
         rows.append({
             "attemptId": a.id,
@@ -212,6 +219,12 @@ def build_gradebook(actor, params):
             "overallScore": a.overall_score,
             "cefrLevel": a.cefr_level,
             "canGrade": can_grade,
+            "integrityStatus": pstate.integrity_status if pstate else "CLEAN",
+            "strikeCount": pstate.strike_count if pstate else (a.anti_cheat_count or 0),
+            "maxStrikes": pstate.max_strikes if pstate else 3,
+            "riskScore": pstate.risk_score if pstate else 0,
+            "awayTotalMs": pstate.away_total_ms if pstate else 0,
+            "isProctorLocked": pstate.is_proctor_locked if pstate else False,
         })
 
     # Apply filters
