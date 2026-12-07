@@ -8,6 +8,7 @@ vi.mock("@/i18n/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
+import en from "../../../messages/en.json";
 import { SaveStatusChip, StatusChip } from "./mock-runner";
 
 describe("runner header status chips", () => {
@@ -17,6 +18,14 @@ describe("runner header status chips", () => {
     expect(html).toContain('aria-live="polite"');
     expect(html).toContain(">Saved<");
     expect(html).toContain("text-success");
+  });
+
+  it("shows idle as a compact synced chip without developer jargon", () => {
+    expect(en.mock.runnerUx.saveIdle).toBe("Saved");
+    const idleHtml = renderToStaticMarkup(React.createElement(SaveStatusChip, { state: "idle", compact: true, label: en.mock.runnerUx.saveIdle }));
+    expect(idleHtml).toContain("text-success");
+    expect(idleHtml).toContain(">Saved<");
+    expect(idleHtml).not.toContain("No pending edits");
   });
 
   it("shows a failed save as danger and saving as neutral", () => {

@@ -32,7 +32,12 @@ from common.api.exceptions import ContractAPIException
 
 from . import attempt_signature, exam_programs, mock_catalog
 from .mock_authoring import _exam_tree, multilevel_readiness, new_id
-from .mock_scoring import band_is_below_range
+from .mock_rules import normalized_map_input_mode
+from .mock_scoring import (
+    band_is_below_range,
+    effective_ielts_section_band,
+    grading_system_for_exam,
+)
 from .mock_practice import (
     PRACTICE_SKILLS,
     SCOPE_KEY,
@@ -843,13 +848,30 @@ def submission_kind(attempt):
 
 def summary(attempt, *, detail=False):
     from .mock_catalog import student_title
+    grading_system = grading_system_for_exam(attempt.exam.type)
+    is_ielts = grading_system == 'ielts'
+    section_bands = dict(attempt.section_bands or {}) if attempt.section_bands is not None else None
+    if is_ielts and attempt.status in ('completed', 'grading'):
+        raw_scores = attempt.raw_scores or {}
+        computed_bands = dict(section_bands or {})
+        for skill in ('listening', 'reading'):
+            if skill in raw_scores and computed_bands.get(skill) is None:
+                computed = effective_ielts_section_band(
+                    attempt.exam.type, skill, None, raw_scores.get(skill), attempt.status
+                )
+                if computed is not None:
+                    computed_bands[skill] = computed
+        if computed_bands:
+            section_bands = computed_bands
+
     result = dict(id=attempt.id, examId=attempt.exam_id, studentId=attempt.student_id,
         examTitle=student_title(attempt.exam.title), examType=attempt.exam.type,
+        gradingSystem=grading_system,
         status=attempt.status, mode=attempt.mode, deadlineAt=attempt.overall_deadline_at or attempt.deadline_at,
         flowMode=attempt.flow_mode or 'single_skill', currentSkill=attempt.current_skill,
         sectionDeadlines=attempt.section_deadlines, overallDeadlineAt=attempt.overall_deadline_at,
-        rawScores=attempt.raw_scores, sectionBands=attempt.section_bands, overallBand=attempt.overall_band,
-        cefrLevel=attempt.cefr_level, antiCheatCount=attempt.anti_cheat_count,
+        rawScores=attempt.raw_scores, sectionBands=section_bands, overallBand=attempt.overall_band,
+        cefrLevel=None if is_ielts else attempt.cefr_level, antiCheatCount=attempt.anti_cheat_count,
         startedAt=attempt.started_at, submittedAt=attempt.submitted_at, finishedAt=attempt.finished_at,
         submissionKind=submission_kind(attempt))
     if detail:
@@ -988,11 +1010,19 @@ def detail(actor, attempt_id):
     sections = []
     for section in section_rows:
         raw = (attempt.raw_scores or {}).get(section.skill, {})
-        band = (attempt.section_bands or {}).get(section.skill)
+        band = effective_ielts_section_band(
+            attempt.exam.type,
+            section.skill,
+            (attempt.section_bands or {}).get(section.skill),
+            raw,
+            attempt.status,
+        )
         standard = (getattr(attempt, 'standard_scores', None) or {}).get(section.skill)
         shaped = dict(id=section.id, skill=section.skill, title=section.title,
             durationMinutes=section.duration_minutes, instructions=section.instructions,
-            score=raw.get('score'), max=raw.get('max'), band=band,
+            score=raw.get('score'), max=raw.get('max'),
+            correct=raw.get('score'), total=raw.get('max'),
+            band=band, bandScore=band,
             bandBelowRange=band_is_below_range(attempt.exam.type, section.skill, band, raw),
             standardScore=standard.get('estimatedStandardScore') if isinstance(standard, dict) else standard, groups=[])
         section_groups = groups_by_section.get(section.id, [])
@@ -1050,6 +1080,7 @@ def detail(actor, attempt_id):
                 if q.id in shown_in_practice:
                     item['revealed'] = True
                 shaped_group['questions'].append(item)
+            shaped_group['inputMode'] = normalized_map_input_mode(group, shaped_group['questions'])
             shaped['groups'].append(shaped_group)
         sections.append(shaped)
     # Numbers as shown on the paper, computed on the whole exam before a practice scope narrows it.

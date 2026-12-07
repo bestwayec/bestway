@@ -14,17 +14,18 @@ interface UseThemeProps {
 
 const ThemeContext = React.createContext<UseThemeProps | undefined>(undefined);
 
+const NOOP_SET_THEME = () => {};
+const FALLBACK_THEME: UseThemeProps = {
+  themes: ["light", "dark"],
+  setTheme: NOOP_SET_THEME,
+  theme: DEFAULT_THEME,
+  resolvedTheme: DEFAULT_THEME,
+  systemTheme: undefined,
+  forcedTheme: undefined,
+};
+
 export function useTheme(): UseThemeProps {
-  const ctx = React.useContext(ThemeContext);
-  if (ctx) return ctx;
-  return {
-    themes: ["light", "dark"],
-    setTheme: () => {},
-    theme: DEFAULT_THEME,
-    resolvedTheme: DEFAULT_THEME,
-    systemTheme: undefined,
-    forcedTheme: undefined,
-  };
+  return React.useContext(ThemeContext) ?? FALLBACK_THEME;
 }
 
 interface ThemeProviderProps extends React.PropsWithChildren {
@@ -55,6 +56,13 @@ export function ThemeProvider({
       setThemeState(resolveStoredTheme(localStorage.getItem(storageKey)));
     } catch {}
     setResolved(true);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === storageKey) {
+        setThemeState(resolveStoredTheme(event.newValue));
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [storageKey]);
 
   React.useEffect(() => {

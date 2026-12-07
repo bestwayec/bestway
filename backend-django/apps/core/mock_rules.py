@@ -5,6 +5,7 @@ import re
 import unicodedata
 
 ANSWER_RULES = {"ONE_WORD", "ONE_WORD_AND_OR_NUMBER"}
+MAP_INPUT_MODES = {"letter_select", "word_input"}
 MATCHING_LAYOUTS = {"headings", "speakers", "short_texts", "paragraphs"}
 TEXT_TYPES = {"short_answer", "sentence_completion", "note_completion", "summary_completion", "table_completion"}
 CHOICE_TYPES = {"multiple_choice", "matching", "matching_headings"}
@@ -103,8 +104,11 @@ def objective_question_issues(question: dict, is_auto: bool, complete: bool = Tr
         if variants:
             issues.append("decision answers cannot contain text alternatives")
     word_limit = question.get("wordLimit")
-    if word_limit is not None and (not isinstance(word_limit, int) or isinstance(word_limit, bool) or not 1 <= word_limit <= 50):
-        issues.append("word limit must be 1–50")
+    if word_limit is not None:
+        if not isinstance(word_limit, int) or isinstance(word_limit, bool) or not 1 <= word_limit <= 50:
+            issues.append("word limit must be 1–50")
+        elif not text:
+            issues.append("word limit is only valid for text completion answers")
     answer_rule = question.get("answerRule")
     if answer_rule is not None:
         if answer_rule not in ANSWER_RULES or not text:
@@ -114,19 +118,87 @@ def objective_question_issues(question: dict, is_auto: bool, complete: bool = Tr
     return issues
 
 
-def objective_group_issues(group: dict, is_auto: bool, *, audio_stem: bool = False) -> list[str]:
+def _field(item, *names):
+    for name in names:
+        if isinstance(item, dict) and name in item:
+            return item.get(name)
+        if hasattr(item, name):
+            return getattr(item, name)
+    return None
+
+
+def normalized_map_input_mode(group, questions=None) -> str | None:
+    """Resolve explicit or backward-compatible inputMode ('letter_select' | 'word_input') for map/diagram groups."""
+    layout = (_field(group, "contentLayout", "content_layout") or "").strip().lower()
+    raw_questions = questions
+    if raw_questions is None:
+        raw_questions = _field(group, "questions")
+        if hasattr(raw_questions, "all"):
+            raw_questions = list(raw_questions.all())
+    q_list = list(raw_questions or [])
+    is_dedicated_map = layout in {"map", "diagram"}
+    map_questions = q_list if is_dedicated_map else [q for q in q_list if _field(q, "type") == "map_labelling"]
+    if not is_dedicated_map and not map_questions:
+        return None
+    explicit = _field(group, "inputMode", "input_mode")
+    if explicit in MAP_INPUT_MODES:
+        return explicit
+    if any(string_array(_field(q, "options")) for q in map_questions):
+        return "letter_select"
+    return "word_input"
+
+
+def objective_group_issues(
+    group: dict,
+    is_auto: bool,
+    *,
+    audio_stem: bool = False,
+    require_media: bool = True,
+    complete: bool = True,
+) -> list[str]:
     questions = group.get("questions") or []
-    issues = [f"Question {index + 1}: {issue}" for index, question in enumerate(questions) for issue in objective_question_issues(question, is_auto, audio_stem=audio_stem)]
+    issues = [
+        f"Question {index + 1}: {issue}"
+        for index, question in enumerate(questions)
+        for issue in objective_question_issues(question, is_auto, audio_stem=audio_stem, complete=complete)
+    ]
     matching = [q for q in questions if q.get("type") in {"matching", "matching_headings"} or (q.get("type") == "map_labelling" and string_array(q.get("options")))]
     layout = group.get("contentLayout")
+    input_mode = group.get("inputMode")
+    if input_mode is not None and input_mode not in MAP_INPUT_MODES:
+        issues.append("map inputMode must be letter_select or word_input")
     if layout in MATCHING_LAYOUTS:
         expected = "matching_headings" if layout == "headings" else "matching"
         if any(question.get("type") != expected for question in questions):
             issues.append(f"{layout} layout requires {expected} questions")
     if layout == "multi_extract" and any(question.get("type") != "multiple_choice" for question in questions):
         issues.append("multi-extract layout requires multiple-choice questions")
-    if (layout == "map" or any(question.get("type") == "map_labelling" for question in questions)) and not group.get("imageKey"):
+    is_dedicated_map = layout in {"map", "diagram"}
+    map_questions = questions if is_dedicated_map else [q for q in questions if q.get("type") == "map_labelling"]
+    is_map_group = is_dedicated_map or bool(map_questions)
+    if is_map_group and require_media and not group.get("imageKey"):
         issues.append("map/plan questions require an image")
+    if is_map_group:
+        letter_rows = [q for q in map_questions if string_array(q.get("options"))]
+        word_rows = [
+            q for q in map_questions
+            if not string_array(q.get("options")) and (
+                q.get("wordLimit") is not None
+                or q.get("answerRule") is not None
+                or q.get("type") in TEXT_TYPES
+                or q.get("type") == "map_labelling"
+            )
+        ]
+        if letter_rows and word_rows:
+            issues.append("map/diagram questions in one group cannot mix letter_select and word_input modes")
+        if input_mode == "letter_select":
+            if any(q.get("wordLimit") is not None or q.get("answerRule") is not None or q.get("type") in TEXT_TYPES for q in map_questions):
+                issues.append("letter_select map questions cannot specify wordLimit or answerRule")
+            if any(q.get("type") == "map_labelling" and not string_array(q.get("options")) for q in map_questions):
+                issues.append("letter_select map questions require option letters")
+        elif input_mode == "word_input":
+            if letter_rows:
+                issues.append("word_input map questions cannot specify choice options")
     if layout in MATCHING_LAYOUTS or group.get("optionsReusable") is False or layout == "map":
         bank = string_array(matching[0].get("options")) if matching else []
         if any(string_array(question.get("options")) != bank for question in matching):

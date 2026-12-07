@@ -280,13 +280,24 @@ describe("attempt with no answers", () => {
       expect(ielts(3.5, false, "BELOW_B1", 3.5)).toContain("Band 3.5");
     });
 
-    it("writes BELOW_B1 out through the translation and knows C2", () => {
-      const below = ielts(3.5, true, "BELOW_B1", 3.5);
+    it("writes BELOW_B1 out through the translation and knows C2 on Multilevel while keeping IELTS CEFR-free", () => {
+      const multilevelResult = (cefr: string, overallScore: number) => {
+        const value = attempt(false);
+        value.examType = "multilevel";
+        value.overallScore = overallScore;
+        value.cefrLevel = cefr;
+        value.sections = [{ ...value.sections[0], id: "listening", skill: "listening", score: 5, max: 35, standardScore: overallScore, band: null, groups: [] }] as typeof value.sections;
+        return renderToStaticMarkup(React.createElement(MockResultView, { attempt: value }));
+      };
+      const below = multilevelResult("BELOW_B1", 30);
       expect(below).toContain(en.mock.levelBelowB1);
       expect(below).not.toContain("BELOW_B1");
-      const top = ielts(9, false, "C2", 8.5);
+      const top = multilevelResult("C2", 74);
       expect(top).toContain("C2");
       expect(top).toContain("Mastery");
+      const ieltsOut = ielts(8.5, false, "C2", 8.5);
+      expect(ieltsOut).toContain("8.5");
+      expect(ieltsOut).not.toContain("CEFR");
     });
   });
 });

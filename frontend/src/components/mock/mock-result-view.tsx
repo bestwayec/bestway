@@ -22,6 +22,14 @@ import { ExamLogPanel } from "./exam-log-panel";
 import type { MockAttemptDetail, MockAttemptQuestion, MockAttemptSection, MockSkill } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { mayShowSectionBand } from "@/lib/score-display";
+import {
+  DEFAULT_EXAM_SETTINGS,
+  EXAM_SETTINGS_EVENT,
+  TEXT_ZOOM,
+  examSettingsClasses,
+  loadExamSettings,
+  type ExamSettings,
+} from "@/lib/exam-settings";
 import { objectiveReviewCounts, ResultReviewTable } from "./result-review-table";
 import { IeltsResultBreakdown } from "./ielts-result-breakdown";
 import { TypeAccuracyCard } from "./type-accuracy-card";
@@ -68,6 +76,18 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
   const grade = useGradeMock(attempt.id);
   const [certModalOpen, setCertModalOpen] = React.useState(false);
   const [feedbackModalOpen, setFeedbackModalOpen] = React.useState(false);
+  const [examSettings, setExamSettings] = React.useState<ExamSettings>(DEFAULT_EXAM_SETTINGS);
+
+  React.useEffect(() => {
+    const sync = () => setExamSettings(loadExamSettings());
+    sync();
+    window.addEventListener(EXAM_SETTINGS_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(EXAM_SETTINGS_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
   // Personal mistake review: the student's own wrong and unanswered objective answers of this attempt.
   const [reviewMode, setReviewMode] = React.useState<"all" | "mistakes">(() => {
     try { return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("review") === "mistakes" ? "mistakes" : "all"; }
@@ -78,7 +98,7 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
       .reduce((total, section) => { const counts = objectiveReviewCounts(section.groups); return total + counts.wrong + counts.unanswered; }, 0)
     : 0;
 
-  const isIelts = attempt.examType !== "multilevel";
+  const isIelts = attempt.gradingSystem === "ielts" || (attempt.gradingSystem == null && attempt.examType !== "multilevel");
   const completed = attempt.status === "completed";
   const empty = isEmptyAttempt(attempt);
   // Section practice (scoped practice or a legacy single-skill attempt) has
@@ -90,7 +110,7 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
   // A Multilevel result with Writing/Speaking gets the BestWay internal result certificate (not an official one).
   const internalCertificate = !isIelts && hasManualSkill;
   // IELTS: Overall Band faqat 4 bo'lim baholangach chiqadi — aks holda Pending.
-  const gradedCount = attempt.sections.filter((s) => s.band != null).length;
+  const gradedCount = attempt.sections.filter((s) => (s.bandScore ?? s.band) != null).length;
   // An AI-scored Writing/Speaking result is an estimate until a teacher confirms it.
   const provisionalSkills = new Set(attempt.provisionalSkills ?? []);
   const teacherConfirmed = attempt.provisionalSkills
@@ -120,7 +140,18 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
   }, [attempt.annotations]);
 
   return (
-    <div className="mx-auto max-w-3xl print:max-w-none print:m-0">
+    <div
+      data-testid="mock-result-root"
+      className={cn(
+        "mx-auto max-w-3xl rounded-card bg-bg p-1.5 text-fg sm:p-3 print:m-0 print:max-w-none print:bg-transparent print:p-0 print:shadow-none",
+        ...examSettingsClasses(examSettings),
+      )}
+      style={
+        examSettings.textSize !== "regular"
+          ? { fontSize: `${TEXT_ZOOM[examSettings.textSize]}rem` }
+          : undefined
+      }
+    >
       <Link
         href="/mock"
         className="mb-4 inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg print:hidden"
@@ -172,11 +203,60 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
         {attempt.status === "grading" && <GradingNotice />}
 
         {partialPractice && (
-          <div className="mt-4 space-y-1">
-            <p className="font-semibold text-fg">{t("partialPracticeResult")}</p>
-            <p className="text-sm text-fg-muted">
-              {t("resultView.partialNote")}
-            </p>
+          <div className="mt-4 space-y-3 border-t border-border pt-4">
+            <div className="space-y-1">
+              <p className="font-semibold text-fg">{t("partialPracticeResult")}</p>
+              <p className="text-sm text-fg-muted">
+                {t(isIelts ? "resultView.partialNoteIelts" : "resultView.partialNote")}
+              </p>
+            </div>
+            {isIelts &&
+              completed &&
+              attempt.mode !== "practice" &&
+              (() => {
+                const scoredSections = attempt.sections.filter((s) => {
+                  const sectionBand = s.bandScore ?? s.band;
+                  if (sectionBand == null) return false;
+                  const qCount =
+                    (s.groups ?? []).reduce((sum, g) => sum + (g.questions?.length ?? 0), 0) ||
+                    s.total ||
+                    s.max ||
+                    0;
+                  return mayShowSectionBand(attempt.examType, s.skill, qCount);
+                });
+                if (scoredSections.length === 0) return null;
+                return (
+                  <div className="flex flex-wrap gap-4" data-testid="section-band-hero">
+                    {scoredSections.map((s) => {
+                      const sectionBand = s.bandScore ?? s.band;
+                      const rawScore = s.correct ?? s.score;
+                      const rawTotal = s.total ?? s.max;
+                      const pct =
+                        rawScore != null && rawTotal
+                          ? Math.round((rawScore / rawTotal) * 100)
+                          : 0;
+                      return (
+                        <div key={s.id} className="space-y-0.5">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                            {t(`skills.${s.skill}`)} · {t("resultView.sectionBandHeading")}
+                          </p>
+                          <p className="text-3xl font-bold text-fg tabular-nums">
+                            Band{" "}
+                            {s.bandBelowRange
+                              ? t("bandBelowRange")
+                              : sectionBand!.toFixed(1)}
+                          </p>
+                          {rawScore != null && rawTotal != null && (
+                            <p className="text-sm font-medium text-fg-muted tabular-nums">
+                              {t("rawCorrect", { score: rawScore, max: rawTotal, percent: pct })}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
           </div>
         )}
         {completed && !partialPractice && (
@@ -197,7 +277,7 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
                   {attempt.specificationVersion && <p className="mt-1 text-sm text-fg-subtle">{attempt.specificationVersion} · {attempt.scoreMethod} · {attempt.scoreVersion}</p>}
                 </>
               )}
-              {attempt.cefrLevel && (
+              {!isIelts && attempt.cefrLevel && (
                 <div className="mt-3 space-y-1">
                   <Badge variant="brand" size="md" className="text-base">{t("resultOverview.cefrBadge", { level: multilevelLevelText(attempt.cefrLevel, t("levelBelowB1")) })}</Badge>
                   <p className="text-sm text-fg-muted">{cefrDescriptor(attempt.cefrLevel)}</p>
@@ -220,7 +300,7 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
               format={(v) => (isIelts ? v.toFixed(1) : String(v))}
               rows={attempt.sections.map((s): SkillBand => {
                 const pending = MANUAL_SKILLS.has(s.skill) && !hasCompleteManualGrade(s);
-                const value = isIelts ? s.band : s.standardScore ?? null;
+                const value = isIelts ? (s.bandScore ?? s.band) : s.standardScore ?? null;
                 return {
                   skill: s.skill,
                   label: t(`skills.${s.skill}`),
@@ -253,7 +333,8 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
             const pendingManual = MANUAL_SKILLS.has(s.skill) && !hasCompleteManualGrade(s);
             const counts = !MANUAL_SKILLS.has(s.skill) ? objectiveReviewCounts(s.groups) : null;
             const accuracy = s.max && s.max > 0 && s.score != null ? Math.round(((s.score ?? 0) / s.max) * 100) : null;
-            const questionCount = (s.groups ?? []).reduce((sum, g) => sum + (g.questions?.length ?? 0), 0);
+            const questionCount = (s.groups ?? []).reduce((sum, g) => sum + (g.questions?.length ?? 0), 0) || (s.total ?? s.max ?? 0);
+            const sectionBand = s.bandScore ?? s.band;
             // Practice (S4) is raw only: correct / asked, never a band, whatever its length.
             const fullSection = attempt.mode !== "practice" && mayShowSectionBand(attempt.examType, s.skill, questionCount);
             return (
@@ -282,9 +363,9 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
                     <span className="font-bold text-sm text-brand tabular-nums">
                       {s.standardScore} /75 <span className="text-xs font-normal text-fg-muted">({s.score}/{s.max})</span>
                     </span>
-                  ) : s.band != null && fullSection ? (
+                  ) : sectionBand != null && fullSection ? (
                     <span className="font-bold text-sm text-brand tabular-nums">
-                      Band {s.bandBelowRange ? t("bandBelowRange") : isIelts ? s.band.toFixed(1) : s.band}
+                      Band {s.bandBelowRange ? t("bandBelowRange") : isIelts ? sectionBand.toFixed(1) : sectionBand}
                     </span>
                   ) : s.score != null && s.max != null ? (
                     // Short / partial sets: raw result only, never a band or level (owner decision 2026-11-12).

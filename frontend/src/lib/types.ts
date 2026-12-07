@@ -733,6 +733,8 @@ export interface MockGroup {
   passageHtml?: string | null;
   contentLayout: string | null;
   optionsReusable?: boolean | null;
+  /** Normalized response mode for map/diagram groups ("letter_select" | "word_input"). */
+  inputMode?: "letter_select" | "word_input" | null;
   /** Staff authoring responses only; omitted from student-shaped exams. */
   audioScript?: string | null;
   hasAudio: boolean;
@@ -849,6 +851,7 @@ export interface MockAttemptSummary {
   examId: string;
   examTitle?: string;
   examType?: MockExamType;
+  gradingSystem?: "ielts" | "multilevel" | "cefr" | null;
   studentId: string;
   studentName?: string;
   status: MockAttemptStatus;
@@ -940,7 +943,10 @@ export interface MockAttemptSection {
   instructions: string | null;
   score: number | null;
   max: number | null;
+  correct?: number | null;
+  total?: number | null;
   band: number | null;
+  bandScore?: number | null;
   /** IELTS Listening/Reading under the lowest published raw mark: `band` is a 3.5 placeholder, show "below 4.0". */
   bandBelowRange?: boolean;
   standardScore?: number | null;

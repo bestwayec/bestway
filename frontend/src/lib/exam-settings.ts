@@ -28,7 +28,9 @@ export const COLOUR_CLASS: Record<ExamColours, string> = {
 };
 const LINE_SPACINGS: ExamLineSpacing[] = ["normal", "relaxed"];
 const THEMES: ExamTheme[] = ["site", "light", "dark"];
-const KEY = "bw_exam_settings";
+export const EXAM_SETTINGS_STORAGE_KEY = "bw_exam_settings";
+export const EXAM_SETTINGS_EVENT = "bw-exam-settings";
+const KEY = EXAM_SETTINGS_STORAGE_KEY;
 
 /** Classes the exam area takes for the comfort settings (applied in place; nothing remounts). */
 export function examSettingsClasses(settings: ExamSettings): string[] {
@@ -63,7 +65,12 @@ export function loadExamSettings(): ExamSettings {
 
 export function saveExamSettings(settings: ExamSettings) {
   try {
-    window.localStorage.setItem(KEY, JSON.stringify(settings));
+    const normalized = normalizeExamSettings(settings);
+    window.localStorage.setItem(KEY, JSON.stringify(normalized));
+    if (normalized.theme !== "site") {
+      window.localStorage.setItem("theme", normalized.theme);
+    }
+    window.dispatchEvent(new CustomEvent(EXAM_SETTINGS_EVENT, { detail: normalized }));
   } catch {}
 }
 

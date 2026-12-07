@@ -1,0 +1,162 @@
+"use client";
+
+import * as React from "react";
+import { useTranslations } from "next-intl";
+import { RevealAnswer } from "@/components/mock/practice-tools";
+import { splitAtBlank } from "@/components/mock/objective-question-input";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import {
+  AnnotatableQuestionText,
+  CompletionGappedDocument,
+  GroupWordLimitBanner,
+  PracticeGroupAnswers,
+  PromptWithInlineGap,
+  QuestionFlagButton,
+  type GroupRendererProps,
+} from "./CompletionShared";
+
+export function FormTableCompletionGroup({
+  group,
+  skill,
+  attemptId,
+  answers,
+  onAnswer,
+  flaggedQuestions,
+  onToggleFlag,
+  practice,
+}: GroupRendererProps) {
+  const tg = useTranslations("mock.runnerUx");
+  const unplacedQuestions = group.hasGappedHtml
+    ? group.questions.filter((q) => !group.gapNumberSet.has(q.number))
+    : group.questions;
+
+  return (
+    <div
+      data-testid="form-table-completion-group"
+      className="overflow-x-auto rounded-field border border-border bg-surface p-3 sm:p-4"
+    >
+      <GroupWordLimitBanner group={group} testId="form-table-word-limit" />
+      <PracticeGroupAnswers
+        group={group}
+        skill={skill}
+        attemptId={attemptId}
+        practice={practice}
+      />
+
+      {group.hasGappedHtml && (
+        <CompletionGappedDocument
+          group={group}
+          skill={skill}
+          attemptId={attemptId}
+          answers={answers}
+          onAnswer={onAnswer}
+          className="[&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-3 [&_td]:py-2 [&_td]:align-middle [&_th]:border [&_th]:border-border [&_th]:bg-bg-subtle [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold"
+        />
+      )}
+
+      {unplacedQuestions.length > 0 && (
+        <div className={cn("overflow-x-auto", group.hasGappedHtml && "mt-4 border-t border-border/60 pt-3")}>
+          <table className="w-full border-collapse text-sm sm:text-base">
+            <tbody>
+              {unplacedQuestions.map((q) => {
+                const numberLabel = q.displayNumber ?? q.number;
+                const value = answers[q.id] ?? "";
+                const answered = Boolean(value.trim());
+                const prompt = (q.prompt ?? "").trim();
+                const parts = splitAtBlank(prompt);
+                const loc = `${group.title ? `${group.title} · ` : ""}Q${numberLabel}`;
+                const inputField = (
+                  <Input
+                    value={value}
+                    onChange={(event) => onAnswer(q.id, event.target.value)}
+                    aria-label={tg("answerFor", { number: numberLabel })}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className={cn(
+                      "inline-flex h-8 min-h-8 w-40 max-w-full px-2 py-0 text-sm sm:w-48 sm:text-base",
+                      answered && "border-brand/60",
+                    )}
+                  />
+                );
+
+                return (
+                  <tr
+                    key={q.id}
+                    id={`q-${q.id}`}
+                    data-q-row
+                    data-answered={answered || undefined}
+                    className="scroll-mt-[var(--bw-sticky-offset,7rem)] border-b border-border/70 last:border-b-0"
+                  >
+                    <td className="w-12 py-2.5 pr-2 align-middle">
+                      <span
+                        className={cn(
+                          "grid h-7 min-w-7 place-items-center rounded-field px-1 text-xs font-bold tabular-nums sm:text-sm",
+                          answered
+                            ? "bg-brand text-brand-fg"
+                            : "border border-border-strong bg-bg-subtle text-fg",
+                        )}
+                      >
+                        {numberLabel}
+                      </span>
+                    </td>
+                    {parts ? (
+                      <td colSpan={2} className="py-2.5 pr-2 align-middle leading-relaxed text-fg">
+                        <span className="whitespace-pre-line">
+                          <PromptWithInlineGap
+                            prompt={prompt}
+                            skill={skill}
+                            attemptId={attemptId}
+                            questionId={q.id}
+                            locationLabel={loc}
+                            inputField={<span className="mx-1.5 inline-block align-middle">{inputField}</span>}
+                          />
+                        </span>
+                      </td>
+                    ) : (
+                      <>
+                        <td className="py-2.5 pr-3 align-middle font-medium text-fg">
+                          {prompt ? (
+                            <AnnotatableQuestionText
+                              inline
+                              text={prompt}
+                              skill={skill}
+                              attemptId={attemptId}
+                              questionId={q.id}
+                              storageSuffix="prompt"
+                              locationLabel={loc}
+                            />
+                          ) : null}
+                        </td>
+                        <td className="py-2.5 pr-2 align-middle">{inputField}</td>
+                      </>
+                    )}
+                    <td className="w-10 py-2.5 text-right align-middle">
+                      <QuestionFlagButton
+                        isFlagged={flaggedQuestions?.has(q.id)}
+                        onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+          {!group.hasGappedHtml && practice && (skill === "listening" || skill === "reading") && (
+            <div className="mt-2 space-y-1">
+              {unplacedQuestions.map((q) => (
+                <RevealAnswer
+                  key={q.id}
+                  attemptId={attemptId}
+                  questionId={q.id}
+                  initiallyRevealed={practice.revealed.has(q.id)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

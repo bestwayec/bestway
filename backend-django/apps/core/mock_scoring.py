@@ -177,6 +177,27 @@ OFFICIAL_BAND_FLOOR = {'listening': 11, 'readingAcademic': 10, 'readingGeneral':
 BELOW_RANGE_BAND = 3.5
 
 
+def grading_system_for_exam(exam_type):
+    return 'ielts' if exam_type in ('ielts_academic', 'ielts_general') else 'multilevel'
+
+
+def effective_ielts_section_band(exam_type, skill, stored_band, raw, status='completed', tables=None):
+    """Return the persisted IELTS section band, or compute it from a full 40-question objective section."""
+    if grading_system_for_exam(exam_type) != 'ielts':
+        return stored_band
+    if stored_band is not None:
+        return stored_band
+    if status not in ('completed', 'grading') or skill not in ('listening', 'reading'):
+        return None
+    raw = raw or {}
+    score, maximum = raw.get('score'), raw.get('max')
+    if type(score) in (int, float) and type(maximum) in (int, float) and is_full_objective_section('ielts', maximum):
+        answered = raw.get('answered')
+        attempted = bool(score > 0) if answered is None else bool(answered > 0)
+        return band_from_raw(skill, exam_type, score, maximum, tables=tables, attempted=attempted)
+    return None
+
+
 def band_table_key(skill, exam_type):
     return 'listening' if skill=='listening' else 'readingGeneral' if exam_type=='ielts_general' else 'readingAcademic'
 
@@ -420,7 +441,7 @@ def calculate(exam_type, sections, answers, *, versioned=False, full_test=False,
     elif not pending:
         total = sum(a['max'] for a in aggregates)
         cefr = cefr_percent(sum(a['score'] for a in aggregates)/total*100 if total else 0)
-    result = dict(status='grading' if pending else 'completed',rawScores=raw,sectionBands=bands,overallBand=overall,cefrLevel=cefr)
+    result = dict(status='grading' if pending else 'completed',gradingSystem=grading_system_for_exam(exam_type),rawScores=raw,sectionBands=bands,overallBand=overall,cefrLevel=cefr)
     if versioned: result.update(standardScores=standards,overallScore=overall_score,scoreMethod='ESTIMATED',scoreVersion=ESTIMATE_VERSION,isOfficial=False)
     return result, projections
 

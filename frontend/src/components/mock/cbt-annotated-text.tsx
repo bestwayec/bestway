@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { Underline as UnderlineIcon, Trash2, StickyNote, Plus, X, Eraser } from "lucide-react";
+import { Underline as UnderlineIcon, Trash2, StickyNote, Plus, X, Eraser, Highlighter } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
 import type {
@@ -11,18 +11,28 @@ import type {
   WorkspaceRangeMark,
 } from "@/lib/exam-workspace";
 import { scrollElementIntoViewSmart } from "@/lib/smart-scroll";
+import {
+  ANNOTATION_STORAGE_PREFIX,
+  CBT_ANNOTATIONS_UPDATED_EVENT,
+  CBT_HIGHLIGHT_SELECTION_EVENT,
+  CBT_JUMP_TO_ANNOTATION_EVENT,
+  type CbtAnnotations,
+  type CbtStickyNote,
+  emptyAnnotations,
+  getRelativeTextOffset,
+  highlightMarkClass,
+  loadAnnotations,
+  saveAnnotations,
+  snapSelectionToWordBoundaries,
+} from "@/lib/highlight-engine";
 
-export type CbtStickyNote = WorkspaceNote & { storageKey?: string };
-
-export interface CbtAnnotations {
-  highlights: string[];
-  greenHighlights?: string[];
-  pinkHighlights?: string[];
-  blueHighlights?: string[];
-  underlines: string[];
-  ranges?: WorkspaceRangeMark[];
-  notes?: CbtStickyNote[];
-}
+export {
+  CBT_ANNOTATIONS_UPDATED_EVENT,
+  CBT_HIGHLIGHT_SELECTION_EVENT,
+  CBT_JUMP_TO_ANNOTATION_EVENT,
+  type CbtAnnotations,
+  type CbtStickyNote,
+};
 
 export interface CbtAnnotatedTextProps {
   text: string;
@@ -35,13 +45,9 @@ export interface CbtAnnotatedTextProps {
   skill?: string;
   locationLabel?: string;
   questionId?: string;
+  /** Highlight CD-IELTS paragraph labels (`A`, `B`, `C`, ...) cleanly in Reading passages. */
+  highlightParagraphMarkers?: boolean;
 }
-
-export const CBT_ANNOTATIONS_UPDATED_EVENT = "cbt-annotations-updated";
-/** Sent by the exam toolbar's Highlight button: the text that holds the current selection highlights it. */
-export const CBT_HIGHLIGHT_SELECTION_EVENT = "cbt-highlight-selection";
-/** Sent by Notes 2.0 when the student clicks a note to jump straight to its source highlight. */
-export const CBT_JUMP_TO_ANNOTATION_EVENT = "cbt-jump-to-annotation";
 
 export type CbtHighlightRequest = { handled: boolean };
 export type CbtJumpToAnnotationDetail = {
@@ -65,89 +71,15 @@ export function requestAnnotationJump(detail: CbtJumpToAnnotationDetail): void {
   window.dispatchEvent(new CustomEvent<CbtJumpToAnnotationDetail>(CBT_JUMP_TO_ANNOTATION_EVENT, { detail }));
 }
 
-const VALID_COLORS = new Set<WorkspaceHighlightColor>(["yellow", "green", "pink", "blue"]);
-
-function emptyAnnotations(): CbtAnnotations {
-  return {
-    highlights: [],
-    greenHighlights: [],
-    pinkHighlights: [],
-    blueHighlights: [],
-    underlines: [],
-    ranges: [],
-    notes: [],
-  };
-}
-
-function loadAnnotations(key: string): CbtAnnotations {
-  if (typeof window === "undefined") return emptyAnnotations();
-  try {
-    const raw = localStorage.getItem(`bestway.cbt_annotations.${key}`);
-    if (!raw) return emptyAnnotations();
-    const parsed = JSON.parse(raw);
-    return {
-      highlights: Array.isArray(parsed.highlights)
-        ? parsed.highlights.filter((s: unknown): s is string => typeof s === "string")
-        : [],
-      greenHighlights: Array.isArray(parsed.greenHighlights)
-        ? parsed.greenHighlights.filter((s: unknown): s is string => typeof s === "string")
-        : [],
-      pinkHighlights: Array.isArray(parsed.pinkHighlights)
-        ? parsed.pinkHighlights.filter((s: unknown): s is string => typeof s === "string")
-        : [],
-      blueHighlights: Array.isArray(parsed.blueHighlights)
-        ? parsed.blueHighlights.filter((s: unknown): s is string => typeof s === "string")
-        : [],
-      underlines: Array.isArray(parsed.underlines)
-        ? parsed.underlines.filter((s: unknown): s is string => typeof s === "string")
-        : [],
-      ranges: Array.isArray(parsed.ranges)
-        ? parsed.ranges.filter(
-            (r: unknown): r is WorkspaceRangeMark =>
-              Boolean(
-                r &&
-                  typeof r === "object" &&
-                  typeof (r as WorkspaceRangeMark).id === "string" &&
-                  typeof (r as WorkspaceRangeMark).start === "number" &&
-                  typeof (r as WorkspaceRangeMark).end === "number" &&
-                  (r as WorkspaceRangeMark).end > (r as WorkspaceRangeMark).start &&
-                  typeof (r as WorkspaceRangeMark).quote === "string" &&
-                  ((r as WorkspaceRangeMark).underline === true ||
-                    VALID_COLORS.has((r as WorkspaceRangeMark).color as WorkspaceHighlightColor)),
-              ),
-          )
-        : [],
-      notes: Array.isArray(parsed.notes)
-        ? parsed.notes.filter(
-            (n: unknown): n is CbtStickyNote =>
-              Boolean(n && typeof n === "object" && "id" in n && "quote" in n && "text" in n),
-          )
-        : [],
-    };
-  } catch {
-    return emptyAnnotations();
-  }
-}
-
-function saveAnnotations(key: string, data: CbtAnnotations) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(`bestway.cbt_annotations.${key}`, JSON.stringify(data));
-    window.dispatchEvent(new CustomEvent(CBT_ANNOTATIONS_UPDATED_EVENT, { detail: { storageKey: key } }));
-  } catch {
-    // Ignore private browsing storage quota exceptions
-  }
-}
-
 export function loadAttemptNotes(attemptId: string): CbtStickyNote[] {
   if (typeof window === "undefined" || !attemptId) return [];
-  const prefix = `bestway.cbt_annotations.${attemptId}.`;
+  const prefix = `${ANNOTATION_STORAGE_PREFIX}${attemptId}.`;
   const result: CbtStickyNote[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const fullKey = localStorage.key(i);
       if (!fullKey || !fullKey.startsWith(prefix)) continue;
-      const storageKey = fullKey.slice("bestway.cbt_annotations.".length);
+      const storageKey = fullKey.slice(ANNOTATION_STORAGE_PREFIX.length);
       const data = loadAnnotations(storageKey);
       for (const note of data.notes ?? []) {
         result.push({ ...note, storageKey });
@@ -338,38 +270,7 @@ function buildParagraphSegments(
  * skipping note-indicator `<button data-note-badge>` nodes so badges never drift text offsets.
  */
 function offsetInsideParagraph(paraEl: HTMLElement, targetNode: Node, targetOffset: number): number | null {
-  let offset = 0;
-  const walker = document.createTreeWalker(paraEl, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      const parent = node.parentElement;
-      if (parent?.closest("[data-note-badge]")) return NodeFilter.FILTER_REJECT;
-      return NodeFilter.FILTER_ACCEPT;
-    },
-  });
-
-  if (targetNode.nodeType === Node.TEXT_NODE) {
-    let current = walker.nextNode();
-    while (current) {
-      if (current === targetNode) {
-        return offset + targetOffset;
-      }
-      offset += current.textContent?.length ?? 0;
-      current = walker.nextNode();
-    }
-    return null;
-  }
-
-  // Element boundary offset (e.g. triple-click or boundary drag)
-  const boundary = document.createRange();
-  try {
-    boundary.setStart(paraEl, 0);
-    boundary.setEnd(targetNode, targetOffset);
-  } catch {
-    return null;
-  }
-  const clone = boundary.cloneContents();
-  clone.querySelectorAll("[data-note-badge]").forEach((el) => el.remove());
-  return clone.textContent?.length ?? 0;
+  return getRelativeTextOffset(paraEl, targetNode, targetOffset, "[data-note-badge]");
 }
 
 function computeSelectionAnchor(
@@ -406,19 +307,12 @@ function computeSelectionAnchor(
   if (rawEnd <= rawStart) return null;
 
   const fullText = paragraphs.map((p) => p.text).join("\n\n");
-  let s = rawStart;
-  let e = rawEnd;
-  // Trim leading/trailing whitespace while keeping exact offsets
-  while (s < e && /\s/.test(fullText[s])) s++;
-  while (e > s && /\s/.test(fullText[e - 1])) e--;
-  const quote = fullText.slice(s, e);
-  if (quote.length < 2) return null;
-  return { start: s, end: e, quote };
+  return snapSelectionToWordBoundaries(fullText, rawStart, rawEnd);
 }
 
 function clampToolbarPosition(anchorRect: DOMRect, hasNoteDraft: boolean): { x: number; y: number } {
   if (typeof window === "undefined") return { x: 16, y: 16 };
-  const toolbarWidth = hasNoteDraft ? 320 : 296;
+  const toolbarWidth = hasNoteDraft ? 360 : 384;
   const toolbarHeight = hasNoteDraft ? 96 : 44;
   const x = Math.max(8, Math.min(anchorRect.left + anchorRect.width / 2 - toolbarWidth / 2, window.innerWidth - toolbarWidth - 8));
   const fitsAbove = anchorRect.top >= toolbarHeight + 62;
@@ -441,6 +335,25 @@ interface ActiveToolbarState {
   existingNoteId?: string;
 }
 
+function detectParagraphMarkerLengths(paragraphs: ParagraphMeta[]): number[] {
+  const strictMatches = paragraphs.map((p) => {
+    const m = p.text.match(/^(\[[A-Z]\]|[A-Z](?:[.)\]:]|\s{2,}|\n))(?=\s|\S)/);
+    if (m) return m[1].length;
+    if (/^[A-Z]$/.test(p.text)) return 1;
+    return 0;
+  });
+  const letterStarts = paragraphs.map((p) => {
+    const m = p.text.match(/^([A-Z])\s+\S/);
+    return m ? m[1] : null;
+  });
+  const validSequential = letterStarts.filter(Boolean).length >= 2 && letterStarts.includes("B");
+  return paragraphs.map((_, idx) => {
+    if (strictMatches[idx] > 0) return strictMatches[idx];
+    if (validSequential && letterStarts[idx]) return 1;
+    return 0;
+  });
+}
+
 export function CbtAnnotatedText({
   text,
   storageKey,
@@ -450,6 +363,7 @@ export function CbtAnnotatedText({
   skill,
   locationLabel,
   questionId,
+  highlightParagraphMarkers = false,
 }: CbtAnnotatedTextProps) {
   const t = useTranslations("mock.textTools");
   const [annotations, setAnnotations] = React.useState<CbtAnnotations>(() => loadAnnotations(storageKey));
@@ -475,6 +389,10 @@ export function CbtAnnotatedText({
       return { text: p, start };
     });
   }, [text]);
+  const markerLengths = React.useMemo(
+    () => (highlightParagraphMarkers && !inline ? detectParagraphMarkerLengths(paragraphs) : []),
+    [highlightParagraphMarkers, inline, paragraphs],
+  );
 
   React.useEffect(() => {
     setAnnotations(loadAnnotations(storageKey));
@@ -897,6 +815,18 @@ export function CbtAnnotatedText({
             }}
           >
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                data-testid="highlight-apply"
+                onClick={() => applyColor("yellow")}
+                title={t("highlightYellow")}
+                aria-label={t("highlight")}
+                className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-fg transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-brand touch-manipulation"
+              >
+                <Highlighter className="size-3.5" aria-hidden />
+                <span>{t("highlight")}</span>
+              </button>
+
               {(
                 [
                   ["yellow", "cbt-swatch-yellow", t("highlightYellow")],
@@ -912,7 +842,7 @@ export function CbtAnnotatedText({
                   onClick={() => applyColor(color)}
                   title={label}
                   aria-label={label}
-                  className="inline-flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-brand touch-manipulation"
+                  className="inline-flex h-7 min-w-6 items-center justify-center rounded-md px-1 text-xs font-semibold text-fg transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-brand touch-manipulation"
                 >
                   <span className={cn("size-3.5 rounded-full border border-border-strong", swatchClass)} />
                 </button>
@@ -955,10 +885,11 @@ export function CbtAnnotatedText({
                 data-testid="highlight-remove"
                 onClick={removeSelectedAnnotation}
                 title={t("clear")}
-                aria-label={t("clear")}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-danger-bg hover:text-danger focus-visible:outline-2 focus-visible:outline-brand touch-manipulation"
+                aria-label={t("clearShort")}
+                className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-fg-muted transition-colors hover:bg-danger-bg hover:text-danger focus-visible:outline-2 focus-visible:outline-brand touch-manipulation"
               >
                 <Trash2 className="size-3.5" aria-hidden />
+                <span>{t("clearShort")}</span>
               </button>
 
               {menu.activeRangeId && totalMarksCount > 1 && (
@@ -1071,10 +1002,31 @@ export function CbtAnnotatedText({
       <WrapperTag className={inline ? "inline" : "space-y-3"}>
         {paragraphs.map((para, pIdx) => {
           const segments = buildParagraphSegments(para.text, para.start, annotations);
+          const markerLen = markerLengths[pIdx] ?? 0;
           return (
             <ParaTag key={pIdx} data-para-idx={pIdx} className={inline ? "inline" : "leading-relaxed"}>
               {segments.map((seg, sIdx) => {
                 let content: React.ReactNode = seg.text;
+                if (
+                  markerLen > 0 &&
+                  seg.start === para.start &&
+                  !seg.color &&
+                  !seg.isUnderline &&
+                  !seg.note &&
+                  seg.text.length >= markerLen
+                ) {
+                  content = (
+                    <>
+                      <span
+                        data-para-marker
+                        className="mr-1.5 inline-flex min-w-6 items-center justify-center rounded border border-border-strong bg-bg-subtle px-1.5 py-0.5 align-baseline text-xs font-bold tracking-wide text-fg"
+                      >
+                        {seg.text.slice(0, markerLen)}
+                      </span>
+                      {seg.text.slice(markerLen)}
+                    </>
+                  );
+                }
                 const isFlashed =
                   (seg.rangeId && flashedId === seg.rangeId) || (seg.note && flashedId === seg.note.id);
 
@@ -1095,14 +1047,7 @@ export function CbtAnnotatedText({
                 }
 
                 if (seg.color) {
-                  const markClass =
-                    seg.color === "green"
-                      ? "cbt-highlight-green"
-                      : seg.color === "pink"
-                      ? "cbt-highlight-pink"
-                      : seg.color === "blue"
-                      ? "cbt-highlight-blue"
-                      : "cbt-highlight";
+                  const markClass = highlightMarkClass(seg.color);
                   content = (
                     <mark
                       key={`m-${sIdx}`}

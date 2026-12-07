@@ -73,6 +73,79 @@ describe("smart navigator", () => {
     expect(document.querySelector("[data-testid=question-palette]")).toBeNull();
     expect(onActive).toHaveBeenLastCalledWith(5);
   });
+
+  it("synchronizes the bottom navigator active badge on focus and IntersectionObserver scroll", async () => {
+    let observerCallback: IntersectionObserverCallback | null = null;
+    const observeMock = vi.fn();
+    const disconnectMock = vi.fn();
+    class FakeIntersectionObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        observerCallback = cb;
+      }
+      observe = observeMock;
+      disconnect = disconnectMock;
+      unobserve = vi.fn();
+      takeRecords = () => [];
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+
+    const onActive = vi.fn();
+    await act(async () => root.render(React.createElement(CbtSectionStepper, {
+      skill: "listening",
+      groups,
+      answers: {},
+      audioSet: new Set<string>(),
+      onActiveQuestionChange: onActive,
+      renderGroupBlock: (group) =>
+        React.createElement(
+          "div",
+          null,
+          (group.questions ?? []).map((item) =>
+            React.createElement(
+              "div",
+              { key: item.id, id: `q-${item.id}` },
+              React.createElement("input", { "aria-label": `Q${item.number}` }),
+            ),
+          ),
+        ),
+    })));
+
+    expect(observeMock).toHaveBeenCalledTimes(3);
+
+    // 1) Simulate IntersectionObserver reporting q-3 scrolled into view
+    const q3El = host.querySelector<HTMLElement>("#q-q-3")!;
+    await act(async () => {
+      observerCallback?.(
+        [
+          {
+            target: q3El,
+            isIntersecting: true,
+            intersectionRatio: 0.9,
+            boundingClientRect: { top: 80 } as DOMRectReadOnly,
+          } as unknown as IntersectionObserverEntry,
+        ],
+        {} as IntersectionObserver,
+      );
+    });
+
+    const activeBadgeAfterScroll = host.querySelector<HTMLButtonElement>('[data-testid="part-palette"] button[data-active="true"]');
+    expect(activeBadgeAfterScroll?.dataset.qid).toBe("q-3");
+    expect(onActive).toHaveBeenLastCalledWith(3);
+
+    // 2) Simulate focusing q-2 input
+    const q2Input = host.querySelector<HTMLInputElement>("#q-q-2 input")!;
+    await act(async () => {
+      q2Input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    const activeBadgeAfterFocus = host.querySelector<HTMLButtonElement>('[data-testid="part-palette"] button[data-active="true"]');
+    expect(activeBadgeAfterFocus?.dataset.qid).toBe("q-2");
+    expect(onActive).toHaveBeenLastCalledWith(2);
+
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("submission review", () => {

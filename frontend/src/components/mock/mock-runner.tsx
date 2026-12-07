@@ -3,7 +3,6 @@
 import * as React from "react";
 import {
   AlertTriangle,
-  Camera,
   Clock,
   CheckCircle2,
   Keyboard,
@@ -13,14 +12,14 @@ import {
   Send,
   StickyNote,
   Trash2,
+  WifiOff,
   X,
 } from "lucide-react";
+import { useTheme } from "@/components/theme-provider";
 import { StrictErrorBoundary } from "@/components/common/StrictErrorBoundary";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input, Textarea } from "@/components/ui/input";
 import { ErrorState, Skeleton } from "@/components/ui/feedback";
 import {
   useAdvanceMockSection,
@@ -36,31 +35,34 @@ import type {
   ExamSimulatorMode,
   MockAttemptDetail,
   MockExamDetail,
-  MockQuestion,
-  MockQuestionType,
   MockSection,
   MockSkill,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { ListeningAudio } from "@/components/mock/listening-engine";
-import { GappedContent, hasGappedDocument, sanitizeGappedContent } from "@/components/mock/gapped-content";
-import { MultilevelListening, MultilevelRecorder, type MediaPhase } from './multilevel-media';
-import { SpeakingRecorder } from './speaking-recorder';
-import { microphonePermission, recordingFileName } from '@/lib/microphone';
+import { UnifiedListeningExamBar, type UnifiedListeningPart } from "@/components/mock/listening-engine";
+import {
+  createInitialListeningState,
+  isListeningTimerRunning,
+  loadListeningExamState,
+  recoverListeningExamState,
+  saveListeningExamState,
+  transitionListeningState,
+  type ListeningExamState,
+} from "@/lib/listening-exam-machine";
+import { microphonePermission } from '@/lib/microphone';
 import { canReuseMicReady, rememberMicReady } from '@/lib/mic-readiness';
 import { api } from '@/lib/api-client';
 import { hasPendingRecordings, hasActiveRecording } from '@/lib/durable-recordings';
-import { MatchingOptionBank, ObjectiveQuestionInput } from './objective-question-input';
-import { sharedMatchingOptions, usedMatchingOptions } from '@/lib/objective-question';
-import { MultilevelSectionProgress, MultilevelTaskMeta, MultilevelTaskProgress, multilevelTaskLabels, multilevelTaskName, isExplainedSaveError, studentSaveErrorMessage, studentSubmitMessage, studentSubmitNeedsReview } from './multilevel-student-ui';
+import { EssayQuestionEditor, ExamGroupBlock } from "./exam-group-block";
+import { stripRedundantPassageTitle } from "./groups/group-adapter";
+import { MultilevelSectionProgress, MultilevelTaskProgress, multilevelTaskLabels, isExplainedSaveError, studentSaveErrorMessage, studentSubmitMessage, studentSubmitNeedsReview } from './multilevel-student-ui';
 import { MultilevelSubmitReview } from './multilevel-submit-review';
 import { multilevelMissingWork } from '@/lib/multilevel-completeness';
 import { isPartialPractice, practiceExam } from '@/lib/mock-practice';
-import { ResponseProgress, WritingResponseGuide } from './exam-response-progress';
+import { ResponseProgress } from './exam-response-progress';
 import { multilevelQuestionAnswered } from '@/lib/multilevel-completeness';
 import { canSelectSpeakingPart, nextSpeakingTarget, requestSpeakingAutoStart } from '@/lib/speaking-sequence';
 import { ExamIntegrityBanner, ExamLocker } from "./exam-locker";
-import { ReadingSplitDivider, useReadingSplit, useWritingSplit } from "./reading-split-divider";
 import type { ListeningSchedule } from "@/lib/listening-schedule";
 import { ExamSessionGate, useExamSession } from "./exam-session-gate";
 import { MicCheckModal } from "./mic-check-modal";
@@ -68,25 +70,23 @@ import { CbtSectionStepper } from "./cbt-section-stepper";
 import { SectionTransitionModal } from "./section-transition-modal";
 import {
   CBT_ANNOTATIONS_UPDATED_EVENT,
-  CbtAnnotatedText,
   type CbtStickyNote,
   deleteAttemptNote,
+  highlightCurrentSelection,
   loadAttemptNotes,
   requestAnnotationJump,
   updateAttemptNote,
 } from "./cbt-annotated-text";
 import { SubmitConfirmModal } from "./submit-confirm-modal";
 import { AdvanceConfirmModal } from "./advance-confirm-modal";
-import { clipboardDecision, countWords, distinctWritingTaskContent, suggestedWritingMinutes, WRITING_AREA_ATTRIBUTE } from "@/lib/writing-rules";
+import { clipboardDecision } from "@/lib/writing-rules";
 import { ExamToolbar, type ExamToolbarHandle } from "./exam-toolbar";
-import { examSettingsClasses, DEFAULT_EXAM_SETTINGS, EXAM_VOLUME_EVENT, loadExamSettings, saveExamSettings, TEXT_ZOOM, timerAlert, timerTone, type ExamSettings } from "@/lib/exam-settings";
+import { examSettingsClasses, DEFAULT_EXAM_SETTINGS, EXAM_SETTINGS_EVENT, EXAM_VOLUME_EVENT, loadExamSettings, saveExamSettings, TEXT_ZOOM, timerAlert, timerTone, type ExamSettings } from "@/lib/exam-settings";
 import { readLocal, resolveOnOpen, toDocument, touchLocal } from "@/lib/exam-workspace";
 import { ExamNotesPanel } from "./exam-notes-panel";
-import { VocabLookup, VOCAB_TEXT_ATTRIBUTE } from "./vocab-lookup";
-import { AudioScriptToggle, RevealAnswer } from "./practice-tools";
+import { VocabLookup } from "./vocab-lookup";
 import { RunnerTools, PhoneToolsRow, ClearAnswersDialog } from "./runner-tools";
 import { ShortcutsDialog, useRunnerShortcuts } from "./runner-shortcuts";
-import { highlightCurrentSelection } from "./cbt-annotated-text";
 import {
   isMemoryEdit, loadQueue, persistEdit, readUnconfirmedSubmit, rememberUnconfirmedSubmit, removeEdit,
   type AnswerEdit, type AnswerReceipt, type QueuedAnswer,
@@ -96,12 +96,10 @@ import { submitReview } from "@/lib/submit-review";
 import { requestQuestionJump } from "./cbt-section-stepper";
 import { ApiError } from "@/lib/api-client";
 import { installHaptics } from "@/lib/haptics";
-import { WritingImageOcr } from "./writing-image-ocr";
 import { ErrorBoundary } from "@/components/common/error-boundary";
 import { LoadErrorPanel } from "@/components/common/load-error-panel";
-import { readPanelScroll, savePanelScroll } from "@/lib/smart-scroll";
 
-const ESSAY = new Set<MockQuestionType>(["essay_task1", "essay_task2"]);
+export { EssayQuestionEditor };
 
 type SaveState = "idle" | "queued" | "saving" | "saved" | "retrying" | "error" | "offline" | "conflict";
 /** The header also reports the hand-in and the locked state after the deadline. */
@@ -144,11 +142,10 @@ function isSubmitted(status: unknown): boolean {
 }
 
 
-/** Media backend proxy orqali oqadi — token httpOnly cookie'da */
+/** Media backend proxy orqali oqadi вЂ” token httpOnly cookie'da */
 const media = (path: string) => `/api/backend${path}`;
 
 import { examContentUnits } from "@/lib/exam-content-units";
-import { gapNumbersIn } from "@/components/exam-builder/reading-preview-model";
 import { nextSectionOnTimeout } from "@/lib/section-timeout";
 import { GroupImage } from "./group-image";
 export { GroupImage };
@@ -199,9 +196,31 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
 
   // Simulator Mode ('cdi' | 'dtm') + CDI Contrast Theme + Notes Drawer + Fullscreen
   const [simulatorMode, setSimulatorMode] = React.useState<ExamSimulatorMode>("cdi");
-  // Text size, colours and volume chosen in Settings (this device only).
+  const { setTheme: setSiteTheme } = useTheme();
+  const setSiteThemeRef = React.useRef(setSiteTheme);
+  setSiteThemeRef.current = setSiteTheme;
+  // Text size, colours and volume chosen in Settings (persisted across exam routes).
   const [examSettings, setExamSettings] = React.useState<ExamSettings>(() => (typeof window === "undefined" ? DEFAULT_EXAM_SETTINGS : loadExamSettings()));
   const updateExamSettings = React.useCallback((next: ExamSettings) => { setExamSettings(next); saveExamSettings(next); }, []);
+  React.useEffect(() => {
+    const loaded = loadExamSettings();
+    setExamSettings((prev) =>
+      JSON.stringify(prev) === JSON.stringify(loaded) ? prev : loaded,
+    );
+    if (loaded.theme !== "site") {
+      setSiteThemeRef.current(loaded.theme);
+    }
+    const onSettingsSync = () => setExamSettings(loadExamSettings());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "bw_exam_settings") setExamSettings(loadExamSettings());
+    };
+    window.addEventListener(EXAM_SETTINGS_EVENT, onSettingsSync);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(EXAM_SETTINGS_EVENT, onSettingsSync);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
   React.useEffect(() => {
     const onVolume = (event: Event) => {
       const volume = Number((event as CustomEvent<number>).detail);
@@ -335,7 +354,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   const flagMutate = flag.mutate;
 
   // Timed = exam-strict playback (full_test ham, single_skill ham).
-  // Eslatma: `strict` clipboard/contextmenu bloklashni ham yoqadi — Timed
+  // Eslatma: `strict` clipboard/contextmenu bloklashni ham yoqadi вЂ” Timed
   // Reading/Writing single_skill da ham ataylab bloklanadi (exam sharti, izchil).
   const strict = attempt.mode === "timed";
 
@@ -662,8 +681,92 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       ? tr("timerSectionHint")
       : tr("timerExamHint");
   const serverOffset = openingOffset;
+  const activeSectionData = exam?.sections[activeSection];
+  const examAudioTimestamps: AudioTimestampItem[] = React.useMemo(
+    () => audioTimestampsQ.data?.timestamps ?? exam?.audioTimestamps ?? [],
+    [audioTimestampsQ.data?.timestamps, exam?.audioTimestamps],
+  );
+  const sharedSingleAudioUrl = audioTimestampsQ.data?.audioUrl ?? null;
+  const listeningUnitsForMachine = React.useMemo(
+    () =>
+      activeSectionData?.skill === "listening"
+        ? examContentUnits(activeSectionData.groups ?? [], "listening", exam?.type !== "multilevel").map((u) => u.source)
+        : [],
+    [activeSectionData, exam?.type],
+  );
+  const isUnifiedListeningExam = Boolean(
+    activeSectionData?.skill === "listening" &&
+      strict &&
+      !versioned &&
+      (Boolean(sharedSingleAudioUrl) || listeningUnitsForMachine.some((g) => Boolean(g?.hasAudio))),
+  );
+  const unifiedListeningParts: UnifiedListeningPart[] = React.useMemo(() => {
+    return listeningUnitsForMachine.map((g, idx) => {
+      const partNo = idx + 1;
+      const stimTs = g.stimulusRef as { startSec?: number; endSec?: number | null } | null | undefined;
+      const matchedTs =
+        examAudioTimestamps.find((ts) => ts.groupId === g.id) ??
+        examAudioTimestamps.find((ts) => ts.partNumber === partNo);
+      const startSec = g.startSec ?? stimTs?.startSec ?? matchedTs?.startSec ?? null;
+      const endSec = g.endSec ?? stimTs?.endSec ?? matchedTs?.endSec ?? null;
+      const sched = attempt.listeningSchedule?.[g.id];
+      const src = g.hasAudio
+        ? media(`/mock/groups/${g.id}/audio${strict ? `?attemptId=${attempt.id}` : ""}`)
+        : sharedSingleAudioUrl
+        ? sharedSingleAudioUrl.startsWith("/api/")
+          ? sharedSingleAudioUrl
+          : media(sharedSingleAudioUrl)
+        : "";
+      return {
+        groupId: g.id,
+        partNumber: partNo,
+        readingSeconds: sched?.readingSeconds ?? 0,
+        durationSec: sched?.durationSec ?? g.audioDurationSec ?? null,
+        startSec,
+        endSec,
+        src,
+        label: g.title || ts("partN", { n: partNo }),
+      };
+    });
+  }, [attempt.id, attempt.listeningSchedule, examAudioTimestamps, listeningUnitsForMachine, sharedSingleAudioUrl, strict, ts]);
+
+  const [listeningMachine, setListeningMachine] = React.useState<ListeningExamState>(() =>
+    createInitialListeningState(attempt.id, 4),
+  );
+  const [listeningPartIndex, setListeningPartIndex] = React.useState(0);
+  const listeningInitKeyRef = React.useRef<string | null>(null);
+  const listeningOpenedAtRef = React.useRef<number>(Date.now());
+  const [listeningIdleShiftMs, setListeningIdleShiftMs] = React.useState(0);
+  const listeningReviewFiredRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!isUnifiedListeningExam || unifiedListeningParts.length === 0) return;
+    const initKey = `${attempt.id}:${unifiedListeningParts.map((p) => p.groupId).join(",")}`;
+    if (listeningInitKeyRef.current === initKey) return;
+    listeningInitKeyRef.current = initKey;
+    const recovered = recoverListeningExamState(
+      attempt.id,
+      unifiedListeningParts,
+      Date.now() + serverOffset,
+      loadListeningExamState(attempt.id),
+      attempt.listeningSchedule,
+    );
+    setListeningMachine(recovered);
+    setListeningPartIndex(recovered.partIndex);
+    if (recovered.startedAtMs != null && recovered.startedAtMs > listeningOpenedAtRef.current) {
+      setListeningIdleShiftMs(recovered.startedAtMs - listeningOpenedAtRef.current);
+    }
+  }, [attempt.id, attempt.listeningSchedule, isUnifiedListeningExam, serverOffset, unifiedListeningParts]);
+
+  const listeningTimerLocked = isUnifiedListeningExam && !isListeningTimerRunning(listeningMachine);
+  const effectiveDeadline = React.useMemo(() => {
+    if (!deadline) return null;
+    if (!isUnifiedListeningExam || listeningIdleShiftMs <= 0) return deadline;
+    return Math.min(deadline + listeningIdleShiftMs, overallDeadline);
+  }, [deadline, isUnifiedListeningExam, listeningIdleShiftMs, overallDeadline]);
+
   const [remaining, setRemaining] = React.useState<number | null>(
-    () => (deadline ? deadline - Date.now() - serverOffset : null),
+    () => (effectiveDeadline ? effectiveDeadline - Date.now() - serverOffset : null),
   );
 
   // Server clock for the deadline math below. Reading it is an effect, never
@@ -810,7 +913,12 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
         throw new Error("Missing section acknowledgment");
       }
       setSelectedSection(null);
+      setListeningPartIndex(0);
+      setActiveQuestion({ section: null, number: 1 });
+      setInfoOpen(false);
+      setClearOpen(false);
       setTransitionModal({ completedSkill: currentSkill, nextSkill: result.currentSkill as MockSkill });
+      refreshAttempt?.();
       toast.success(tr("nextSectionDone"));
       if (hasPending) toast.warning(tr("saveExpired"));
     } catch (error) {
@@ -823,21 +931,25 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   }, [activeQuestionIds, advanceMutateAsync, attempt.currentSkill, attempt.sections, refreshAttempt, savePending, tr]);
 
   React.useEffect(() => {
-    if (!deadline) {
+    if (!effectiveDeadline) {
       setRemaining(null);
       return;
     }
-    setRemaining(deadline - Date.now() - serverOffset);
+    if (listeningTimerLocked) {
+      setRemaining((prev) => prev ?? effectiveDeadline - Date.now() - serverOffset);
+      return;
+    }
+    setRemaining(effectiveDeadline - Date.now() - serverOffset);
     let nextRetry = 0;
     // One tick a second updates the clock and the server time together (one render, not two).
     const id = setInterval(() => {
       setServerNow(Date.now() + serverOffset);
-      const r = deadline - Date.now() - serverOffset;
+      const r = effectiveDeadline - Date.now() - serverOffset;
       setRemaining(r);
       if (r <= 0 && !sessionElsewhereRef.current) {
         if (Date.now() < nextRetry || submittingRef.current) return;
         nextRetry = Date.now() + 10000;
-        // Full test (Multilevel and IELTS): a section's time ends → the next section; only the
+        // Full test (Multilevel and IELTS): a section's time ends в†’ the next section; only the
         // last timed section (or a single-section attempt) hands in the exam.
         if (Date.now() + serverOffset < overallDeadline && nextSectionOnTimeout(isFullTest, attempt.currentSkill, exam?.sections.map((section) => section.skill) ?? [])) {
           void goNextSection(true);
@@ -845,7 +957,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [deadline, doSubmit, serverOffset, overallDeadline, isFullTest, attempt.currentSkill, goNextSection, exam]);
+  }, [effectiveDeadline, listeningTimerLocked, doSubmit, serverOffset, overallDeadline, isFullTest, attempt.currentSkill, goNextSection, exam]);
 
   // Listening review tugashi: full_test da keyingi bo'limga, single_skill da
   // bo'lim yagona bo'lgani uchun to'g'ridan-to'g'ri auto-submit (advanceSection
@@ -854,6 +966,61 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     if (isFullTest) void goNextSection();
     else void doSubmit(true);
   }, [isFullTest, goNextSection, doSubmit]);
+
+  React.useEffect(() => {
+    if (!isUnifiedListeningExam || !isListeningTimerRunning(listeningMachine)) return;
+    const id = window.setInterval(() => {
+      setListeningMachine((prev) => {
+        const next = transitionListeningState(
+          prev,
+          { type: "TICK", nowMs: Date.now() + serverOffset },
+          unifiedListeningParts,
+        );
+        if (next.stage !== prev.stage || next.partIndex !== prev.partIndex || next.subphase !== prev.subphase) {
+          saveListeningExamState(next);
+        }
+        return next;
+      });
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [isUnifiedListeningExam, listeningMachine.stage, serverOffset, unifiedListeningParts]);
+
+  React.useEffect(() => {
+    listeningReviewFiredRef.current = false;
+  }, [attempt.currentSkill]);
+
+  React.useEffect(() => {
+    if (!isUnifiedListeningExam) return;
+    setListeningPartIndex(listeningMachine.partIndex);
+    if (listeningMachine.stage === "READY_TO_SUBMIT" && !listeningReviewFiredRef.current) {
+      listeningReviewFiredRef.current = true;
+      onListeningReviewComplete();
+    }
+  }, [isUnifiedListeningExam, listeningMachine.partIndex, listeningMachine.stage, onListeningReviewComplete]);
+
+  const handleStartListeningExam = React.useCallback(() => {
+    const now = Date.now() + serverOffset;
+    const idleShift = Math.max(0, Date.now() - listeningOpenedAtRef.current);
+    setListeningIdleShiftMs(idleShift);
+    setListeningMachine((prev) => {
+      const next = transitionListeningState(prev, { type: "START_EXAM", nowMs: now }, unifiedListeningParts);
+      saveListeningExamState(next);
+      return next;
+    });
+    const firstGroup = listeningUnitsForMachine[0];
+    if (firstGroup?.hasAudio) {
+      void api.post<ListeningSchedule>(`/mock/attempts/${attempt.id}/listening/${firstGroup.id}/start`).catch(() => {});
+    }
+  }, [attempt.id, listeningUnitsForMachine, serverOffset, unifiedListeningParts]);
+
+  const handleListeningPartEnded = React.useCallback(() => {
+    const now = Date.now() + serverOffset;
+    setListeningMachine((prev) => {
+      const next = transitionListeningState(prev, { type: "PART_AUDIO_ENDED", nowMs: now }, unifiedListeningParts);
+      saveListeningExamState(next);
+      return next;
+    });
+  }, [serverOffset, unifiedListeningParts]);
 
   // Review panel jump: switch the visible section (full-test sections are locked
   // one-way, so the panel offers no jump there).
@@ -955,17 +1122,12 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
 
   const contrastClasses = examSettingsClasses(examSettings);
   // Index of the last Listening part that has a recording (all parts share one recording when a single audio is used).
-  const listeningGroups = section?.skill === "listening"
-    ? examContentUnits(section.groups ?? [], "listening", exam?.type !== "multilevel").map((unit) => unit.source) : [];
-  const sharedListeningAudio = Boolean(audioTimestampsQ.data?.audioUrl);
+  const listeningGroups = listeningUnitsForMachine;
+  const sharedListeningAudio = Boolean(sharedSingleAudioUrl);
   const lastListeningAudioPart = sharedListeningAudio
     ? listeningGroups.length - 1
     : listeningGroups.reduce((last, g, index) => (g?.hasAudio ? index : last), -1);
   const sectionQuestionTypes = [...new Set(sectionGroupsOf(section).flatMap((g) => (g?.questions || []).map((q) => String(q.type))))];
-
-  const examAudioTimestamps: AudioTimestampItem[] =
-    audioTimestampsQ.data?.timestamps ?? exam.audioTimestamps ?? [];
-  const sharedSingleAudioUrl = audioTimestampsQ.data?.audioUrl ?? null;
 
   // Practice help (never in a timed exam): the Listening audioscript and answer reveal.
   const practiceHelp = attempt.mode === "practice" && attempt.status === "in_progress";
@@ -1085,7 +1247,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           </RunnerTools>
           {remaining != null && (timeUp
             ? <StatusChip tone="danger" className="h-8 text-xs"><Clock className="size-3.5" aria-hidden />{tr("timeUpChip")}</StatusChip>
-            : <Timer ms={remaining} label={t("timeLeft")} hint={timerScopeHint} warn />)}
+            : <Timer ms={remaining} label={t("timeLeft")} hint={timerScopeHint} warn locked={listeningTimerLocked} />)}
           {isFullTest && activeSection < exam.sections.length - 1 ? (
             <Button size="sm" variant="outline" className="hidden min-h-[40px] shrink-0 px-2.5 text-xs touch-manipulation md:inline-flex md:h-8 md:min-h-8" loading={advance.isPending} onClick={() => (multilevelReview && missingWork ? setReview("advance") : setShowAdvanceConfirm(true))}>
               {tr("nextSection")}
@@ -1196,6 +1358,14 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
             {section.instructions && (
               <p className="shrink-0 truncate pt-1.5 text-xs text-fg-muted lg:text-sm" title={section.instructions}>{section.instructions}</p>
             )}
+            {isUnifiedListeningExam && (
+              <UnifiedListeningExamBar
+                state={listeningMachine}
+                parts={unifiedListeningParts}
+                onStartExam={handleStartListeningExam}
+                onPartAudioEnded={handleListeningPartEnded}
+              />
+            )}
             {guidedMultilevel && (section.skill === "writing" || section.skill === "speaking") ? <GuidedMultilevelGroups
               skill={section.skill}
               groups={section.groups || (section as any).parts || []}
@@ -1226,14 +1396,16 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
               flaggedQuestions={flaggedQuestions}
               unconfirmedQuestions={unconfirmedQuestions}
               onToggleFlag={toggleQuestionFlag}
+              activePartIndex={isUnifiedListeningExam ? listeningPartIndex : undefined}
+              onActivePartIndexChange={isUnifiedListeningExam ? setListeningPartIndex : undefined}
               onActiveQuestionChange={(number) => {
                 const sectionId = section?.id ?? null;
                 // Keep the same object when nothing changed: a new one would re-render the runner, which hands the
-                // stepper a new callback, which reports the question again — an endless render loop.
+                // stepper a new callback, which reports the question again вЂ” an endless render loop.
                 setActiveQuestion((current) => (current.section === sectionId && current.number === number ? current : { section: sectionId, number }));
               }}
               renderGroupBlock={(source, reviewComplete, partIdx, taskGroups = [source], partNumber, unitKey) => {
-                const render = (g: MockSection["groups"][number], taskOnly = false, taskContent?: React.ReactNode) => <GroupBlock
+                const render = (g: MockSection["groups"][number], taskOnly = false, taskContent?: React.ReactNode) => <ExamGroupBlock
                   key={taskContent ? unitKey : g.id}
                   taskOnly={taskOnly}
                   taskContent={taskContent}
@@ -1266,10 +1438,27 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
                     : undefined}
                   serverOffsetMs={openingOffset}
                   practice={practiceHelp ? { script: practiceScripts.get(g.id), revealed: practiceRevealed } : null}
+                  hideListeningPlayer={isUnifiedListeningExam}
                 />;
                 if (section.skill === "reading") {
-                  return render({ ...source, questions: [], contentHtml: null, instructions: null }, false,
-                    taskGroups.map((group) => render(group.id === source.id ? { ...group, title: null, imageUrl: null } : group, true)));
+                  return render(
+                    { ...source, questions: [], contentHtml: null, instructions: null },
+                    false,
+                    taskGroups.map((group) => {
+                      const title =
+                        group.id === source.id
+                          ? null
+                          : stripRedundantPassageTitle(group.title, source.title, partNumber);
+                      return render(
+                        {
+                          ...group,
+                          title,
+                          imageUrl: group.id === source.id ? null : group.imageUrl,
+                        },
+                        true,
+                      );
+                    }),
+                  );
                 }
                 if (section.skill === "listening" && taskGroups.length > 1) {
                   const timestamp = examAudioTimestamps.find((item) => item.partNumber === partNumber);
@@ -1419,7 +1608,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   );
 }
 
-/** Compact header chip (docs/design/DESIGN_SYSTEM.md §5). */
+/** Compact header chip (docs/design/DESIGN_SYSTEM.md В§5). */
 export function StatusChip({ tone = "neutral", children, className }: { tone?: "neutral" | "warning" | "success" | "danger"; children?: React.ReactNode; className?: string }) {
   return (
     <span
@@ -1441,17 +1630,20 @@ export function StatusChip({ tone = "neutral", children, className }: { tone?: "
 export function SaveStatusChip({ state, label, compact = false }: { state: DisplaySaveState; label: string; compact?: boolean }) {
   const failed = state === "error" || state === "offline" || state === "conflict";
   const working = state === "saving" || state === "retrying" || state === "submitting";
+  const synced = state === "idle" || state === "saved" || state === "submitted";
   return (
     <span role="status" aria-live="polite" title={label} className="shrink-0">
-      <StatusChip tone={failed ? "danger" : state === "saved" || state === "submitted" ? "success" : state === "locked" ? "warning" : "neutral"} className={compact ? "max-sm:max-w-[25vw] sm:max-w-[175px] px-2 text-xs" : undefined}>
+      <StatusChip tone={failed ? "danger" : synced ? "success" : state === "locked" ? "warning" : "neutral"} className={compact ? "max-sm:max-w-[28vw] sm:max-w-[175px] px-2 text-xs" : undefined}>
         {working ? (
           <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+        ) : state === "offline" ? (
+          <WifiOff className="size-3.5 shrink-0" aria-hidden />
         ) : failed ? (
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
-        ) : state === "saved" || state === "submitted" ? (
+        ) : synced ? (
           <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
         ) : null}
-        <span className={cn(compact && "min-w-0 truncate", compact && state === "saved" && "max-sm:sr-only")}>{label}</span>
+        <span className={cn(compact && "min-w-0 truncate")}>{label}</span>
       </StatusChip>
     </span>
   );
@@ -1466,10 +1658,10 @@ function formatClock(ms: number) {
 }
 
 /** Always visible. Flashes after 10:00 and 5:00 in Reading/Writing; danger colour in the last minute. */
-function Timer({ ms, label, hint, warn }: { ms: number; label: string; hint?: string; warn: boolean }) {
+function Timer({ ms, label, hint, warn, locked = false }: { ms: number; label: string; hint?: string; warn: boolean; locked?: boolean }) {
   const t = useTranslations("mock.examTools");
-  const alert = timerAlert(ms, warn);
-  const tone = timerTone(ms);
+  const alert = locked ? "none" : timerAlert(ms, warn);
+  const tone = locked ? "normal" : timerTone(ms);
   const notice = alert === "five" ? t("timeWarning", { minutes: 5 }) : alert === "one" ? t("timeWarningOne") : "";
   return (
     <span className="relative inline-flex shrink-0">
@@ -1480,9 +1672,10 @@ function Timer({ ms, label, hint, warn }: { ms: number; label: string; hint?: st
         )}
         role="timer"
         aria-label={`${label}: ${formatClock(ms)}`}
-        title={hint}
+        title={locked ? t("listeningTimerLocked") : hint}
         data-timer-alert={alert}
         data-timer-tone={tone}
+        data-timer-locked={locked ? "true" : undefined}
       >
         <Clock className="size-3.5 sm:size-4" aria-hidden />
         {formatClock(ms)}
@@ -1537,6 +1730,7 @@ export function GuidedMultilevelGroups({
   onToggleFlag?: (qid: string) => void;
 }) {
   const tg = useTranslations("mock.runnerUx");
+  const tt = useTranslations("mock.textTools");
   const safeGroups = groups || [];
   const group = safeGroups[activeTask] ?? safeGroups[0];
   const sequence = skill === "speaking" && timed;
@@ -1571,7 +1765,7 @@ export function GuidedMultilevelGroups({
     <div className="shrink-0">
       <MultilevelTaskProgress skill={skill} current={activeTask} total={safeGroups.length} labels={labels} onSelect={selectTask} practice={practice} completed={completed} rawMaximum={practice ? safeGroups.reduce((sum, item) => sum + (item.questions[0]?.guidance?.rawMax ?? item.maxScore ?? 0), 0) : undefined} />
     </div>
-    <GroupBlock
+    <ExamGroupBlock
       group={group}
       skill={skill}
       strict={strict}
@@ -1593,826 +1787,3 @@ export function GuidedMultilevelGroups({
     </div>
   </div>;
 }
-
-function GroupBlock({
-  group,
-  taskOnly = false,
-  taskContent,
-  taskCount,
-  partNumber,
-  skill,
-  strict,
-  timed,
-  attemptId,
-  contentVersion,
-  answers,
-  audioSet,
-  audioDurations,
-  onAnswer,
-  onReviewComplete,
-  sharedWritingStimulus,
-  flaggedQuestions,
-  onToggleFlag,
-  partIndex = 0,
-  reviewAtEnd = true,
-  audioTimestamps = [],
-  sharedSingleAudioUrl,
-  listeningSchedule = null,
-  mediaAlreadyStarted = false,
-  startListening,
-  serverOffsetMs = 0,
-  practice = null,
-}: {
-  group: MockSection["groups"][number];
-  taskOnly?: boolean;
-  taskContent?: React.ReactNode;
-  taskCount?: number;
-  partNumber?: number;
-  skill: MockSkill;
-  strict: boolean;
-  timed: boolean;
-  attemptId: string;
-  contentVersion?: number | null;
-  answers: Record<string, string>;
-  audioSet: Set<string>;
-  audioDurations?: Record<string, number>;
-  onAnswer: (qid: string, val: string) => void;
-  onReviewComplete?: () => void;
-  sharedWritingStimulus?: string;
-  simulatorMode?: ExamSimulatorMode;
-  flaggedQuestions?: Set<string>;
-  onToggleFlag?: (qid: string) => void;
-  partIndex?: number;
-  reviewAtEnd?: boolean;
-  audioTimestamps?: AudioTimestampItem[];
-  sharedSingleAudioUrl?: string | null;
-  listeningSchedule?: ListeningSchedule | null;
-  mediaAlreadyStarted?: boolean;
-  startListening?: () => Promise<ListeningSchedule>;
-  serverOffsetMs?: number;
-  /** Practice only: the audioscript of this Listening part and the revealed answers. */
-  practice?: { script?: string | null; revealed: Set<string> } | null;
-}) {
-  const tg = useTranslations("mock.runnerUx");
-  const readingPositionKey = `bw_exam_reading_${attemptId}_v${contentVersion ?? 0}_${group.id}`;
-  const [readingMobileTab, setReadingMobileTab] = React.useState<"passage" | "questions">(() => {
-    try { return sessionStorage.getItem(`${readingPositionKey}_tab`) === "questions" ? "questions" : "passage"; }
-    catch { return "passage"; }
-  });
-  const passageRef = React.useRef<HTMLDivElement>(null);
-  const questionsRef = React.useRef<HTMLDivElement>(null);
-  const writingTaskRef = React.useRef<HTMLDivElement>(null);
-  const bodyScrollRef = React.useRef<HTMLDivElement>(null);
-  const hasPassage = !taskOnly && !!(group.passageText || (skill === "reading" && group.imageUrl)) && !(skill === "writing" && sharedWritingStimulus);
-  const hasGappedContent = hasGappedDocument(group.contentHtml);
-  const matchingBank = sharedMatchingOptions(group.questions);
-  const gapNumbers = React.useMemo(() => new Set(gapNumbersIn(sanitizeGappedContent(group.contentHtml ?? ""))), [group.contentHtml]);
-
-  // Resolve single-audio timestamp boundaries for this Listening part
-  const stimTs = group.stimulusRef as { startSec?: number; endSec?: number | null } | null | undefined;
-  const matchedTs = audioTimestamps.find((ts) => ts.groupId === group.id)
-    ?? audioTimestamps.find((ts) => ts.partNumber === (partNumber ?? partIndex + 1));
-  const startSec = group.startSec ?? stimTs?.startSec ?? matchedTs?.startSec;
-  const endSec = group.endSec ?? stimTs?.endSec ?? matchedTs?.endSec ?? null;
-
-  const hasListeningAudio = !taskOnly && Boolean(group.hasAudio || (skill === "listening" && sharedSingleAudioUrl));
-  const audioSrc = group.hasAudio
-    ? media(`/mock/groups/${group.id}/audio${strict ? `?attemptId=${attemptId}` : ""}`)
-    : sharedSingleAudioUrl
-    ? sharedSingleAudioUrl.startsWith("/api/")
-      ? sharedSingleAudioUrl
-      : media(sharedSingleAudioUrl)
-    : "";
-
-  // Wide screens: passage | divider | questions, each column scrolling on its own.
-  // Writing: the task (picture, instructions, text, prompt) beside the answer. One split only — the passage lives in
-  // the task column, so there is never a split inside a split.
-  const isWritingSplit = skill === "writing" && !hasGappedContent;
-  const isPassageSplit = hasPassage && !isWritingSplit;
-  // Passage / Questions tabs on phones are for Reading; Writing stacks the task above the answer.
-  const tabbed = isPassageSplit && skill === "reading";
-  const [readingSplit, setReadingSplit] = useReadingSplit();
-  const [writingSplit, setWritingSplit] = useWritingSplit();
-  const splitRef = React.useRef<HTMLDivElement>(null);
-  const isMapSplit = Boolean(skill === "listening" && group.imageUrl);
-  React.useEffect(() => {
-    if (!tabbed) return;
-    try { sessionStorage.setItem(`${readingPositionKey}_tab`, readingMobileTab); } catch {}
-  }, [readingMobileTab, readingPositionKey, tabbed]);
-  React.useEffect(() => {
-    if (taskOnly) return;
-    const attach = (panelKey: string, panel: HTMLDivElement | null) => {
-      if (!panel || !panel.getClientRects().length) return undefined;
-      const saved = readPanelScroll(attemptId, contentVersion, panelKey);
-      let lastTop = saved ?? 0;
-      if (saved != null && saved > 0) {
-        panel.scrollTop = saved;
-      }
-      let rafId = 0;
-      const onScroll = () => {
-        lastTop = panel.scrollTop;
-        if (rafId) return;
-        rafId = requestAnimationFrame(() => {
-          rafId = 0;
-          savePanelScroll(attemptId, contentVersion, panelKey, lastTop);
-        });
-      };
-      panel.addEventListener("scroll", onScroll, { passive: true });
-      return () => {
-        if (rafId) cancelAnimationFrame(rafId);
-        savePanelScroll(attemptId, contentVersion, panelKey, lastTop);
-        panel.removeEventListener("scroll", onScroll);
-      };
-    };
-    const cleanups = [
-      tabbed ? attach(`passage:${group.id}`, passageRef.current) : undefined,
-      tabbed ? attach(`questions:${group.id}`, questionsRef.current) : undefined,
-      isWritingSplit ? attach(`writing-task:${group.id}`, writingTaskRef.current) : undefined,
-      !isPassageSplit && !isWritingSplit ? attach(`body:${group.id}`, bodyScrollRef.current) : undefined,
-    ];
-    return () => {
-      for (const fn of cleanups) fn?.();
-    };
-  }, [attemptId, contentVersion, group.id, readingMobileTab, tabbed, isWritingSplit, isPassageSplit, taskOnly]);
-  React.useEffect(() => {
-    const element = splitRef.current;
-    if (!tabbed || !element) return;
-    const show = (event: Event) => {
-      if (readingMobileTab === "passage" && window.matchMedia("(max-width: 1023px)").matches) {
-        event.preventDefault();
-        setReadingMobileTab("questions");
-      }
-    };
-    element.addEventListener("bw-exam-show-question", show);
-    return () => element.removeEventListener("bw-exam-show-question", show);
-  }, [tabbed, readingMobileTab]);
-
-  // Jump targets must clear the real sticky stack (exam header + this part's audio panel),
-  // whose height varies with wrapping, zoom and viewport: measure it instead of guessing.
-  const stickyHost = React.useRef<HTMLDivElement>(null);
-  const stickyAudio = React.useRef<HTMLDivElement>(null);
-  const [stickyOffset, setStickyOffset] = React.useState(112);
-  React.useEffect(() => {
-    const panel = stickyAudio.current;
-    if (!panel || typeof ResizeObserver === "undefined") return;
-    const measure = () => {
-      const sticky = getComputedStyle(panel).position === "sticky";
-      const header = document.querySelector<HTMLElement>("[data-runner-header]")?.offsetHeight ?? 56;
-      setStickyOffset(Math.ceil(header + (sticky ? panel.offsetHeight : 0) + 12));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(panel);
-    window.addEventListener("resize", measure);
-    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
-  }, []);
-  const isBoundedSplit = !taskOnly && (isPassageSplit || isWritingSplit);
-  return (
-    <Card
-      className={cn(
-        taskOnly
-          ? "p-3 sm:p-4"
-          : "flex min-h-0 flex-1 flex-col p-3 sm:p-4 lg:my-2 lg:overflow-hidden",
-      )}
-      ref={stickyHost}
-      style={{ "--bw-sticky-offset": `${stickyOffset}px` } as React.CSSProperties}
-    >
-      {group.title && !taskContent && <h3 className="shrink-0 font-semibold text-fg">{group.title}</h3>}
-      {hasListeningAudio && skill === "listening" ? (
-        // The recording stays pinned above the scrollable questions on desktop (never clips question instructions).
-        <div data-layout-content data-testid="listening-sticky-audio" ref={stickyAudio} className={cn("z-10 -mx-3 mb-2 shrink-0 border-b border-border bg-surface/95 px-3 py-1.5 backdrop-blur-xl sm:-mx-4 sm:px-4 max-lg:[@media(min-height:720px)_and_(min-width:640px)]:sticky max-lg:[@media(min-height:720px)_and_(min-width:640px)]:top-14", group.title ? "mt-2" : "-mt-3 rounded-t-card sm:-mt-4")}>
-          {group.questions[0]?.guidance && strict ? <MultilevelListening
-            prepare={() => api.post<MediaPhase>(`/mock/attempts/${attemptId}/listening/${group.id}/prepare`)}
-            play={() => api.post<MediaPhase>(`/mock/attempts/${attemptId}/listening/${group.id}/play`)}
-            load={async () => { const res = await fetch(audioSrc); if (!res.ok) throw new Error('Audio loading failed'); return res.blob(); }}
-            alreadyStarted={mediaAlreadyStarted}
-          /> : <ListeningAudio
-            src={audioSrc}
-            strict={strict}
-            onReviewComplete={strict ? onReviewComplete : undefined}
-            reviewAtEnd={reviewAtEnd}
-            startSec={startSec}
-            endSec={endSec}
-            partLabel={group.title || tg("partN", { n: partIndex + 1 })}
-            timestamps={audioTimestamps}
-            schedule={listeningSchedule}
-            startSchedule={group.hasAudio ? startListening : undefined}
-            serverOffsetMs={serverOffsetMs}
-          />}
-        </div>
-      ) : (
-        !taskOnly && group.hasAudio && (
-          <audio
-            controls
-            src={audioSrc}
-            className="mt-2 w-full shrink-0"
-            preload="none"
-          >
-            <track kind="captions" />
-          </audio>
-        )
-      )}
-      {skill === "listening" && !taskOnly && !hasListeningAudio && <p role="status" className="shrink-0 text-sm text-fg-muted">{tg("partAudioUnavailable")}</p>}
-      {practice && skill === "listening" && <div className="mt-2 shrink-0"><AudioScriptToggle script={practice.script} /></div>}
-
-      {/* Mobile Tab Switcher for Reading when passage exists */}
-      {tabbed && (
-        <div className="mt-2 flex shrink-0 rounded-control border border-border bg-bg-subtle p-1 lg:hidden" role="group" aria-label={tg("passageOrQuestions")}>
-          <button
-            type="button"
-            aria-pressed={readingMobileTab === "passage"}
-            onClick={() => setReadingMobileTab("passage")}
-            className={cn(
-              "min-h-10 flex-1 rounded-field text-sm font-semibold transition-colors duration-fast touch-manipulation",
-              readingMobileTab === "passage"
-                ? "bg-surface text-fg shadow-e1"
-                : "text-fg-muted hover:text-fg"
-            )}
-          >
-            {tg("passageTab")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={readingMobileTab === "questions"}
-            onClick={() => setReadingMobileTab("questions")}
-            className={cn(
-              "min-h-10 flex-1 rounded-field text-sm font-semibold transition-colors duration-fast touch-manipulation",
-              readingMobileTab === "questions"
-                ? "bg-surface text-fg shadow-e1"
-                : "text-fg-muted hover:text-fg"
-            )}
-          >
-            {tg("questionsTab", { count: taskCount ?? group.questions.length })}
-          </button>
-        </div>
-      )}
-
-      <div
-        ref={!taskOnly && !isBoundedSplit ? bodyScrollRef : undefined}
-        data-scroll-panel={!taskOnly && !isBoundedSplit ? "" : undefined}
-        className={cn(
-          !taskOnly && !isBoundedSplit && "min-h-0 flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-6 scrollbar-thin",
-          isBoundedSplit && "flex min-h-0 flex-1 flex-col lg:overflow-hidden",
-        )}
-      >
-      {group.imageUrl && !(skill === "reading" && taskContent) && !isMapSplit && !isWritingSplit && (
-        <div className="mt-2">
-          <GroupImage groupId={group.id} compact={skill === "speaking"} alt={group.title ? tg("pictureFor", { title: group.title }) : tg("pictureForPart")} />
-        </div>
-      )}
-      {group.instructions && !isWritingSplit && (
-        <div data-testid="group-instructions" className="mt-2 scroll-mt-[var(--bw-sticky-offset,7rem)] text-sm font-medium text-fg-muted">
-          <CbtAnnotatedText
-            text={group.instructions}
-            storageKey={`${attemptId}.${group.id}.instructions`}
-            skill={skill}
-            locationLabel={group.title ?? `${skill} ${partNumber ?? partIndex + 1}`}
-          />
-        </div>
-      )}
-      {skill === "speaking" && group.questions[0]?.guidance && (
-        <section className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-control border border-brand/20 bg-brand-subtle p-3">
-          <div>
-            {/* The part name is already the group heading when the two agree. */}
-            {multilevelTaskName(group.questions[0].guidance, tg("speakingPart")) !== group.title && (
-              <p className="font-semibold text-fg">{multilevelTaskName(group.questions[0].guidance, tg("speakingPart"))}</p>
-            )}
-            <p className="text-sm text-fg-muted">{tg("responsesCount", { count: group.questions.length })}</p>
-            {group.questions.length > 1 && <p className="mt-1 text-sm text-fg-muted">{tg("responseTiming")}: {group.questions.map((question) => question.guidance?.responseSeconds ? `${question.guidance.responseSeconds}s` : null).filter(Boolean).join(" · ")}</p>}
-          </div>
-          <MultilevelTaskMeta question={group.questions[0]} />
-        </section>
-      )}
-      {skill === "writing" && sharedWritingStimulus && (
-        <section className="mt-2 shrink-0 rounded-control border border-brand/20 bg-brand-subtle p-3" aria-label={tg("sharedSituation")}>
-          <p className="text-sm font-semibold text-brand-subtle-fg">{tg("sharedSituation")}</p>
-          <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-fg">{sharedWritingStimulus}</p>
-        </section>
-      )}
-
-      <div
-        ref={splitRef}
-        className={cn(
-          isBoundedSplit ? "mt-2 min-h-0 flex-1" : "mt-2",
-          isPassageSplit || isWritingSplit
-            ? "lg:grid lg:h-full lg:grid-cols-[minmax(280px,var(--reading-passage))_auto_minmax(320px,var(--reading-questions))] lg:items-stretch lg:gap-2 lg:overflow-hidden"
-            : isMapSplit && !hasGappedContent && "lg:grid lg:grid-cols-2 lg:items-start lg:gap-6",
-        )}
-        style={isPassageSplit
-          ? ({ "--reading-passage": `${readingSplit}fr`, "--reading-questions": `${100 - readingSplit}fr` } as React.CSSProperties)
-          : isWritingSplit
-            ? ({ "--reading-passage": `${writingSplit}fr`, "--reading-questions": `${100 - writingSplit}fr` } as React.CSSProperties)
-            : undefined}
-      >
-        {isMapSplit && (
-          // Sticky only beside the questions on wide screens; on phones a sticky
-          // map would cover the questions it belongs to.
-          <div className="mb-3 flex flex-col items-center justify-center rounded-xl border border-border bg-bg-subtle/50 p-3 shadow-inner lg:sticky lg:top-0 lg:mb-0 lg:max-h-full lg:overflow-y-auto">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-fg-muted">
-              {group.title || tg("map")}
-            </p>
-            <GroupImage groupId={group.id} alt={group.title ? tg("mapFor", { title: group.title }) : tg("mapForPart")} />
-          </div>
-        )}
-        {isWritingSplit && (() => {
-          const singleQuestion = (group?.questions || []).length === 1 ? group.questions[0] : null;
-          const deduped = singleQuestion
-            ? distinctWritingTaskContent(group.instructions, singleQuestion.prompt)
-            : { instructions: group.instructions ?? null, prompt: null };
-          const taskLoc = group.title ?? `Task ${partNumber ?? partIndex + 1}`;
-          return (
-          <div
-            ref={writingTaskRef}
-            data-scroll-panel
-            data-testid="writing-task-panel"
-            className={cn("mb-4 space-y-3 rounded-card border border-border bg-surface p-4 sm:p-5 lg:mb-0 lg:h-full lg:min-h-0 lg:min-w-0 lg:overflow-y-auto lg:overscroll-contain lg:rounded-none lg:border-0 lg:bg-transparent lg:py-1 lg:pl-1 lg:pr-3 lg:pb-8 scrollbar-thin", !(group.imageUrl || group.instructions || hasPassage || (group?.questions || []).some((q) => q.prompt?.trim())) && "hidden lg:block")}
-            // The task scrolls on its own beside the answer: keyboard users can focus and scroll it.
-            tabIndex={0}
-            role="region"
-            aria-label={tg("writingTaskRegion")}
-          >
-            {group.imageUrl && <GroupImage groupId={group.id} uncropped alt={group.title ? tg("pictureFor", { title: group.title }) : tg("pictureForPart")} />}
-            {deduped.instructions && (
-              <div className="text-sm font-medium leading-relaxed text-fg-muted">
-                <CbtAnnotatedText text={deduped.instructions} storageKey={`${attemptId}.${group.id}.instructions`} skill={skill} locationLabel={taskLoc} />
-              </div>
-            )}
-            {hasPassage && (
-              <div className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
-                <CbtAnnotatedText text={group.passageText ?? ""} storageKey={`${attemptId}.${group.id}.passage`} skill={skill} locationLabel={taskLoc} />
-              </div>
-            )}
-            {/* Wide screens: the prompt sits with the task (phones keep it with the answer, below). */}
-            <div className="hidden space-y-3 lg:block">
-              {singleQuestion ? (
-                deduped.prompt ? (
-                  <div key={singleQuestion.id} className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
-                    <CbtAnnotatedText text={deduped.prompt} storageKey={`${attemptId}.${singleQuestion.id}.prompt`} skill={skill} locationLabel={taskLoc} questionId={singleQuestion.id} />
-                  </div>
-                ) : null
-              ) : (group?.questions || []).map((q) => (
-                <div key={q.id} className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]" {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}>
-                  <CbtAnnotatedText text={q.prompt ?? ""} storageKey={`${attemptId}.${q.id}.prompt`} skill={skill} locationLabel={taskLoc} questionId={q.id} />
-                </div>
-              ))}
-            </div>
-          </div>
-          );
-        })()}
-        {isWritingSplit && <ReadingSplitDivider variant="writing" value={writingSplit} onChange={setWritingSplit} containerRef={splitRef} />}
-        {isPassageSplit && (
-          <div
-            ref={passageRef}
-            data-scroll-panel
-            className={cn(
-              "whitespace-pre-line rounded-card border border-border bg-surface p-4 font-normal text-base leading-relaxed text-fg max-w-[70ch] sm:text-[16px] sm:leading-[1.72] lg:max-w-none lg:rounded-none lg:border-0 lg:bg-transparent lg:py-1 lg:pl-1 lg:pr-4 lg:pb-8 scrollbar-thin",
-              "lg:block lg:h-full lg:min-h-0 lg:min-w-0 lg:overflow-y-auto lg:overscroll-contain",
-              readingMobileTab === "passage" ? "mb-4 block" : "hidden"
-            )}
-            // The passage scrolls on its own: keyboard users can focus and scroll it.
-            tabIndex={0}
-            {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}
-            role="region"
-            aria-label={tg("passageRegion")}
-          >
-            {group.title && (
-              <h2 className="mb-3 border-b border-border/60 pb-2 text-lg font-semibold tracking-tight text-fg sm:text-xl">
-                {group.title}
-              </h2>
-            )}
-            {taskContent && group.imageUrl && <GroupImage groupId={group.id} alt={group.title ?? tg("pictureForPart")} />}
-            <div className="max-w-[68ch] font-normal leading-[1.72] text-fg/95">
-              <CbtAnnotatedText
-                text={group.passageText ?? ""}
-                storageKey={`${attemptId}.${group.id}.passage`}
-                skill={skill}
-                locationLabel={group.title ?? `Passage ${partNumber ?? partIndex + 1}`}
-              />
-            </div>
-            <div className="mt-4 border-t border-border/60 pt-3 text-center lg:hidden">
-              <Button
-                type="button"
-                size="sm"
-                className="w-full bg-brand font-semibold text-bg touch-manipulation"
-                aria-pressed={readingMobileTab === "questions"}
-                onClick={() => setReadingMobileTab("questions")}
-              >
-                {tg("goToQuestions")} →
-              </Button>
-            </div>
-          </div>
-        )}
-        {isPassageSplit && <ReadingSplitDivider value={readingSplit} onChange={setReadingSplit} containerRef={splitRef} />}
-        {taskContent ? <div ref={questionsRef} data-scroll-panel data-testid="reading-task-groups" className={cn(
-          "min-h-0 min-w-0 space-y-3 lg:block lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin",
-          tabbed && readingMobileTab === "passage" && "hidden",
-        )}>{taskContent}</div> : <div className={cn("min-h-0 min-w-0", isWritingSplit ? "flex flex-col lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pl-2 lg:pr-1 scrollbar-thin" : "space-y-4")}>
-        {hasGappedContent && (
-          <div className="overflow-x-auto rounded-field border border-border bg-surface p-3 sm:p-4">
-            {practice && (skill === "listening" || skill === "reading") && (
-              <details className="mb-3 text-sm">
-                <summary className="cursor-pointer text-xs font-medium text-fg-muted">{tg("practiceShowAnswers")}</summary>
-                <ul className="mt-2 space-y-1">
-                  {group.questions.map((q) => (
-                    <li key={q.id} className="flex flex-wrap items-baseline gap-2">
-                      <span className="font-semibold tabular-nums text-fg">{(q as { displayNumber?: number }).displayNumber ?? q.number}</span>
-                      <RevealAnswer attemptId={attemptId} questionId={q.id} initiallyRevealed={practice.revealed.has(q.id)} />
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            <GappedContent
-              contentHtml={group.contentHtml!}
-              questions={group.questions}
-              renderGap={({ number, question }) =>
-                question ? (
-                  <span id={`q-${question.id}`} className="mx-1 inline-flex max-w-full items-center gap-1 align-middle">
-                    <span className="grid size-6 shrink-0 place-items-center rounded-full bg-brand-subtle text-xs font-semibold text-brand-subtle-fg tabular-nums">
-                      {(question as { displayNumber?: number }).displayNumber ?? number}
-                    </span>
-                    <Input
-                      value={answers[question.id] ?? ""}
-                      onChange={(event) => onAnswer(question.id, event.target.value)}
-                      aria-label={tg("answerFor", { number: (question as { displayNumber?: number }).displayNumber ?? number })}
-                      className="inline-flex h-8 min-w-24 w-32 sm:w-40"
-                    />
-                  </span>
-                ) : (
-                  <span className="mx-1 inline-flex rounded bg-danger-bg px-2 py-1 text-xs text-danger" role="alert">
-                    Q{number}
-                  </span>
-                )
-              }
-            />
-          </div>
-        )}
-          <div
-            className={cn(
-              isWritingSplit ? "flex min-h-0 flex-1 flex-col" : "space-y-3",
-              "lg:block",
-              isWritingSplit && "lg:flex lg:h-full lg:min-h-0 lg:flex-col",
-              isPassageSplit && "lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin",
-              isMapSplit && "lg:pl-2 lg:pr-1",
-              tabbed ? (readingMobileTab === "questions" ? "block" : "hidden") : "block"
-            )}
-          >
-            {tabbed && (
-              <div className="mb-2 flex items-center justify-between border-b border-border/60 pb-2 lg:hidden">
-                <span className="text-xs font-medium text-fg-muted">{tg("questionCount", { count: (group?.questions || []).length })}</span>
-                <button
-                  type="button"
-                  aria-pressed={readingMobileTab === "passage"}
-                  onClick={() => setReadingMobileTab("passage")}
-                  className="text-xs font-semibold text-brand underline underline-offset-4 touch-manipulation"
-                >
-                  ← {tg("backToPassage")}
-                </button>
-              </div>
-            )}
-            <MatchingOptionBank options={matchingBank} />
-            {group.questions.filter((q) => !gapNumbers.has(q.number)).map((q) => (
-              <div key={q.id} id={`q-${q.id}`} data-q-row className={cn("scroll-mt-[var(--bw-sticky-offset,7rem)] [&:has([data-compact-question])]:-my-1.5 [&:has([data-compact-question])]:border-b [&:has([data-compact-question])]:border-border/60", isWritingSplit && "flex min-h-0 flex-1 flex-col")} {...(isWritingSplit ? { "data-testid": "writing-answer-panel" } : {})}>
-                <QuestionInput
-                  key={q.id}
-                  question={q}
-                  groupTitle={group.title ?? undefined}
-                  groupInstructions={group.instructions}
-                  attemptId={attemptId}
-                  value={answers[q.id] ?? ""}
-                  hasAudio={audioSet.has(q.id)}
-                  audioDurationMs={audioDurations?.[q.id]}
-                  timed={timed}
-                  sharedBank={matchingBank.length > 0}
-                  unavailableOptions={group.optionsReusable === false ? usedMatchingOptions(group.questions, answers, q.id) : []}
-                  onChange={(v) => onAnswer(q.id, v)}
-                  multilevelSkill={skill}
-                  isFlagged={flaggedQuestions?.has(q.id)}
-                  onToggleFlag={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-                  promptInTaskPanel={isWritingSplit}
-                />
-                {practice && (skill === "listening" || skill === "reading") && (
-                  <RevealAnswer attemptId={attemptId} questionId={q.id} initiallyRevealed={practice.revealed.has(q.id)} />
-                )}
-              </div>
-            ))}
-          </div>
-        </div>}
-      </div>
-      </div>
-    </Card>
-  );
-}
-
-export function EssayQuestionEditor({
-  q,
-  attemptId,
-  value,
-  onChange,
-  multilevelSkill,
-  groupTitle,
-  header,
-  promptInTaskPanel = false,
-}: {
-  promptInTaskPanel?: boolean;
-  q: MockQuestion;
-  attemptId: string;
-  value: string;
-  onChange: (v: string) => void;
-  multilevelSkill?: MockSkill;
-  groupTitle?: string;
-  header: React.ReactNode;
-}) {
-  const tx = useTranslations("mock.runnerUx");
-  // Spec §2.3: Task1 min 150, Task2 min 250 (soft — warning, no hard block).
-  const minWords = q.guidance?.wordMin ?? (q.type === "essay_task1" ? 150 : q.type === "essay_task2" ? 250 : (q.wordLimit ?? 0));
-
-  // A browser draft may be older than the server (for example after another tab
-  // saved or cleared an answer). Offer it explicitly rather than overwriting.
-  const draftKey = `bw_writing_draft_${attemptId}_${q.id}`;
-  const [dismissedDraftKey, setDismissedDraftKey] = React.useState<string | null>(null);
-  const subscribeDraft = React.useCallback((notify: () => void) => {
-    window.addEventListener("storage", notify);
-    return () => window.removeEventListener("storage", notify);
-  }, []);
-  const browserDraft = React.useSyncExternalStore(subscribeDraft, () => {
-    try {
-      return localStorage.getItem(draftKey);
-    } catch { return null; }
-  }, () => null);
-
-  const handleWritingChange = (text: string) => {
-    setDismissedDraftKey(draftKey);
-    onChange(text);
-    if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem(draftKey, text);
-        setLocalDraft(text);
-      } catch { setLocalDraft(null); }
-    }
-  };
-
-  const [writingMode, setWritingMode] = React.useState<"type" | "image">("type");
-  const [localDraft, setLocalDraft] = React.useState<string | null>(browserDraft);
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
-      {browserDraft !== null && browserDraft !== value && dismissedDraftKey !== draftKey && (
-        <details className="shrink-0 rounded-xl border border-warning-border bg-warning-bg p-3 text-sm text-fg">
-          <summary className="cursor-pointer font-semibold">{tx("writingDraftFound")}</summary>
-          <p className="mt-2 text-fg-muted">{tx("writingDraftExplanation")}</p>
-          <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface p-2 font-sans">{browserDraft.trim() ? browserDraft : tx("writingDraftEmpty")}</pre>
-          <Button type="button" variant="outline" className="mt-2 min-h-[44px]" onClick={() => handleWritingChange(browserDraft)}>{tx("writingDraftRestore")}</Button>
-        </details>
-      )}
-      {q.guidance && multilevelSkill === "writing" ? (
-        <div className="shrink-0 space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {multilevelTaskName(q.guidance, `Task ${q.number}`) === groupTitle
-              ? <span />
-              : <p className="font-semibold text-fg">{multilevelTaskName(q.guidance, `Task ${q.number}`)}</p>}
-            <MultilevelTaskMeta question={q} />
-          </div>
-          <p className={cn("whitespace-pre-line text-sm text-fg", promptInTaskPanel && "lg:hidden")}>{q.prompt}</p>
-        </div>
-      ) : <div className="shrink-0">{header}</div>}
-
-      {/* Writing input mode switcher: typing vs handwritten paper upload */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 rounded-control border border-border bg-bg-subtle p-1" role="group" aria-label={tx("writingModeLabel")}>
-          <button
-            type="button"
-            aria-pressed={writingMode === "type"}
-            onClick={() => setWritingMode("type")}
-            className={cn(
-              "flex min-h-8 items-center gap-1.5 rounded-field px-2.5 text-sm font-medium transition-colors duration-fast",
-              writingMode === "type"
-                ? "bg-surface text-fg shadow-e1"
-                : "text-fg-muted hover:text-fg"
-            )}
-          >
-            <Keyboard className="size-3.5" aria-hidden /> {tx("writingModeType")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={writingMode === "image"}
-            onClick={() => setWritingMode("image")}
-            className={cn(
-              "flex min-h-8 items-center gap-1.5 rounded-field px-2.5 text-sm font-medium transition-colors duration-fast",
-              writingMode === "image"
-                ? "bg-surface text-fg shadow-e1"
-                : "text-fg-muted hover:text-fg"
-            )}
-          >
-            <Camera className="size-3.5" aria-hidden /> {tx("writingModeOcr")}
-          </button>
-        </div>
-        {value.trim() && localDraft === value && (
-          <span className="flex items-center gap-1 text-sm font-medium text-brand-subtle-fg">
-            <CheckCircle2 className="size-3" aria-hidden /> {tx("writingDraftKept")}
-          </span>
-        )}
-      </div>
-
-      {writingMode === "image" ? (
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
-          <WritingImageOcr
-            attemptId={attemptId}
-            questionId={q.id}
-            currentText={value}
-            onExtractedText={(ocrText, mode) => {
-              const nextText =
-                mode === "append" && value.trim()
-                  ? `${value.trim()}\n\n${ocrText}`
-                  : ocrText;
-              handleWritingChange(nextText);
-            }}
-          />
-          {value.trim() && (
-            <div className="space-y-1.5 rounded-xl border border-brand/20 bg-brand-subtle/20 p-3">
-              <div className="flex items-center justify-between text-xs font-semibold text-brand">
-                <span>{tx("ocrEditTitle")}</span>
-                <span className="tabular-nums">{tx("wordCount", { count: countWords(value) })}</span>
-              </div>
-              <Textarea
-                value={value}
-                onChange={(e) => handleWritingChange(e.target.value)}
-                className="min-h-36 resize-y font-sans text-base leading-relaxed"
-                placeholder={tx("ocrPlaceholder")}
-                spellCheck={false}
-                autoCorrect="off"
-                autoCapitalize="off"
-                {...{ [WRITING_AREA_ATTRIBUTE]: "" }}
-              />
-            </div>
-          )}
-        </div>
-      ) : (
-        <>
-          <Textarea
-            value={value}
-            onChange={(e) => handleWritingChange(e.target.value)}
-            className="min-h-60 flex-1 resize-y font-sans text-base leading-relaxed touch-manipulation focus-visible:border-brand sm:text-[16px] lg:min-h-[12rem] lg:resize-none"
-            aria-label={tx("writingResponseLabel", { number: q.displayNumber ?? q.number })}
-            placeholder={tx("writingPlaceholder")}
-            spellCheck={false}
-            autoCorrect="off"
-            autoCapitalize="off"
-            autoComplete="off"
-            {...{ [WRITING_AREA_ATTRIBUTE]: "" }}
-          />
-          <div className="shrink-0 pt-0.5 text-xs">
-            <WritingResponseGuide value={value} minimum={minWords} maximum={q.guidance?.wordMax} taskKey={`${attemptId}:${q.id}`} suggestedMinutes={suggestedWritingMinutes(q.type)} />
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-function QuestionInput({
-  question: q,
-  attemptId,
-  value,
-  hasAudio,
-  audioDurationMs,
-  timed,
-  onChange,
-  unavailableOptions,
-  sharedBank,
-  multilevelSkill,
-  groupTitle,
-  isFlagged,
-  onToggleFlag,
-  promptInTaskPanel = false,
-  groupInstructions,
-}: {
-  /** Writing split view: on wide screens the prompt is shown in the task column, not again above the answer. */
-  promptInTaskPanel?: boolean;
-  groupInstructions?: string | null;
-  question: MockQuestion;
-  attemptId: string;
-  value: string;
-  hasAudio: boolean;
-  audioDurationMs?: number;
-  timed: boolean;
-  onChange: (v: string) => void;
-  unavailableOptions?: string[];
-  sharedBank?: boolean;
-  multilevelSkill?: MockSkill;
-  groupTitle?: string;
-  isFlagged?: boolean;
-  onToggleFlag?: () => void;
-}) {
-  const tx = useTranslations("mock.runnerUx");
-
-  // Flag sits beside the question number: one tap target (44 px on phones), state in aria-pressed.
-  const flagButton = onToggleFlag ? (
-    <button
-      type="button"
-      onClick={onToggleFlag}
-      aria-pressed={!!isFlagged}
-      aria-label={isFlagged ? tx("unflagTitle") : tx("flagActionTitle")}
-      title={isFlagged ? tx("unflagTitle") : tx("flagActionTitle")}
-      data-question-flag
-      className={cn(
-        "-my-1.5 -mr-1.5 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-control px-2 text-sm font-medium transition-colors duration-fast md:min-h-9 md:min-w-9",
-        isFlagged ? "bg-warning-bg text-warning" : "text-fg-subtle hover:bg-surface-hover hover:text-fg",
-      )}
-    >
-      <Flag className={cn("size-4", isFlagged && "fill-current")} aria-hidden />
-      <span className="hidden lg:inline">{isFlagged ? tx("flaggedShort") : tx("flagAction")}</span>
-    </button>
-  ) : null;
-
-  const ts = useTranslations("mock.stepper");
-  const writingTaskHeading = ESSAY.has(q.type)
-    ? ts("taskN", { n: q.type === "essay_task2" ? 2 : q.displayNumber ?? q.number })
-    : null;
-
-  const header = (
-    <div className="flex items-start gap-2.5">
-      <span className="grid size-7 shrink-0 place-items-center rounded-field border border-border-strong bg-bg-subtle text-sm font-bold text-fg tabular-nums">
-        {q.displayNumber ?? q.number}
-      </span>
-      <p className={cn("min-w-0 flex-1 whitespace-pre-line pt-0.5 text-base leading-relaxed text-fg", promptInTaskPanel && "lg:hidden")}>{q.prompt}</p>
-      {promptInTaskPanel && (
-        <span className="hidden min-w-0 flex-1 items-center gap-2 pt-0.5 text-sm font-semibold text-fg lg:flex">
-          <span className="truncate">{writingTaskHeading ?? groupTitle}</span>
-        </span>
-      )}
-      {flagButton}
-    </div>
-  );
-
-  if (q.type === "speaking_task") {
-    return (
-      <div className="space-y-3" data-testid="speaking-workspace">
-        <div className="max-h-[38dvh] overflow-y-auto rounded-card border border-border bg-surface p-3.5 sm:p-4 scrollbar-thin" data-testid="speaking-cue-card">
-          {header}
-        </div>
-        <div className="shrink-0" data-testid="speaking-controls">
-          {q.guidance ? <MultilevelRecorder attemptId={attemptId} questionId={q.id} timed={timed} initialHasAudio={hasAudio} initialAudioDurationMs={audioDurationMs} responseSeconds={q.guidance.responseSeconds} prompt={q.prompt}
-            startPhase={() => api.post<MediaPhase>(`/mock/attempts/${attemptId}/speaking/${q.id}/start`)}
-            upload={async (blob) => { const form = new FormData(); form.append('audio', blob, recordingFileName(blob)); return api.post(`/mock/attempts/${attemptId}/speaking/${q.id}`, form); }}
-          /> : <SpeakingRecorder attemptId={attemptId} questionId={q.id} initialHasAudio={hasAudio} prompt={q.prompt} />}
-        </div>
-      </div>
-    );
-  }
-
-  if (ESSAY.has(q.type)) {
-    return (
-      <EssayQuestionEditor
-        q={q}
-        attemptId={attemptId}
-        value={value}
-        onChange={onChange}
-        multilevelSkill={multilevelSkill}
-        groupTitle={groupTitle}
-        header={header}
-        promptInTaskPanel={promptInTaskPanel}
-      />
-    );
-  }
-
-  const canAnnotateObjective = multilevelSkill === "listening" || multilevelSkill === "reading";
-  const questionLoc = `${groupTitle ? `${groupTitle} · ` : ""}Q${q.displayNumber ?? q.number}`;
-
-  return (
-    <div className="space-y-2">
-      <ObjectiveQuestionInput
-        question={q}
-        value={value}
-        onChange={onChange}
-        unavailableOptions={unavailableOptions}
-        sharedBank={sharedBank}
-        headerAction={flagButton}
-        // Reading and Listening question prompts and option labels can be highlighted and annotated (kept with the attempt).
-        renderPrompt={canAnnotateObjective ? (text, part) => (
-          <CbtAnnotatedText
-            inline={part !== undefined}
-            text={text}
-            storageKey={`${attemptId}.${q.id}.prompt${part && part !== "a" ? `.${part}` : ""}`}
-            skill={multilevelSkill}
-            locationLabel={questionLoc}
-            questionId={q.id}
-          />
-        ) : undefined}
-        renderOption={canAnnotateObjective ? (optionText, optIdx) => (
-          <CbtAnnotatedText
-            inline
-            text={optionText}
-            storageKey={`${attemptId}.${q.id}.opt${optIdx}`}
-            skill={multilevelSkill}
-            locationLabel={questionLoc}
-            questionId={q.id}
-          />
-        ) : undefined}
-        compact={canAnnotateObjective}
-        groupInstructions={groupInstructions}
-      />
-    </div>
-  );
-}
-

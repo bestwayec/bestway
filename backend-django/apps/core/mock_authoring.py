@@ -25,7 +25,9 @@ from common.api.exceptions import ContractAPIException
 from . import item_metadata, review_evidence
 from .auth_service import audit
 from .mock_rules import (
+    MAP_INPUT_MODES,
     QUESTION_TYPES,
+    normalized_map_input_mode,
     objective_group_issues,
     objective_question_issues,
 )
@@ -165,6 +167,56 @@ def _assert_question(question: dict, is_auto: bool, *, complete: bool = True) ->
         raise ContractAPIException("VALIDATION_ERROR", "; ".join(issues), 400)
 
 
+def _group_questions_as_dicts(group: MockQuestionGroup, *, exclude_id: str | None = None) -> list[dict]:
+    rows = []
+    for item in MockQuestion.objects.filter(group_id=group.id).order_by("sort_order", "number"):
+        if exclude_id and item.id == exclude_id:
+            continue
+        rows.append({
+            "id": item.id,
+            "number": item.number,
+            "type": item.type,
+            "prompt": item.prompt,
+            "options": item.options or [],
+            "correctAnswers": item.correct_answers or [],
+            "acceptedVariants": item.accepted_variants or [],
+            "wordLimit": item.word_limit,
+            "answerRule": item.answer_rule,
+        })
+    return rows
+
+
+def _assert_group_map_consistency(
+    group: MockQuestionGroup,
+    questions: list[dict],
+    is_auto: bool,
+    *,
+    input_mode=None,
+    content_layout=None,
+    options_reusable=None,
+) -> None:
+    if input_mode is not None and input_mode not in MAP_INPUT_MODES:
+        raise ContractAPIException("VALIDATION_ERROR", "map inputMode must be letter_select or word_input", 400)
+    layout = content_layout if content_layout is not None else group.content_layout
+    is_map = layout in {"map", "diagram"} or any(q.get("type") == "map_labelling" for q in questions)
+    if not is_map and input_mode is None:
+        return
+    issues = objective_group_issues(
+        {
+            "contentLayout": layout,
+            "inputMode": input_mode,
+            "optionsReusable": options_reusable if options_reusable is not None else group.options_reusable,
+            "imageKey": group.image_key,
+            "questions": questions,
+        },
+        is_auto,
+        require_media=False,
+        complete=False,
+    )
+    if issues:
+        raise ContractAPIException("VALIDATION_ERROR", "; ".join(issues), 400)
+
+
 def _resolve_points(exam_type: str, is_auto: bool, value, prefix: str = "") -> int:
     if exam_type in {"ielts_academic", "ielts_general"} and not is_auto:
         if value is not None and value != IELTS_MANUAL_POINTS:
@@ -259,7 +311,9 @@ def group_payload(group: MockQuestionGroup, *, questions=None) -> dict:
         "title": group.title, "instructions": group.instructions,
         "passageText": group.passage_text, "contentHtml": group.content_html,
         "audioScript": group.audio_script, "contentLayout": group.content_layout,
-        "optionsReusable": group.options_reusable, "audioKey": group.audio_key,
+        "optionsReusable": group.options_reusable,
+        "inputMode": normalized_map_input_mode(group, questions),
+        "audioKey": group.audio_key,
         "imageKey": group.image_key, "maxScore": group.max_score,
         "stimulusRef": group.stimulus_ref, "partNumber": group.part_number,
         "audioPlayLimit": group.audio_play_limit,
@@ -658,6 +712,12 @@ def add_questions(actor, group_id: str, data: dict):
         raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
     for row in rows: _assert_question(row, group.section.skill in AUTO_SKILLS)
     def write(exam):
+        _assert_group_map_consistency(
+            group,
+            [*_group_questions_as_dicts(group), *rows],
+            group.section.skill in AUTO_SKILLS,
+            input_mode=data.get("inputMode"),
+        )
         _assert_numbers(exam, group.section.skill, rows)
         base = MockQuestion.objects.filter(group_id=group.id).count()
         created = []
@@ -719,7 +779,14 @@ def update_question(actor, question_id: str, data: dict):
     group, exam, skill = question.group, question.group.section.exam, question.group.section.skill
     merged = {"number": data.get("number", question.number), "sortOrder": data.get("sortOrder", question.sort_order), "type": data.get("type", question.type), "prompt": data.get("prompt", question.prompt), "options": data.get("options", question.options), "correctAnswers": data.get("correctAnswers", question.correct_answers), "acceptedVariants": data.get("acceptedVariants", question.accepted_variants), "wordLimit": data.get("wordLimit", question.word_limit), "answerRule": data.get("answerRule", question.answer_rule), "points": data.get("points", question.points), "cefrLevel": data.get("cefrLevel", question.cefr_level), "skillTags": data.get("skillTags", question.skill_tags)}
     merged.update({key: data[key] for key in ("evidenceText", "audioStartSec") if key in data})
+    _assert_question(merged, skill in AUTO_SKILLS, complete=False)
     def write(locked):
+        _assert_group_map_consistency(
+            group,
+            [*_group_questions_as_dicts(group, exclude_id=question.id), merged],
+            skill in AUTO_SKILLS,
+            input_mode=data.get("inputMode"),
+        )
         _assert_numbers(locked, skill, [merged], excluding_group=group.id)
         same_group = MockQuestion.objects.filter(group_id=group.id, number=merged["number"]).exclude(id=question.id).exists()
         if same_group:
@@ -759,6 +826,14 @@ def save_group_content(actor, group_id: str, data: dict):
         if any(question_id not in kept and question_id not in deleted for question_id in current):
             raise ContractAPIException("MOCK_CONTENT_CONFLICT", "Blokka yangi savollar qo‘shilgan. Saqlashdan oldin qayta yuklang", 409)
         for row in incoming: _assert_question(row, group.section.skill in AUTO_SKILLS, complete=False)
+        _assert_group_map_consistency(
+            group,
+            incoming,
+            group.section.skill in AUTO_SKILLS,
+            input_mode=data.get("inputMode"),
+            content_layout=data.get("contentLayout"),
+            options_reusable=data.get("optionsReusable"),
+        )
         _assert_numbers(exam, group.section.skill, incoming, excluding_group=group.id)
         values = _group_payload(data)
         for key, value in values.items(): setattr(group, key, value)

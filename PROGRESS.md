@@ -7,6 +7,59 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 61-BLOK: PR #237 CI Xatolarini Tuzatish (`CI / django` & `CI / frontend`, branch `feat/cd-ielts-exam-ui`)
+- **Django CI (`mock_catalog.py`, `mock_rules.py`, `mock_submissions.py`)**:
+  - `mock_catalog.py` da `shape_exam()` ichida `normalized_map_input_mode` importi yo'qligi sababli kelib chiqqan `NameError` tuzatildi.
+  - `mock_rules.py` da `normalized_map_input_mode()` va `objective_group_issues()` xarita (`map`/`diagram`) tekshiruvlari `contentLayout: "document"` bo'lgan aralash guruhlarda (masalan, `listening-part-2` Q11–15 `map_labelling` + Q16–20 `multiple_choice`) faqat `map_labelling` savollari bilan cheklandi.
+  - `mock_submissions.py` da `saved_result()` `attempt.exam` mavjud bo'lmagan test stublarida (`SimpleNamespace`) `AttributeError` bermasligi uchun `_exam_type(attempt)` yordamchisi qo'shildi.
+- **Frontend CI (`objective-question-input.tsx`)**:
+  - `compact` rejimda `"Answer selected on this device"` matnini yashirgan holda radio tugmalar uchun `Clear` tugmasi qayta tiklandi (`objective-question-input.spec.ts` 3/3 PASS, `exam-response-progress.spec.ts` 10/10 PASS, `npx tsc --noEmit` 0 xato).
+
+### 60-BLOK: CD-IELTS Exam UI — 5-bosqich: IELTS Band vs Multilevel CEFR Ajratish, Natija Mavzusi Saqlanishi & Yakuniy Tekshiruv (branch `feat/cd-ielts-exam-ui`)
+- **4-bosqich smoke tekshiruvi**: `cbt-annotated-text.spec.ts` (3/3) va `mock-runner-timer.spec.ts` (5/5) = 8/8 PASS.
+- **IELTS Band (`0.0–9.0`) vs Multilevel (`CEFR`) ajratish (`mock_scoring.py`, `mock_attempts.py`, `mock_submissions.py`)**:
+  - Rasmiy IELTS Listening / Academic Reading / General Training Reading jadvallari hamda `.25 -> .5` / `.75 -> keyingi butun` overall yaxlitlash tekshirildi.
+  - API javoblariga `gradingSystem` (`"ielts"` vs `"multilevel"`), bo'limlarda `bandScore`, `correct`, `total` maydonlari qo'shildi (`mock_attempts.detail()` dagi Phase 3 `normalized_map_input_mode` yetishmagan importi tuzatildi).
+  - IELTS urinish javoblarida (`summary`, `detail`, `saved_result`, `submit`) `cefrLevel=None` qaytariladi (Multilevel uchun `cefrLevel` to'liq saqlanadi).
+- **Natija ekrani UI va High-Contrast mavzu saqlanishi (`mock-result-view.tsx`, `ielts-result-breakdown.tsx`, `en.json`, `uz.json`, `types.ts`, `mock-runner.tsx`)**:
+  - IELTS bo'lim mashqida va to'liq mockda **IELTS Band Score** (`Band 4.0`, `10/40 correct`) ko'rsatiladi; `"The overall score and CEFR level appear after a full exam"` hamda CEFR nishonlari IELTS dan butunlay olib tashlandi (faqat Multilevel'da ko'rsatiladi).
+  - `MockResultView` faol `bw_exam_settings` (`exam-theme-yellow-on-black`, `exam-theme-black-on-cream`, matn o'lchami) ni `Finish` dan keyin ham saqlab qoladi va chop etishda toza qoladi.
+  - Full-mock `Listening -> Reading -> Writing` o'tishida `goNextSection` ortiqcha part indeksi, fokus holati va listening review flaglarini tozalaydi.
+- **Tekshiruv**: `tests.test_ielts_band_and_result_separation` (4/4 PASS), `mock-result-view.spec.ts` (23/23 PASS), `ielts-result-phase5.spec.ts` (3/3 PASS), `npx tsc --noEmit` (0 xato).
+
+### 59-BLOK: CD-IELTS Exam UI — 4-bosqich: Reading Split-Pane, Matching, Headings, MCQ & TFNG Renderlari (branch `feat/cd-ielts-exam-ui`)
+- **Polimorf Reading & Choice renderlari (`frontend/src/components/mock/groups/`)**:
+  - `group-adapter.ts` & `QuestionGroupDispatcher.tsx`: `matching`, `matching_headings`, `multiple_choice`, `multi_select`, `true_false_notgiven`, `yes_no_notgiven` turlari yangi ixcham renderlarga yo'naltirildi; `stripRedundantPassageTitle`, `parseMcqOptionBadge`, `parseMatchingHeadingOption`, `parseSharedOptionEntry`, `resolveMultiSelectCount` qo'shildi.
+  - `MatchingSharedOptionsGroup.tsx`: umumiy `Options Box` guruh boshida **1 marta** chiqariladi; har bir savolda ixcham `A–G` harf tugmalari (`optionsReusable === false` da ishlatilgan harflar xiralashtiriladi).
+  - `MatchingHeadingsGroup.tsx`: `List of Headings` ochiq paneli drag-and-drop va click-to-assign (har ikkala yo'nalishda) hamda slot ichidagi `×` tozalash tugmasi bilan joriy qilindi; eski `<select>` kartalar va ortiqcha bannerlar olib tashlandi.
+  - `McqGroup.tsx` & `TfngGroup.tsx`: `A/B/C/D` harf belgilari, `multi_select` (`Choose TWO/THREE`) maksimal tanlov chegarasi, ixcham `TRUE | FALSE | NOT GIVEN` va `YES | NO | NOT GIVEN` segmentli tugmalari joriy qilindi.
+- **Reading Split-Pane sayqallash & `mock-runner.tsx` qisqartirish (`2579 -> 1780` qator, `-799` qator)**:
+  - `cbt-annotated-text.tsx`: Reading matnlarida `A`, `B`, `C` abzats belgilari ofsetlarga ta'sir qilmasdan ajratib ko'rsatildi (`highlightParagraphMarkers`).
+  - `mock-runner.tsx` & `exam-group-block.tsx`: `GroupBlock`, `EssayQuestionEditor`, `QuestionInput` alohida `exam-group-block.tsx` ga chiqarildi; quyi savol guruhlarida takroriy passage sarlavhalari tozalandi; `objective-question-input.tsx` kompakt holatida `"Answer selected on this device"` yozuvi olib tashlandi.
+- **Tekshiruv**: `npx tsc --noEmit` (0 xato); `question-groups.spec.ts` (9/9) va `phase4-groups.spec.ts` (7/7) = 16/16 PASS.
+
+### 58-BLOK: CD-IELTS Exam UI — 3-bosqich: Regressiya tuzatishi, `mock-runner.tsx` modulizatsiyasi & Django xarita validatsiyasi (branch `feat/cd-ielts-exam-ui`)
+- **2-bosqich regressiya tuzatishi (`theme-provider.tsx`, `mock-runner.tsx`)**: `ThemeProvider`siz test/headless muhitda `useTheme()` har renderda yangi obyekt qaytargani sababli `MockRunner`dagi `useEffect` cheksiz render siklini keltirib chiqarayotgan xato bartaraf etildi (`FALLBACK_THEME` barqarorlashtirildi va `setExamSettings` tenglik tekshiruvi qo'shildi). 4 ta Listening/Timer testi: 15/15 PASS.
+- **`mock-runner.tsx` qisqartirildi (`2642 -> 2579` qator, `-63` qator)** va `frontend/src/components/mock/groups/` arxitekturasi joriy qilindi:
+  - `group-adapter.ts`: `groupQuestionsForIelts` va `resolveGroupRendererType` (eski `items`/tekis `MockQuestion[]` va zamonaviy `MockGroup` yozuvlari uchun orqaga moslashuvchi adapter, Phase 4 Reading turlari izolyatsiyalangan).
+  - `QuestionGroupDispatcher.tsx` & `CompletionShared.tsx`: Listening/Visual bloklarni polimorf router orqali yo'naltirish va umumiy gapped/prompt komponentlari.
+  - `FormTableCompletionGroup.tsx` & `NoteSummaryCompletionGroup.tsx`: Guruh darajasida yagona so'z cheklovi (har bir input ostida takrorlanmaydi), deklarativ highlight saqlanadi.
+  - `MapDiagramLabelGroup.tsx`: Chap yopishqoq `object-contain` (`uncropped`) + `Enlarge` zoom modali (`G` kabi pastki belgilar qirqilmaydi), rasmsiz guruhlar uchun ogohlantirish, o'ngda `letter_select` (so'z cheklovisiz kompakt harf tugmalari) va `word_input` (guruh sarlavhasida so'z cheklovi + matn kiritish) qat'iy ajratildi.
+- **Django validatsiya va `inputMode` normallashtirish (`mock_rules.py`, `mock_import_validate.py`, `mock_authoring.py`, `mock_catalog.py`, `mock_attempts.py`, `cd_exam_views.py`)**: `map`/`diagram`/`map_labelling` guruhlari uchun rasm majburiyligi, `letter_select` vs `word_input` hamda `wordLimit`/`answerRule`/`options` mosligi (aralash rejimlar rad etiladi) joriy qilindi va API javoblariga orqaga moslashuvchan `inputMode` qo'shildi.
+- **Tekshiruv**: `npx tsc --noEmit` (0 xato); `question-groups.spec.ts` (9/9), `mock-runner-timer.spec.ts` (5/5), `listening-engine` + `listening-scheduled` + `mock-runner-timer` + `mock-runner-late-exam` (15/15); Django `tests.test_mock_rules` (14/14).
+
+### 57-BLOK: CD-IELTS Exam UI — 2-bosqich: React-Safe Gapped Highlights, CD-IELTS Listening Audio State Machine & Compact Practice Bar (branch `feat/cd-ielts-exam-ui`)
+- **React-Safe `GappedContent` Highlighting (`frontend/src/components/mock/gapped-content.tsx`)**: Qo'lda `TreeWalker` orqali `<mark>` o'rash o'rniga `html-react-parser` ichida matn tugunlarini `[start, end)` ofsetlar bo'yicha deklarativ React `<mark>` elementlariga bo'lish joriy qilindi (`data-inline-slot="true"` inputlar yonida yozilganda `removeChild` / DOM moslashuv xatolari butunlay yo'qotildi).
+- **CD-IELTS Listening Audio & Timer State Machine (`frontend/src/lib/listening-exam-machine.ts`, `listening-engine.tsx`, `mock-runner.tsx`, `cbt-section-stepper.tsx`)**: Har bir qismdagi alohida `Play audio (once only)` tugmalari o'rniga yagona uzluksiz CD-IELTS oqimi (`IDLE -> PART_1 -> PART_2 -> PART_3 -> PART_4 -> FINAL_REVIEW (2:00) -> READY_TO_SUBMIT`) joriy qilindi; `IDLE` holatida umumiy taymer qulflanadi, qismlar avtomatik almashadi, sahifa yangilanganda saqlangan vaqt/server jadvali bo'yicha tiklanadi, exam rejimida pauza/seek/rewind berilmaydi (faqat ovoz balandligi).
+- **Compact Practice Audio Bar & Non-Overlapping Audioscript (`listening-engine.tsx`, `mock-runner.tsx`)**: Practice rejimida ijro, `-10s`, `+10s`, tezlik, ovoz va `Audioscript` tugmalari bitta ixcham yopishqoq qatorga (~48–52px) birlashtirildi; `Audioscript` yon split-panel (`practice-audioscript-pane`) ko'rinishida savollar ustiga chiqmaydigan qilib chiqarildi.
+- **Tekshiruv**: `npx tsc --noEmit` (0 xato); `gapped-content.spec.ts` (4/4), `listening-exam-machine.spec.ts` (6/6).
+
+### 56-BLOK: CD-IELTS Exam UI — 1-bosqich: Word-Snap Highlight Engine, Theme Tokens & Synced Navigator (branch `feat/cd-ielts-exam-ui`)
+- **Word-Boundary Highlight Engine (`frontend/src/lib/highlight-engine.ts`)**: `Intl.Segmenter` (Unicode regex zaxirasi bilan) yordamida yarim kesilgan so'z tanlovlari (`Co[mplete]`, `reg[arded as a probl]em`) to'liq so'z chegaralariga tekislandi; double-click oxiridagi bo'sh joy tozalanadi. `TreeWalker` matn tugunlari orqali teglararo (`<strong>`, `<em>`, `<td>`) xavfsiz belgilash joriy qilindi (`surroundContents` olib tashlandi) va nisbiy matn ofsetlari har bir bo'lim/passaj bo'yicha (`CbtAnnotatedText`, `GappedContent`, `CdExamView`) alohida saqlanadi.
+- **Yagona mavzu va High-Contrast tokenlari (`globals.css`, `exam-settings.ts`, `theme-provider.tsx`)**: Listening/Reading dagi nomuvofiq highlight uslublari birxillashtirildi; Black/Yellow High Contrast rejimida belgilangan matn `#FACC15` fon va `#000000` matn (`text-decoration: none`) bilan berildi; tanlangan mavzu barcha imtihon yo'nalishlari bo'yicha `localStorage` + hodisalar orqali saqlanadi.
+- **Imtihon sarlavhasi va navigator sinxronizatsiyasi (`mock-runner.tsx`, `cbt-section-stepper.tsx`, `en.json`, `uz.json`)**: `No pending edits` yozuvi ixcham sinxronlash indikatori (ikonka + `Saved` / `Saving...` / `Offline`) bilan almashtirildi; pastki savol navigatori faol belgisi `onFocusCapture` va `IntersectionObserver` orqali ko'rinib turgan savol bilan sinxronlandi.
+- **Tekshiruv**: `npx tsc --noEmit` (0 xato); `highlight-engine.spec.ts` (5/5), `cbt2-phase2.spec.ts` (5/5), `cbt-annotated-text.spec.ts` (3/3), `runner-status-chips.spec.ts` (4/4), `exam-settings.spec.ts` (5/5), `gapped-content.spec.ts` (3/3).
+
 ### 55-BLOK: Exam Builder 2.0 — JSON import/eksport, 18 ta ishlaydigan shablon, CEFR Multilevel (2026-11-22) — branch `claude/blissful-planck-wa3s0n`
 - **Tasdiqlangan xatolar tuzatildi**: Import oynasidagi 12 shablondan 3 tasi (Full CBT, Writing, Speaking) server importeri tomonidan rad etilardi; "Multi-Level Full CBT" aslida IELTS Listening/Reading (88 savol) edi — platformaning `UZBMB_MULTILEVEL_EN_2026_V2` blueprintiga ko'ra qayta qurildi (35 + 35 + 3 vazifa + 4 qism); to'liq 4 ko'nikmali IELTS paketi savol raqamlari ko'nikmalar bo'yicha qayta boshlangani uchun hech qachon import bo'lmasdi; bir nechta task-guruhli Reading full mock readiness'dan o'tmasdi.
 - **Yangi**: `GET /mock/exams/<id>/export[?skill=]` (faqat egasi/admin, kalitlar bor; talaba 403) va ro'yxat/muharrirdagi "Export JSON"; import → eksport → qayta import 18 shablonning har biri uchun aynan bir xil (pytest, PostgreSQL). Ixtiyoriy maydonlar: `cefrLevel`, `skillTags`, `evidenceText`, `audioStartSec`, guruh `maxScore`/`stimulusRef`. Migratsiya yo'q.
@@ -411,6 +464,8 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 - **Holat**: PR #184 merge qilindi (91ffbec), CI yashil. 2026-11-15 prod'ga deploy qilindi: `buildCommit` 91ffbec, bestwayec.uz va api 200, core.0010 migratsiyasi qo'llandi, deploydan keyin 5xx yo'q. Deploy 0b6073a dan keyingi barcha PR'larni (#103–#184) chiqardi.
 
 ## Keyingi qadamlar
+- `feat/cd-ielts-exam-ui` branch'ini GitHub'ga push qilib PR ochish (`git push -u origin feat/cd-ielts-exam-ui`) — GitHub Actions CI da to'liq `npm run build` va to'liq test suite'larni ishga tushirish.
+- Production bazadagi Part 2 map/diagram rasmi ("Condenser" vs Greenfield Park audio mismatch) ma'lumotini admin panel / media storage orqali tekshirish (lokal seed fayllarda uchramadi).
 - Record Mock: prod'da faqat 8 s placeholder WAV bor — haqiqiy Listening audio `media/exams/record_mock_1/` ga qo'yilmaguncha imtihon nashr qilinmaydi.
 - Birinchi haqiqiy guruh imtihonidan keyin `SubmissionHandoff` jadvalida `done_at IS NULL` qatorlar qolmaganini tekshirish.
 
@@ -471,8 +526,12 @@ Muhim: `mock-result-view.tsx` main'da `\r\r\n` qator oxirlari bilan buzilgan edi
 6. **U1–U6**: qavsli tugma matni, i18n (uz/en), bir qatordagi teng balandlikdagi track kartalari, umumiy `LoadErrorPanel`, quiz skeletonlari, video kartalar tekislandi.
 
 ## Jarayonda
+- CD-IELTS Exam UI 5 bosqichli yangilanishi (`feat/cd-ielts-exam-ui`): barcha 1–5-bosqichlar yakunlandi, GitHub'ga push va PR ga tayyor.
 - OpenRouter kalitini serverda almashtirish: skript tayyor (`~/set-openrouter-key.sh`), foydalanuvchi kalitni yashirin promptga kiritishi kerak.
 - `ru` locale mavjud emas (faqat uz/en) — to'liq tarjima alohida ish.
+
+## Muhim qarorlar
+- Highlight mexanizmi `Intl.Segmenter` va `TreeWalker` asosida `frontend/src/lib/highlight-engine.ts` ga markazlashtirildi; eski `surroundContents` va `innerHTML` saqlash usullari olib tashlandi.
 
 
 ### 17-BLOK: CI/CD tiklash — deploy rollback, CI concurrency (PR #98)

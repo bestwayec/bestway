@@ -10,6 +10,7 @@ from rest_framework.permissions import AllowAny
 from .models import Exam, Section, QuestionGroup, Question, AnswerKey
 from apps.legacy_schema.models import MockExam, MockSection, MockQuestionGroup, MockQuestion
 from . import mock_catalog
+from .mock_rules import normalized_map_input_mode
 
 
 def _without_answer_metadata(value):
@@ -196,6 +197,8 @@ def _serialize_cd_exam(exam: Exam) -> JsonResponse:
                 "passageText": grp.passage_html or "",
                 "passageHtml": grp.passage_html or "",
                 "contentHtml": grp.passage_html or "",
+                "contentLayout": getattr(grp, "content_layout", None),
+                "inputMode": normalized_map_input_mode(grp, q_list),
                 "audioUrl": grp.audio_url or "",
                 "imageUrl": grp.media_image or "",
                 "strictAudio": sec.section_type == "listening",
@@ -305,6 +308,8 @@ def _serialize_legacy_mock_exam(legacy: MockExam) -> JsonResponse:
                 "instructions": grp.get("instructions") or "",
                 "passageText": grp.get("passageText") or grp.get("contentHtml") or "",
                 "contentHtml": grp.get("contentHtml") or grp.get("passageText") or "",
+                "contentLayout": grp.get("contentLayout"),
+                "inputMode": grp.get("inputMode") or normalized_map_input_mode(grp, q_list),
                 "audioUrl": audio_url or "",
                 "imageUrl": img_url or "",
                 "strictAudio": sec.get("skill") == "listening",
