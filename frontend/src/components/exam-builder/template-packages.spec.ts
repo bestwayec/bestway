@@ -28,7 +28,7 @@ describe("exam import template fixtures", () => {
       writeFileSync(path, text);
     }
     expect(existsSync(path), `missing fixture ${path}`).toBe(true);
-    expect(readFileSync(path, "utf8")).toBe(text);
+    expect(readFileSync(path, "utf8").replace(/\r\n/g, "\n")).toBe(text);
   });
 
   it("declares the exam type each package really uses", () => {
@@ -36,7 +36,20 @@ describe("exam import template fixtures", () => {
       const pkg = createExamImportTemplate(option.id, FIXED_NOW) as Pkg;
       expect(pkg.exam.type).toBe(option.examType);
       expect(pkg.reviewIssues.length).toBeGreaterThan(0); // never publication-ready
-      if (option.skill === "full") {
+      if (option.family === "sat") {
+        if (option.skill === "full") {
+          expect(pkg.profile).toBe("full_mock");
+          expect(pkg.exam.sections.map((s) => s.skill)).toEqual([
+            "rw_module_1",
+            "rw_module_2",
+            "math_module_1",
+            "math_module_2",
+          ]);
+        } else {
+          expect(pkg.profile).toBe("practice");
+          expect(pkg.exam.sections).toHaveLength(1);
+        }
+      } else if (option.skill === "full") {
         expect(pkg.profile).toBe("full_mock");
         expect(pkg.exam.sections.map((s) => s.skill)).toEqual(["listening", "reading", "writing", "speaking"]);
       } else {

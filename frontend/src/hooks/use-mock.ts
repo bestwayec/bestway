@@ -604,7 +604,7 @@ export interface CommitImportInput extends ValidateImportInput {
   replaceExisting?: boolean;
 }
 
-export type ExportSkill = "listening" | "reading" | "writing" | "speaking";
+export type ExportSkill = import("@/lib/types").MockSkill;
 
 /**
  * Schema-1.0 package of an exam (GET /mock/exams/:id/export). Staff only: the

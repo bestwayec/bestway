@@ -23,19 +23,24 @@ export type ExamImportTemplateId =
   | "multilevel-listening"
   | "multilevel-reading"
   | "multilevel-writing"
-  | "multilevel-speaking";
+  | "multilevel-speaking"
+  | "sat-full"
+  | "sat-rw-module-1"
+  | "sat-rw-module-2"
+  | "sat-math-module-1"
+  | "sat-math-module-2";
 
-/** The exam family a template belongs to; IELTS and Multilevel structures differ. */
-export type ExamImportTemplateFamily = "ielts" | "multilevel";
-/** "full" = four-skill mock. */
-export type ExamImportTemplateSkill = "full" | "listening" | "reading" | "writing" | "speaking";
+/** The exam family a template belongs to; IELTS, Multilevel and Digital SAT structures differ. */
+export type ExamImportTemplateFamily = "ielts" | "multilevel" | "sat";
+/** "full" = full mock. */
+export type ExamImportTemplateSkill = "full" | "listening" | "reading" | "writing" | "speaking" | "math";
 
 export interface ExamImportTemplateOption {
   id: ExamImportTemplateId;
   family: ExamImportTemplateFamily;
   skill: ExamImportTemplateSkill;
   /** The `exam.type` the generated package declares (drives draft compatibility). */
-  examType: "ielts_academic" | "ielts_general" | "multilevel";
+  examType: "ielts_academic" | "ielts_general" | "multilevel" | "sat";
   label: string;
   description: string;
   fileName: string;
@@ -213,6 +218,52 @@ export const EXAM_IMPORT_TEMPLATES: readonly ExamImportTemplateOption[] = [
     label: "Multilevel Speaking · Parts 1.1, 1.2, 2 & 3",
     description: "Interview, picture comparison (attach the two pictures), monologue and discussion with preparation times.",
     fileName: "multilevel-speaking-template.json",
+  },
+  {
+    id: "sat-full",
+    family: "sat",
+    skill: "full",
+    examType: "sat",
+    label: "Digital SAT · Full Mock · 4 Modules (400–1600)",
+    description:
+      "Reading & Writing Modules 1–2 (32 min each) + Math Modules 1–2 (35 min each) with MCQ and Math SPR grid-in examples.",
+    fileName: "digital-sat-full-mock-template.json",
+  },
+  {
+    id: "sat-rw-module-1",
+    family: "sat",
+    skill: "reading",
+    examType: "sat",
+    label: "Digital SAT · Reading & Writing Module 1 (32 min)",
+    description: "Single R&W Module 1 practice set with multiple-choice questions.",
+    fileName: "digital-sat-rw-module-1-template.json",
+  },
+  {
+    id: "sat-rw-module-2",
+    family: "sat",
+    skill: "reading",
+    examType: "sat",
+    label: "Digital SAT · Reading & Writing Module 2 (32 min)",
+    description: "Single R&W Module 2 practice set with multiple-choice questions.",
+    fileName: "digital-sat-rw-module-2-template.json",
+  },
+  {
+    id: "sat-math-module-1",
+    family: "sat",
+    skill: "math",
+    examType: "sat",
+    label: "Digital SAT · Math Module 1 (35 min · MCQ + SPR)",
+    description: "Math Module 1 set with multiple-choice and Student-Produced Response (grid-in) numeric questions.",
+    fileName: "digital-sat-math-module-1-template.json",
+  },
+  {
+    id: "sat-math-module-2",
+    family: "sat",
+    skill: "math",
+    examType: "sat",
+    label: "Digital SAT · Math Module 2 (35 min · MCQ + SPR)",
+    description: "Math Module 2 set with multiple-choice and Student-Produced Response (grid-in) numeric questions.",
+    fileName: "digital-sat-math-module-2-template.json",
   },
 ] as const;
 
@@ -802,10 +853,221 @@ function selectedPassages(id: ExamImportTemplateId): readonly PassageBlueprint[]
   return PASSAGES.filter((passage) => passage.index === index);
 }
 
+function createSatTemplate(id: ExamImportTemplateId, now: Date): Record<string, unknown> {
+  const stamp = safeStamp(now);
+  const rwM1 = {
+    key: "rw-m1",
+    skill: "rw_module_1",
+    title: "Reading & Writing — Module 1",
+    instructions: "Choose the best answer for each question.",
+    durationMinutes: 32,
+    groups: [
+      {
+        key: "rw-m1-g1",
+        title: "Module 1 Questions",
+        instructions: "Read the text carefully and select the best choice.",
+        passageText:
+          "Astronomers analyzing archival telescope plates discovered that a faint binary star system had dimmed cyclically every eleven years, matching a previously unmodeled dust cloud.",
+        contentHtml: "",
+        contentLayout: "document",
+        audioScript: "",
+        questions: [
+          {
+            key: "rw-m1-q1",
+            number: 1,
+            type: "multiple_choice",
+            prompt: "Which choice best states the main finding described in the text?",
+            options: [
+              "Archival plates revealed a periodic dimming linked to a dust cloud.",
+              "Telescope mirrors degrade every eleven years.",
+              "Binary star systems never produce dust clouds.",
+              "Astronomers stopped using archival plates after modeling dust.",
+            ],
+            correctAnswers: ["A"],
+            acceptedVariants: [],
+            points: 1,
+            sourceRef: "sat-rw-m1-q1",
+          },
+        ],
+      },
+    ],
+  };
+  const rwM2 = {
+    key: "rw-m2",
+    skill: "rw_module_2",
+    title: "Reading & Writing — Module 2",
+    instructions: "Choose the best answer for each question.",
+    durationMinutes: 32,
+    groups: [
+      {
+        key: "rw-m2-g1",
+        title: "Module 2 Questions",
+        instructions: "Choose the option that conforms to the conventions of Standard English.",
+        passageText:
+          "Because the ceramic fragments were fired at unusually high temperatures, archaeologists _____ able to trace their origin to a single kiln.",
+        contentHtml: "",
+        contentLayout: "document",
+        audioScript: "",
+        questions: [
+          {
+            key: "rw-m2-q1",
+            number: 1,
+            type: "multiple_choice",
+            prompt: "Which choice completes the text so that it conforms to the conventions of Standard English?",
+            options: ["was", "were", "is", "has been"],
+            correctAnswers: ["B"],
+            acceptedVariants: [],
+            points: 1,
+            sourceRef: "sat-rw-m2-q1",
+          },
+        ],
+      },
+    ],
+  };
+  const mathM1 = {
+    key: "math-m1",
+    skill: "math_module_1",
+    title: "Math — Module 1",
+    instructions: "Solve each problem. For grid-in questions, enter a single number, decimal, or fraction.",
+    durationMinutes: 35,
+    groups: [
+      {
+        key: "math-m1-g1",
+        title: "Module 1 Questions",
+        instructions: "Calculator allowed.",
+        passageText: "",
+        contentHtml: "",
+        contentLayout: "document",
+        audioScript: "",
+        questions: [
+          {
+            key: "math-m1-q1",
+            number: 1,
+            type: "multiple_choice",
+            prompt: "If 3x + 7 = 22, what is the value of x?",
+            options: ["3", "5", "7", "15"],
+            correctAnswers: ["B"],
+            acceptedVariants: [],
+            points: 1,
+            sourceRef: "sat-math-m1-q1",
+          },
+          {
+            key: "math-m1-q2",
+            number: 2,
+            type: "math_spr",
+            prompt: "If 4t = 2, what is the value of t? (Enter a decimal or fraction.)",
+            options: [],
+            correctAnswers: ["1/2"],
+            acceptedVariants: ["0.5"],
+            points: 1,
+            sourceRef: "sat-math-m1-q2",
+          },
+        ],
+      },
+    ],
+  };
+  const mathM2 = {
+    key: "math-m2",
+    skill: "math_module_2",
+    title: "Math — Module 2",
+    instructions: "Solve each problem. For grid-in questions, enter a single number, decimal, or fraction.",
+    durationMinutes: 35,
+    groups: [
+      {
+        key: "math-m2-g1",
+        title: "Module 2 Questions",
+        instructions: "Calculator allowed.",
+        passageText: "",
+        contentHtml: "",
+        contentLayout: "document",
+        audioScript: "",
+        questions: [
+          {
+            key: "math-m2-q1",
+            number: 1,
+            type: "multiple_choice",
+            prompt: "A line has slope 2 and passes through (0, -3). What is its y-intercept?",
+            options: ["-3", "-2", "2", "3"],
+            correctAnswers: ["A"],
+            acceptedVariants: [],
+            points: 1,
+            sourceRef: "sat-math-m2-q1",
+          },
+          {
+            key: "math-m2-q2",
+            number: 2,
+            type: "math_spr",
+            prompt: "What is the positive solution to x^2 - 9 = 0?",
+            options: [],
+            correctAnswers: ["3"],
+            acceptedVariants: [],
+            points: 1,
+            sourceRef: "sat-math-m2-q2",
+          },
+        ],
+      },
+    ],
+  };
+
+  const full = id === "sat-full";
+  const sections =
+    id === "sat-rw-module-1"
+      ? [rwM1]
+      : id === "sat-rw-module-2"
+        ? [rwM2]
+        : id === "sat-math-module-1"
+          ? [mathM1]
+          : id === "sat-math-module-2"
+            ? [mathM2]
+            : [rwM1, rwM2, mathM1, mathM2];
+  const titleMap: Record<string, string> = {
+    "sat-full": "Digital SAT Practice Test 1",
+    "sat-rw-module-1": "Digital SAT — Reading & Writing Module 1",
+    "sat-rw-module-2": "Digital SAT — Reading & Writing Module 2",
+    "sat-math-module-1": "Digital SAT — Math Module 1",
+    "sat-math-module-2": "Digital SAT — Math Module 2",
+  };
+  return {
+    schemaVersion: "1.0",
+    packageId: `${id}-${stamp}`,
+    revision: 1,
+    profile: full ? "full_mock" : "practice",
+    source: {
+      kind: "original_practice",
+      label: titleMap[id] ?? "Digital SAT Template",
+      notes: "Edit or append your SAT module questions before publishing.",
+    },
+    exam: {
+      type: "sat",
+      title: titleMap[id] ?? "Digital SAT Practice",
+      description: full
+        ? "Full 4-module Digital SAT practice test with automatic 400–1600 scoring."
+        : "Digital SAT single-module practice with automatic scaled score estimate.",
+      level: "Digital SAT",
+      isDemo: false,
+      price: 0,
+      isFreeForApproved: true,
+      sections,
+    },
+    media: [],
+    reviewIssues: [
+      {
+        key: "replace-template-placeholders",
+        code: "OTHER",
+        path: "/exam",
+        message:
+          "Template placeholders and sample answer keys must be replaced and verified against the source before publication.",
+        sourceRef: "Generated Digital SAT import template",
+      },
+    ],
+  };
+}
+
 export function createExamImportTemplate(
   id: ExamImportTemplateId,
   now = new Date(),
 ): Record<string, unknown> {
+  if (id.startsWith("sat-")) return createSatTemplate(id, now);
   if (id === "multilevel-full") return createMultilevelTemplate(["listening", "reading", "writing", "speaking"], "multilevel-full", now);
   if (id === "multilevel-listening") return createMultilevelTemplate(["listening"], id, now);
   if (id === "multilevel-reading") return createMultilevelTemplate(["reading"], id, now);

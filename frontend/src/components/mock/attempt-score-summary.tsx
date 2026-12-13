@@ -2,12 +2,22 @@
 
 import { useTranslations } from "next-intl";
 import { multilevelLevelText } from "@/lib/multilevel-scale";
+import { extractSatScores } from "@/lib/sat";
 import type { MockAttemptSummary, MockPracticeSkill } from "@/lib/types";
 
-const ALL_SKILLS: MockPracticeSkill[] = ["listening", "reading", "writing", "speaking"];
+const ALL_SKILLS: MockPracticeSkill[] = [
+  "listening",
+  "reading",
+  "writing",
+  "speaking",
+  "rw_module_1",
+  "rw_module_2",
+  "math_module_1",
+  "math_module_2",
+];
 type ScoreSummary = Pick<
   MockAttemptSummary,
-  "examType" | "status" | "flowMode" | "practiceScope" | "rawScores" | "overallScore" | "cefrLevel" | "overallBand"
+  "examType" | "gradingSystem" | "status" | "flowMode" | "practiceScope" | "rawScores" | "standardScores" | "satScores" | "overallScore" | "cefrLevel" | "overallBand"
 > & {
   singleSection?: string;
   isSingleSection?: boolean;
@@ -39,7 +49,7 @@ export function AttemptScoreSummary({ attempt }: { attempt: ScoreSummary }) {
         <span className="rounded-md bg-brand-subtle px-2 py-0.5 text-xs font-semibold text-brand-subtle-fg">
           {isSingle && singleSkillName
             ? t("scoreSummary.singleSection", {
-                skill: ["listening", "reading", "writing", "speaking"].includes(singleSkillName)
+                skill: ALL_SKILLS.includes(singleSkillName as MockPracticeSkill)
                   ? t(`skills.${singleSkillName}`)
                   : singleSkillName,
               })
@@ -71,7 +81,17 @@ export function AttemptScoreSummary({ attempt }: { attempt: ScoreSummary }) {
       <span className="rounded-md bg-info/10 px-2 py-0.5 text-xs font-semibold text-info">
         {t("scoreSummary.fullMock")}
       </span>
-      {attempt.examType === "multilevel" ? (
+      {attempt.examType === "sat" || attempt.gradingSystem === "sat" ? (
+        (() => {
+          const sat = extractSatScores(attempt);
+          const total = sat?.totalScore ?? attempt.overallScore;
+          return (
+            <span className="font-semibold text-brand tabular-nums">
+              {total != null ? `${total}/1600` : t("awaitingGrade")}
+            </span>
+          );
+        })()
+      ) : attempt.examType === "multilevel" ? (
         <span className="font-semibold text-brand tabular-nums">
           {attempt.overallScore != null ? `${attempt.overallScore}/75` : attempt.cefrLevel ? "" : "—"}
           {attempt.cefrLevel ? `${attempt.overallScore != null ? " · " : ""}${multilevelLevelText(attempt.cefrLevel, t("levelBelowB1"))}` : ""}

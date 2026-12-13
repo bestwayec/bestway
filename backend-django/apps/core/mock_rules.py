@@ -8,9 +8,10 @@ ANSWER_RULES = {"ONE_WORD", "ONE_WORD_AND_OR_NUMBER"}
 MAP_INPUT_MODES = {"letter_select", "word_input"}
 MATCHING_LAYOUTS = {"headings", "speakers", "short_texts", "paragraphs"}
 TEXT_TYPES = {"short_answer", "sentence_completion", "note_completion", "summary_completion", "table_completion"}
+SPR_TYPES = {"math_spr"}
 CHOICE_TYPES = {"multiple_choice", "matching", "matching_headings"}
 MANUAL_TYPES = {"essay_task1", "essay_task2", "speaking_task"}
-QUESTION_TYPES = TEXT_TYPES | CHOICE_TYPES | MANUAL_TYPES | {"multi_select", "true_false_notgiven", "yes_no_notgiven", "map_labelling"}
+QUESTION_TYPES = TEXT_TYPES | SPR_TYPES | CHOICE_TYPES | MANUAL_TYPES | {"multi_select", "true_false_notgiven", "yes_no_notgiven", "map_labelling"}
 
 
 def strict_answer_text(value: str) -> str:
@@ -63,6 +64,7 @@ def objective_question_issues(question: dict, is_auto: bool, complete: bool = Tr
     keys = [key for key in string_array(question.get("correctAnswers")) if key.strip()]
     variants = string_array(question.get("acceptedVariants"))
     manual = question_type in MANUAL_TYPES
+    spr = question_type in SPR_TYPES
     choice = question_type in CHOICE_TYPES or (question_type == "map_labelling" and bool(options))
     text = question_type in TEXT_TYPES or (question_type == "map_labelling" and not options)
     if is_auto == manual:
@@ -77,10 +79,14 @@ def objective_question_issues(question: dict, is_auto: bool, complete: bool = Tr
         issues.append("choice questions require at least two options")
     if len(options) > 26:
         issues.append("option bank exceeds 26 entries")
-    if text and options:
+    if (text or spr) and options:
         issues.append("text answers must not contain options")
     if complete and is_auto and not keys:
         issues.append("objective answer key is missing")
+    if spr and (keys or variants):
+        from .sat_scoring import parse_sat_numeric
+        if any(parse_sat_numeric(ans) is None for ans in [*keys, *variants]):
+            issues.append("SAT numeric response answer must be a valid number or fraction")
     if manual and (keys or variants or options):
         issues.append("manual tasks cannot contain objective keys or options")
     if choice and complete:

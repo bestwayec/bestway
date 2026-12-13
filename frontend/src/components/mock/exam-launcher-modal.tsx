@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   BookOpenText,
+  Calculator,
   Clock,
   FileQuestion,
   Headphones,
@@ -40,6 +41,10 @@ const SKILL_ICONS: Record<MockSkill, typeof Headphones> = {
   reading: BookOpenText,
   writing: PenLine,
   speaking: Mic,
+  rw_module_1: BookOpenText,
+  rw_module_2: BookOpenText,
+  math_module_1: Calculator,
+  math_module_2: Calculator,
 };
 
 const SKILL_TITLES: Record<MockSkill, string> = {
@@ -47,6 +52,10 @@ const SKILL_TITLES: Record<MockSkill, string> = {
   reading: "Reading",
   writing: "Writing",
   speaking: "Speaking",
+  rw_module_1: "Reading & Writing — Module 1",
+  rw_module_2: "Reading & Writing — Module 2",
+  math_module_1: "Math — Module 1",
+  math_module_2: "Math — Module 2",
 };
 
 interface ExamLauncherModalProps {

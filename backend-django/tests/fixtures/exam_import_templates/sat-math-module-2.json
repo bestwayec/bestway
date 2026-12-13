@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "packageId": "sat-math-module-2-20261001080000",
+  "revision": 1,
+  "profile": "practice",
+  "source": {
+    "kind": "original_practice",
+    "label": "Digital SAT — Math Module 2",
+    "notes": "Edit or append your SAT module questions before publishing."
+  },
+  "exam": {
+    "type": "sat",
+    "title": "Digital SAT — Math Module 2",
+    "description": "Digital SAT single-module practice with automatic scaled score estimate.",
+    "level": "Digital SAT",
+    "isDemo": false,
+    "price": 0,
+    "isFreeForApproved": true,
+    "sections": [
+      {
+        "key": "math-m2",
+        "skill": "math_module_2",
+        "title": "Math — Module 2",
+        "instructions": "Solve each problem. For grid-in questions, enter a single number, decimal, or fraction.",
+        "durationMinutes": 35,
+        "groups": [
+          {
+            "key": "math-m2-g1",
+            "title": "Module 2 Questions",
+            "instructions": "Calculator allowed.",
+            "passageText": "",
+            "contentHtml": "",
+            "contentLayout": "document",
+            "audioScript": "",
+            "questions": [
+              {
+                "key": "math-m2-q1",
+                "number": 1,
+                "type": "multiple_choice",
+                "prompt": "A line has slope 2 and passes through (0, -3). What is its y-intercept?",
+                "options": [
+                  "-3",
+                  "-2",
+                  "2",
+                  "3"
+                ],
+                "correctAnswers": [
+                  "A"
+                ],
+                "acceptedVariants": [],
+                "points": 1,
+                "sourceRef": "sat-math-m2-q1"
+              },
+              {
+                "key": "math-m2-q2",
+                "number": 2,
+                "type": "math_spr",
+                "prompt": "What is the positive solution to x^2 - 9 = 0?",
+                "options": [],
+                "correctAnswers": [
+                  "3"
+                ],
+                "acceptedVariants": [],
+                "points": 1,
+                "sourceRef": "sat-math-m2-q2"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "media": [],
+  "reviewIssues": [
+    {
+      "key": "replace-template-placeholders",
+      "code": "OTHER",
+      "path": "/exam",
+      "message": "Template placeholders and sample answer keys must be replaced and verified against the source before publication.",
+      "sourceRef": "Generated Digital SAT import template"
+    }
+  ]
+}

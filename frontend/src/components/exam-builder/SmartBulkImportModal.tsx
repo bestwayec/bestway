@@ -476,6 +476,10 @@ const SKILL_CONFIG: Record<
   reading: { label: "Reading", shortHint: "3 Passages / 40 savol", icon: BookOpen },
   writing: { label: "Writing", shortHint: "Task 1 va Task 2", icon: PenTool },
   speaking: { label: "Speaking", shortHint: "Parts 1, 2, 3", icon: Mic },
+  rw_module_1: { label: "R&W Module 1", shortHint: "32 min · MCQ", icon: BookOpen },
+  rw_module_2: { label: "R&W Module 2", shortHint: "32 min · MCQ", icon: BookOpen },
+  math_module_1: { label: "Math Module 1", shortHint: "35 min · MCQ + SPR", icon: PenTool },
+  math_module_2: { label: "Math Module 2", shortHint: "35 min · MCQ + SPR", icon: PenTool },
 };
 
 function getSampleTextForSkill(targetSkill: MockSkill): string {

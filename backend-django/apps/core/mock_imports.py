@@ -24,6 +24,7 @@ from .mock_content import sanitize_content
 from .mock_import_validate import normalize_import_package, validate_package
 from .mock_rules import canonical_decision
 from .multilevel import CURRENT_SPEAKING_PROFILE, CURRENT_SPEC
+from .sat_scoring import SAT_SKILLS
 
 
 def optional_question_columns(question, group, skill, source=None):
@@ -203,8 +204,9 @@ def commit_import(actor, pkg, bindings, checksum, raw_text=None, target_id=None,
                         collision = next((g['partNumber'] for g in section['groups'] if g.get('partNumber') in parts), None)
                         if collision is not None:
                             raise ContractAPIException('MOCK_IMPORT_PART_COLLISION', f'Listening Part {collision} tanlangan imtihonda allaqachon mavjud', 409)
+                skill_order = SAT_SKILLS.index(section['skill']) if section['skill'] in SAT_SKILLS else ('listening', 'reading', 'writing', 'speaking').index(section['skill'])
                 saved_section = old or MockSection.objects.create(id=new_id(), exam_id=exam.id, skill=section['skill'],
-                    title=section.get('title'), sort_order=('listening', 'reading', 'writing', 'speaking').index(section['skill']),
+                    title=section.get('title'), sort_order=skill_order,
                     duration_minutes=section.get('durationMinutes'), instructions=section.get('instructions'))
                 maps.append(('section', section['key'], saved_section.id))
                 base = max((g.sort_order for g in old_groups), default=-1) + 1

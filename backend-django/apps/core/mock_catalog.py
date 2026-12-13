@@ -23,7 +23,10 @@ STAFF = {"teacher", "instructor", "admin", "super_admin"}
 
 
 def is_staff(user) -> bool: return bool(user and user.role in STAFF)
-def program_for_type(exam_type: str) -> str: return "MULTILEVEL" if exam_type == "multilevel" else "IELTS"
+def program_for_type(exam_type: str) -> str:
+    if exam_type == "sat":
+        return "SAT"
+    return "MULTILEVEL" if exam_type == "multilevel" else "IELTS"
 def student_title(title: str) -> str:
     return re.sub(r'^REPLACE (?:—|-) ', '', title) if re.fullmatch(r'REPLACE (?:—|-) (IELTS Academic Reading Practice Test|IELTS Academic Reading Passage [1-3]|IELTS Listening Practice Test|IELTS Listening Part [1-4] Practice)', title) else title
 
@@ -45,14 +48,20 @@ def catalogue_queryset(user, program: str | None, exam_type: str | None, practic
     if exam_type: rows = rows.filter(type=exam_type)
     if is_staff(user):
         if program == "MULTILEVEL": rows = rows.filter(type="multilevel")
-        elif program == "IELTS": rows = rows.exclude(type="multilevel")
+        elif program == "SAT": rows = rows.filter(type="sat")
+        elif program == "IELTS": rows = rows.filter(type__in=["ielts_academic", "ielts_general"])
         return rows
     if user and user.role == "student":
         with __import__("django.db", fromlist=["connection"]).connection.cursor() as cursor:
             track = state(cursor, user.id)
         if program and program != track["activeProgram"]:
             raise ContractAPIException("PROGRAM_CHANGED", "Your exam track changed. Refresh and try again.", 409)
-        allowed = ["multilevel"] if track["activeProgram"] == "MULTILEVEL" else ["ielts_academic", "ielts_general"] if track["activeProgram"] == "IELTS" else []
+        allowed = (
+            ["multilevel"] if track["activeProgram"] == "MULTILEVEL"
+            else ["sat"] if track["activeProgram"] == "SAT"
+            else ["ielts_academic", "ielts_general"] if track["activeProgram"] == "IELTS"
+            else []
+        )
         rows = rows.filter(type__in=allowed).filter(is_published=True) | rows.filter(type__in=allowed).filter(is_demo=True)
     else:
         rows = rows.filter(is_demo=True)
@@ -243,7 +252,7 @@ def list_exams(user, *, program=None, exam_type=None, practice_level=None):
         latest = MockExamImport.objects.filter(exam_id=exam.id).order_by('-revision').first()
         data.update({"skills": [section["skill"] for section in data["sections"]], "durationMinutes": total_duration(exam, data['sections']), "sectionDurations": section_durations(exam, data['sections']), "price": exam.price, "access": access_for(user, exam), "canEdit": bool(user and (user.role in {"admin", "super_admin"} or (user.role == "teacher" and exam.created_by_id == user.id))), "ready": start_ready(exam), "imported": dict(packageId=latest.package_id, revision=latest.revision, importedAt=latest.created_at) if latest else None})
         data = {k: data[k] for k in ('id', 'type', 'profile', 'rawProfile', 'title', 'description', 'level', 'practiceLevel', 'isDemo', 'isPublished', *(('lifecycle',) if staff else ()), 'ready', 'canEdit', 'skills', 'questionCount', 'durationMinutes', 'sectionDurations', 'price', 'access', 'imported')}
-        if exam.type in ('multilevel', 'ielts_academic', 'ielts_general'):
+        if exam.type in ('multilevel', 'ielts_academic', 'ielts_general', 'sat'):
             data.update(metadata(exam))
         items.append(data)
     return items
@@ -265,7 +274,7 @@ def get_exam(user, exam_id: str):
         output.update(sections=[], durationMinutes=duration)
     output["sectionDurations"] = durations
     output.update({"ready": start_ready(exam), "price": exam.price, "isFreeForApproved": exam.is_free_for_approved, "access": access})
-    if exam.type in ('multilevel', 'ielts_academic', 'ielts_general'):
+    if exam.type in ('multilevel', 'ielts_academic', 'ielts_general', 'sat'):
         output.update(metadata(exam))
     try:
         from .exam_import_service import get_listening_timestamps

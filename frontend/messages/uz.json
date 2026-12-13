@@ -401,6 +401,7 @@
     "loadError": "Yo'nalishlarni yuklab bo'lmadi. Qayta urinib ko'ring.",
     "ieltsDescription": "Akademik / Umumiy IELTS",
     "multilevelDescription": "O'zbekiston CEFR B1 / B2 / C1",
+    "satDescription": "Digital SAT · Reading & Writing + Matematika (400–1600)",
     "active": "Faol yo'nalish",
     "enrolled": "Ruxsat berilgan",
     "locked": "Yopiq - ruxsat berilmagan",
@@ -423,6 +424,7 @@
     "requiredAction": "Yo'nalishni tanlash",
     "ieltsName": "IELTS",
     "multilevelName": "Multi-Level (CEFR)",
+    "satName": "Digital SAT",
     "currentTrack": "Hozir shu yo'nalishdasiz",
     "switchTo": "{program} ga o'tish",
     "activeBadge": "Faol yo'nalish: {program}"
@@ -1443,6 +1445,12 @@
       "choicesSelected": "{count} ta javob tanlandi",
       "answerEntered": "Javob kiritildi",
       "clearAnswer": "Javobni tozalash",
+      "eliminateOption": "{option} variantini chiqarib tashlash",
+      "satSprPlaceholder": "masalan: 0.5, 1/2, -3",
+      "satSprPreview": "Qiymat: {value}",
+      "satSprInvalid": "To‘g‘ri son, o‘nlik kasr yoki oddiy kasr kiriting (masalan: 0.5, 1/2, -3).",
+      "satSprDivZero": "Nolga bo‘lish mumkin emas.",
+      "satSprHint": "Butun sonlar, o‘nlik kasrlar (.5 yoki 0.5), manfiy sonlar va kasrlar (1/2) qabul qilinadi.",
       "microphoneStep": "Mikrofon",
       "recordStep": "Javob",
       "uploadStep": "Yuklash",
@@ -1736,13 +1744,32 @@
     "types": {
       "ielts_academic": "IELTS Academic",
       "ielts_general": "IELTS General",
-      "multilevel": "Multilevel"
+      "multilevel": "Multilevel",
+      "sat": "Digital SAT"
     },
     "skills": {
       "listening": "Listening",
       "reading": "Reading",
       "writing": "Writing",
-      "speaking": "Speaking"
+      "speaking": "Speaking",
+      "rw_module_1": "Reading & Writing — 1-modul",
+      "rw_module_2": "Reading & Writing — 2-modul",
+      "math_module_1": "Matematika — 1-modul",
+      "math_module_2": "Matematika — 2-modul"
+    },
+    "satResult": {
+      "totalScoreLabel": "Umumiy Digital SAT balli",
+      "scaleNote": "400–1600 shkalada 10 ballik qadamda (Reading & Writing + Matematika)",
+      "fullMockBadge": "To‘liq Digital SAT",
+      "practiceModeTitle": "Bo‘lim / modul mashqi bahosi",
+      "practiceModeHint": "To‘liq 400–1600 umumiy ball olish uchun Reading & Writing va Matematika modullarini yakunlang.",
+      "readingWriting": "Reading & Writing",
+      "math": "Matematika",
+      "sectionRange": "200–800 shkala",
+      "rawCorrect": "To‘g‘ri",
+      "estimatedBadge": "Taxminiy",
+      "moduleBreakdownTitle": "Modullar bo‘yicha natija",
+      "accuracyLabel": "{percent}% aniqlik"
     },
     "status": {
       "in_progress": "Jarayonda",
@@ -2649,6 +2676,10 @@
     "starterTitle": "To‘ldirishga tayyor tuzilma yaratish",
     "starterIelts": "4 ta tinglash qismi, 3 ta o‘qish matni, 2 ta yozish topshirig‘i va 3 ta gapirish qismi. Material va savollarni kiriting, so‘ng nashrdan oldin tekshiring. Bo‘sh boshlash uchun belgini olib tashlang.",
     "starterMultilevel": "Tinglash, o‘qish, yozish va gapirish bo‘limlari, har birida bittadan tahrirlanadigan blok. Tuzilmani testingizga moslang. Bo‘sh boshlash uchun belgini olib tashlang.",
+    "starterSat": "Digital SAT modullarini (Reading & Writing har biri 32 daqiqa, Matematika har biri 35 daqiqa) boshlang‘ich savol bloklari bilan yaratadi. Bo‘sh boshlash uchun belgini olib tashlang.",
+    "importSatJson": "SAT JSON import",
+    "templateSatRw": "R&W",
+    "templateSatMath": "Matematika",
     "draftSavedIdle": "Qoralama saqlandi — kutilayotgan o‘zgarish yo‘q.",
     "draftSaved": "Qoralama saqlandi.",
     "backToList": "Imtihonlarga qaytish",

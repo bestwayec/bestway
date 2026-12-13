@@ -61,8 +61,8 @@ export interface PublicUser {
 }
 
 export interface StudentSelfProfile {
-  availablePrograms?: ('IELTS' | 'MULTILEVEL')[];
-  activeProgram?: 'IELTS' | 'MULTILEVEL' | null;
+  availablePrograms?: ('IELTS' | 'MULTILEVEL' | 'SAT')[];
+  activeProgram?: 'IELTS' | 'MULTILEVEL' | 'SAT' | null;
   isApproved: boolean;
   groupId: string | null;
   groupName: string | null;
@@ -624,13 +624,14 @@ export interface BroadcastInput {
 
 /* ── Mock exams (backend/src/mock) ───────────────────────────────────────── */
 
-export type MockExamType = "ielts_academic" | "ielts_general" | "multilevel";
+export type MockExamType = "ielts_academic" | "ielts_general" | "multilevel" | "sat";
 export type PracticeLevel = "A1" | "A2" | "B1" | "B2" | "C1";
 export type ObjectiveAnswerRule = "ONE_WORD" | "ONE_WORD_AND_OR_NUMBER";
 export type MockContentLayout = "document" | "table" | "notes" | "summary" | "sentences" | "headings" | "speakers" | "short_texts" | "paragraphs" | "map" | "multi_extract";
 export interface TaskGuidance { taskKey: string; displayLabel?: string; rawMax?: number; wordMin?: number; wordMax?: number; prepSeconds?: number; responseSeconds?: number }
 export interface PartSpecification { key: string; count: number; types: string[]; rawMax?: number; options?: number; wordMin?: number; wordMax?: number }
-export type MockSkill = "listening" | "reading" | "writing" | "speaking";
+export type SatSkill = "rw_module_1" | "rw_module_2" | "math_module_1" | "math_module_2";
+export type MockSkill = "listening" | "reading" | "writing" | "speaking" | SatSkill;
 export type MockQuestionType =
   | "multiple_choice"
   | "multi_select"
@@ -646,7 +647,8 @@ export type MockQuestionType =
   | "map_labelling"
   | "essay_task1"
   | "essay_task2"
-  | "speaking_task";
+  | "speaking_task"
+  | "math_spr";
 export type MockAttemptStatus = "in_progress" | "grading" | "completed";
 export type MockAttemptMode = "practice" | "timed";
 export type MockAccess = "granted" | "pending" | "locked";
@@ -778,7 +780,7 @@ export interface MockExamStructure {
   type: MockExamType;
   examType?: string;
   specificationVersion?: string;
-  specification?: Record<MockSkill, { durationSeconds: number; parts: PartSpecification[] }>;
+  specification?: Partial<Record<MockSkill, { durationSeconds: number; parts: PartSpecification[] }>>;
   /** practice = 1–4 skill, full_mock = strict IELTS blueprint. */
   profile: string;
   title: string;
@@ -840,10 +842,39 @@ export interface MockSectionScore {
   answered?: number;
 }
 
-export type MockPracticeSkill = "listening" | "reading" | "writing" | "speaking";
+export type MockPracticeSkill = "listening" | "reading" | "writing" | "speaking" | SatSkill;
 export interface MockPracticeScope {
   skills: MockPracticeSkill[];
   questionIds: string[];
+}
+
+export interface SatDomainScore {
+  scaledScore: number;
+  rawScore: number;
+  rawMax: number;
+  answered?: number;
+  accuracy?: number;
+  modules: string[];
+  estimated?: boolean;
+}
+
+export interface SatModuleScore {
+  domain: "reading_writing" | "math" | null;
+  rawScore: number;
+  rawMax: number;
+  answered: number;
+  accuracy: number;
+}
+
+export interface SatScoreBreakdown {
+  totalScore: number | null;
+  readingWriting: SatDomainScore | null;
+  math: SatDomainScore | null;
+  modules: Record<string, SatModuleScore>;
+  isFullSat: boolean;
+  scoreVersion?: string;
+  scaleMin?: number;
+  scaleMax?: number;
 }
 
 export interface MockAttemptSummary {
@@ -851,7 +882,7 @@ export interface MockAttemptSummary {
   examId: string;
   examTitle?: string;
   examType?: MockExamType;
-  gradingSystem?: "ielts" | "multilevel" | "cefr" | null;
+  gradingSystem?: "ielts" | "multilevel" | "cefr" | "sat" | null;
   studentId: string;
   studentName?: string;
   status: MockAttemptStatus;
@@ -870,9 +901,10 @@ export interface MockAttemptSummary {
   overallBand: number | null;
   cefrLevel: string | null;
   specificationVersion?: string;
-  scoreMethod?: 'ESTIMATED' | 'OFFICIAL_CALIBRATED' | 'PRACTICE_PARTIAL';
+  scoreMethod?: 'ESTIMATED' | 'OFFICIAL_CALIBRATED' | 'PRACTICE_PARTIAL' | 'SAT_SCALED';
   scoreVersion?: string;
-  standardScores?: Record<string, { estimatedStandardScore: number; rawCorrect?: number; questionCount?: number; gradingSource?: string }>;
+  standardScores?: Record<string, any>;
+  satScores?: SatScoreBreakdown | null;
   overallScore?: number | null;
   serverTime?: string;
   isTeacherReviewed?: boolean;

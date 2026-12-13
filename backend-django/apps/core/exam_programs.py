@@ -9,7 +9,7 @@ from common.api.exceptions import ContractAPIException
 
 from .auth_service import audit
 
-PROGRAMS = {"IELTS", "MULTILEVEL"}
+PROGRAMS = {"IELTS", "MULTILEVEL", "SAT"}
 
 
 def programs_value(value) -> list[str]:
@@ -39,7 +39,7 @@ def state(cursor, student_id: str):
         try:
             cursor.execute(
                 'INSERT INTO "StudentProfile" ("id","userId","availablePrograms","activeProgram","isApproved","currentPoints","createdAt","updatedAt") '
-                'VALUES (%s, %s, ARRAY[\'IELTS\'::"ExamProgram", \'MULTILEVEL\'::"ExamProgram"], \'IELTS\'::"ExamProgram", true, 0, NOW(), NOW()) '
+                'VALUES (%s, %s, ARRAY[\'IELTS\'::"ExamProgram", \'MULTILEVEL\'::"ExamProgram", \'SAT\'::"ExamProgram"], \'IELTS\'::"ExamProgram", true, 0, NOW(), NOW()) '
                 'ON CONFLICT ("userId") DO NOTHING',
                 [str(uuid.uuid4()), student_id],
             )
@@ -48,8 +48,8 @@ def state(cursor, student_id: str):
         except Exception:
             row = None
     if not row:
-        return {"availablePrograms": ["IELTS", "MULTILEVEL"], "activeProgram": "IELTS", "accessPolicy": access_policy(cursor)}
-    pol = access_policy(cursor); avail = list(dict.fromkeys([*programs_value(row[0]), "IELTS", "MULTILEVEL"])) if pol == "SELF_SELECT" else programs_value(row[0]); return {"availablePrograms": avail, "activeProgram": row[1], "accessPolicy": pol}
+        return {"availablePrograms": ["IELTS", "MULTILEVEL", "SAT"], "activeProgram": "IELTS", "accessPolicy": access_policy(cursor)}
+    pol = access_policy(cursor); avail = list(dict.fromkeys([*programs_value(row[0]), "IELTS", "MULTILEVEL", "SAT"])) if pol == "SELF_SELECT" else programs_value(row[0]); return {"availablePrograms": avail, "activeProgram": row[1], "accessPolicy": pol}
 
 
 def assert_staff_scope(cursor, actor, student_id: str):
@@ -78,7 +78,7 @@ def select(student_id: str, program: str):
 
 
 def enroll(actor, student_id: str, programs: list[str], active_program: str | None):
-    if len(programs) > 2 or any(program not in PROGRAMS for program in programs) or len(set(programs)) != len(programs):
+    if len(programs) > len(PROGRAMS) or any(program not in PROGRAMS for program in programs) or len(set(programs)) != len(programs):
         raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
     if active_program is not None and active_program not in PROGRAMS:
         raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)

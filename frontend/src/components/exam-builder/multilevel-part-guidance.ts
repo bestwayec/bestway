@@ -58,6 +58,7 @@ const OBJECTIVE: Record<"listening" | "reading", Array<{ key: string; count: num
 export function multilevelPartsFor(skill: MockSkill): MultilevelPartDisplay[] {
   if (skill === "writing") return WRITING;
   if (skill === "speaking") return SPEAKING;
+  if (skill !== "listening" && skill !== "reading") return [];
   return OBJECTIVE[skill].map((part) => ({
     key: part.key,
     label: `Part ${part.key}`,
@@ -73,7 +74,7 @@ export function multilevelPartAt(skill: MockSkill, partIndex: number): Multileve
 }
 
 /** Total questions a complete Multilevel full mock must contain. */
-export const MULTILEVEL_REQUIRED_QUESTIONS: Record<MockSkill, number> = {
+export const MULTILEVEL_REQUIRED_QUESTIONS: Partial<Record<MockSkill, number>> = {
   listening: 35,
   reading: 35,
   writing: 3,

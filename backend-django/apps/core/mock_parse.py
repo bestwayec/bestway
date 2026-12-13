@@ -8,10 +8,10 @@ OPTION = re.compile(r"^\s*\(?([A-Ha-h])[.)]\s*(\S.*)$")
 BLANK = re.compile(r"_{2,}|\.{3,}|…|\bgap\b", re.IGNORECASE)
 
 
-def parse_questions(text):
+def parse_questions(text, *, exam_type=None, skill=None):
     lower = text.lower()
     hint = None
-    if 'not given' in lower:
+    if exam_type != 'sat' and 'not given' in lower:
         if 'true' in lower and 'false' in lower:
             hint = 'true_false_notgiven'
         elif re.search(r'\byes\b', lower) and re.search(r'\bno\b', lower):
@@ -41,6 +41,8 @@ def parse_questions(text):
         value = {'number': row['number'], 'prompt': prompt}
         if len(row['options']) >= 2:
             value.update(type='multiple_choice', options=row['options'])
+        elif exam_type == 'sat' or (skill and str(skill).startswith('math_module')):
+            value.update(type='math_spr', options=[])
         elif hint:
             value.update(type=hint, options=['TRUE', 'FALSE', 'NOT GIVEN'] if hint == 'true_false_notgiven' else ['YES', 'NO', 'NOT GIVEN'])
         else:
@@ -50,6 +52,10 @@ def parse_questions(text):
 
 
 def build_correct_answers(question_type, options, answer):
+    if question_type == 'math_spr':
+        # Never split fractions like "1/2" on "/"; split alternate numeric keys only on ";" or ",".
+        parts = [p.strip() for p in re.split(r'[;,]+', answer) if p.strip()]
+        return list(dict.fromkeys(parts))
     decisions = {'t': 'TRUE', 'true': 'TRUE', 'f': 'FALSE', 'false': 'FALSE',
                  'ng': 'NOT GIVEN', 'n/g': 'NOT GIVEN', 'notgiven': 'NOT GIVEN',
                  'not given': 'NOT GIVEN', 'no_information': 'NOT_GIVEN',

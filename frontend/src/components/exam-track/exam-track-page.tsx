@@ -50,8 +50,8 @@ export function ExamTrackPage() {
         description={isSelfSelect ? t("subtitleSelfSelect") : t("subtitleStaffAssigned")}
       />
 
-      <div className="grid grid-cols-1 items-stretch gap-3 min-[420px]:grid-cols-2">
-        {(["IELTS", "MULTILEVEL"] as ExamProgram[]).map((program) => {
+      <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-3">
+        {(["IELTS", "MULTILEVEL", "SAT"] as ExamProgram[]).map((program) => {
           const available = current.availablePrograms.includes(program);
           return (
             <ExamTrackCard

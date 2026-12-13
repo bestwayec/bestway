@@ -27,7 +27,7 @@ export function ExamTrackCard({
   extraAction?: React.ReactNode;
 }) {
   const t = useTranslations("examTrack");
-  const name = program === "IELTS" ? t("ieltsName") : t("multilevelName");
+  const name = program === "IELTS" ? t("ieltsName") : program === "SAT" ? t("satName") : t("multilevelName");
 
   return (
     <div
@@ -48,7 +48,7 @@ export function ExamTrackCard({
         )}
       </div>
       <p className="mt-1 flex-1 text-sm text-fg-muted">
-        {program === "IELTS" ? t("ieltsDescription") : t("multilevelDescription")}
+        {program === "IELTS" ? t("ieltsDescription") : program === "SAT" ? t("satDescription") : t("multilevelDescription")}
       </p>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">

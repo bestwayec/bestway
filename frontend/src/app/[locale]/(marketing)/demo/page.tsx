@@ -14,6 +14,7 @@ const MOCK_TYPE_LABEL: Record<MockExamType, string> = {
   ielts_academic: "IELTS Academic",
   ielts_general: "IELTS General",
   multilevel: "Multilevel",
+  sat: "Digital SAT",
 };
 
 export async function generateMetadata({

@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   ArrowLeft,
   BookOpenText,
+  Calculator,
   Clock,
   FileQuestion,
   Headphones,
@@ -44,6 +45,10 @@ const SKILL_ICON: Record<MockSkill, typeof Headphones> = {
   reading: BookOpenText,
   writing: PenLine,
   speaking: Mic,
+  rw_module_1: BookOpenText,
+  rw_module_2: BookOpenText,
+  math_module_1: Calculator,
+  math_module_2: Calculator,
 };
 
 export function MockExamDetailView({ examId }: { examId: string }) {

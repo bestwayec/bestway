@@ -94,3 +94,16 @@ def export_exam_view(request, exam_id):
     from .mock_export import export_package
     skill = request.query_params.get('skill') or None
     return success(export_package(request.user, exam_id, skill))
+
+
+@api_view(['GET'])
+@permission_classes([Authenticated])
+def sat_template_view(request):
+    """Return a ready-to-paste Digital SAT JSON template (full 4-module or single module)."""
+    require_role(request, 'teacher', 'admin', 'super_admin')
+    from .sat_scoring import sat_json_template
+    scope = request.query_params.get('scope') or 'full'
+    allowed_scopes = {'full', 'reading_writing', 'math', 'rw_module_1', 'rw_module_2', 'math_module_1', 'math_module_2'}
+    if scope not in allowed_scopes:
+        raise ContractAPIException('VALIDATION_ERROR', 'Invalid SAT template scope', 400)
+    return success(sat_json_template(scope))

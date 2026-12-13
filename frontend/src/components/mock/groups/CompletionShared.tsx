@@ -9,6 +9,7 @@ import { ObjectiveQuestionInput, splitAtBlank } from "@/components/mock/objectiv
 import { RevealAnswer } from "@/components/mock/practice-tools";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { isSatSkill } from "@/lib/sat";
 import type { GroupReviewContext, QuestionReviewState } from "@/lib/cd-review";
 import type { MockQuestion, MockSkill } from "@/lib/types";
 import {
@@ -466,6 +467,7 @@ export function ObjectiveQuestionRow({
           }}
           unavailableOptions={unavailableOptions}
           sharedBank={sharedBank}
+          showEliminator={isSatSkill(skill)}
           headerAction={
             review ? (
               <ReviewInlinePill questionId={q.id} state={rState} onLocate={review.onLocate} />

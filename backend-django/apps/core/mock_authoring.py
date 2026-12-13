@@ -32,6 +32,13 @@ from .mock_rules import (
     objective_question_issues,
 )
 from .multilevel import CURRENT_SPEAKING_PROFILE, CURRENT_SPEC, SPECS
+from .sat_scoring import (
+    SAT_MODULE_LABELS,
+    SAT_MODULE_MINUTES,
+    SAT_SKILLS,
+    is_sat_skill,
+    sat_allowed_question_types,
+)
 
 
 def _student_question_payload(question, group) -> dict:
@@ -117,7 +124,8 @@ def multilevel_readiness(tree: dict) -> dict:
 
 STAFF = {"teacher", "admin", "super_admin"}
 SKILLS = ("listening", "reading", "writing", "speaking")
-AUTO_SKILLS = {"listening", "reading"}
+ALL_SKILLS = (*SKILLS, *SAT_SKILLS)
+AUTO_SKILLS = {"listening", "reading", *SAT_SKILLS}
 IELTS_MANUAL_POINTS = 9
 
 
@@ -156,9 +164,13 @@ def audit_event(actor, action: str, entity: str, entity_id: str | None, *, old=N
         audit(cursor, actor.id, action, entity, entity_id, old=old, new=new)
 
 
-def _assert_question(question: dict, is_auto: bool, *, complete: bool = True) -> None:
+def _assert_question(question: dict, is_auto: bool, *, complete: bool = True, skill: str | None = None) -> None:
     if question.get("type") not in QUESTION_TYPES:
         raise ContractAPIException("VALIDATION_ERROR", "Savol turi noto‘g‘ri", 400)
+    if skill and is_sat_skill(skill):
+        allowed_sat = sat_allowed_question_types(skill)
+        if question.get("type") not in allowed_sat:
+            raise ContractAPIException("VALIDATION_ERROR", f"SAT {skill} faqat {', '.join(allowed_sat)} turini qo'llaydi", 400)
     number = question.get("number")
     if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= 200:
         raise ContractAPIException("VALIDATION_ERROR", "Savol raqami 1 dan 200 gacha bo‘lishi kerak", 400)
@@ -248,7 +260,7 @@ def _group_payload(data: dict) -> dict:
 
 def _question_payload(data: dict, exam: MockExam, skill: str, *, complete: bool = True, group=None) -> dict:
     is_auto = skill in AUTO_SKILLS
-    _assert_question(data, is_auto, complete=complete)
+    _assert_question(data, is_auto, complete=complete, skill=skill)
     payload = {"number": data["number"], "type": data["type"], "prompt": data.get("prompt", "").strip(), "options": data.get("options"), "correct_answers": data.get("correctAnswers"), "accepted_variants": data.get("acceptedVariants"), "word_limit": data.get("wordLimit"), "answer_rule": data.get("answerRule"), "points": _resolve_points(exam.type, is_auto, data.get("points"))}
     if "sortOrder" in data: payload["sort_order"] = data["sortOrder"]
     # Item bank metadata (optional; unknown when not given).
@@ -382,19 +394,68 @@ def ielts_preset(exam_id: str, skills=None):
     MockQuestionGroup.objects.bulk_create(rows)
 
 
+def sat_preset(exam_id: str, skills=None):
+    """Create Digital SAT module sections (Reading & Writing M1/M2 32m, Math M1/M2 35m) with starter groups."""
+    selected = set(skills or SAT_SKILLS)
+    rows = []
+    for skill_index, skill in enumerate(SAT_SKILLS):
+        if skill not in selected:
+            continue
+        section = MockSection.objects.create(
+            id=new_id(),
+            exam_id=exam_id,
+            skill=skill,
+            title=SAT_MODULE_LABELS[skill],
+            sort_order=skill_index,
+            duration_minutes=SAT_MODULE_MINUTES[skill],
+            instructions=None,
+        )
+        rows.append(
+            MockQuestionGroup(
+                id=new_id(),
+                section_id=section.id,
+                sort_order=0,
+                title=f"{SAT_MODULE_LABELS[skill]} Questions",
+                instructions=None,
+                passage_text=None,
+                content_html=None,
+                audio_script=None,
+                content_layout="document",
+                options_reusable=None,
+                audio_key=None,
+                image_key=None,
+                max_score=None,
+                stimulus_ref=None,
+                part_number=None,
+                audio_play_limit=1,
+                audio_duration_sec=None,
+                created_at=now(),
+            )
+        )
+    if rows:
+        MockQuestionGroup.objects.bulk_create(rows)
+
+
 def create_exam(actor, data: dict):
     exam_type = data.get("type")
     title = data.get("title")
-    if exam_type not in {"ielts_academic", "ielts_general", "multilevel"} or not isinstance(title, str) or not 3 <= len(title) <= 200:
+    if exam_type not in {"ielts_academic", "ielts_general", "multilevel", "sat"} or not isinstance(title, str) or not 3 <= len(title) <= 200:
         raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
     skills = data.get("skills")
     if isinstance(skills, list) and not skills:
         raise ContractAPIException("VALIDATION_ERROR", "skills must contain at least 1 elements", 400)
+    if exam_type == "sat" and isinstance(skills, list):
+        if any(s not in SAT_SKILLS for s in skills):
+            raise ContractAPIException("VALIDATION_ERROR", "SAT skills must be rw_module_1, rw_module_2, math_module_1, or math_module_2", 400)
+    elif exam_type != "sat" and isinstance(skills, list):
+        if any(s not in SKILLS for s in skills):
+            raise ContractAPIException("VALIDATION_ERROR", "Invalid skills for exam type", 400)
     with transaction.atomic():
         stamp = now()
         exam = MockExam.objects.create(id=new_id(), assessment_policy=data.get("assessmentPolicy"), speaking_profile_version=CURRENT_SPEAKING_PROFILE if exam_type == "multilevel" else None, specification_version=CURRENT_SPEC if exam_type == "multilevel" else None, type=exam_type, title=title, description=data.get("description"), level=data.get("level"), practice_level=data.get("practiceLevel"), is_published=False, is_demo=bool(data.get("isDemo", False)), price=data.get("price", 0), is_free_for_approved=data.get("isFreeForApproved", True), created_by_id=actor.id, created_at=stamp, updated_at=stamp, profile=data.get("profile", "practice"), blueprint_ref=None, content_version=1)
         if data.get("starterStructure"):
             if exam_type == "multilevel": multilevel_preset(exam.id, data.get("skills"))
+            elif exam_type == "sat": sat_preset(exam.id, data.get("skills"))
             else: ielts_preset(exam.id, data.get("skills"))
         from django.db import connection
 
@@ -480,16 +541,22 @@ def _validate_duration_minutes(value):
 
 def create_section(actor, exam_id: str, data: dict):
     skill = data.get("skill")
-    if skill not in SKILLS:
+    if skill not in ALL_SKILLS:
         raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
     from .exam_timing import default_section_minutes
 
     def write(exam):
+        if exam.type == "sat" and skill not in SAT_SKILLS:
+            raise ContractAPIException("VALIDATION_ERROR", "SAT imtihonida faqat SAT modullari (rw_module_1..math_module_2) ruxsat etiladi", 400)
+        if exam.type != "sat" and skill in SAT_SKILLS:
+            raise ContractAPIException("VALIDATION_ERROR", "SAT modullari faqat SAT imtihoni uchun ruxsat etiladi", 400)
         if MockSection.objects.filter(exam_id=exam.id, skill=skill).exists():
             raise ContractAPIException("MOCK_SECTION_EXISTS", "Bu bo‘lim allaqachon mavjud", 409)
         raw_duration = data["durationMinutes"] if "durationMinutes" in data else default_section_minutes(exam.type, skill)
         duration = _validate_duration_minutes(raw_duration)
-        return MockSection.objects.create(id=new_id(), exam_id=exam.id, skill=skill, title=data.get("title"), sort_order=data.get("sortOrder", SKILLS.index(skill)), duration_minutes=duration, instructions=data.get("instructions"))
+        default_order = SAT_SKILLS.index(skill) if skill in SAT_SKILLS else SKILLS.index(skill)
+        default_title = SAT_MODULE_LABELS.get(skill) if skill in SAT_SKILLS else None
+        return MockSection.objects.create(id=new_id(), exam_id=exam.id, skill=skill, title=data.get("title") or default_title, sort_order=data.get("sortOrder", default_order), duration_minutes=duration, instructions=data.get("instructions"))
     section = _locked_mutation(actor, exam_id, write)
     audit_event(actor, "mock.section.create", "mockSection", section.id, new={"examId": exam_id, "skill": skill})
     return section
@@ -715,7 +782,7 @@ def add_questions(actor, group_id: str, data: dict):
     rows = data.get("questions")
     if not isinstance(rows, list) or not rows or len(rows) > 60:
         raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
-    for row in rows: _assert_question(row, group.section.skill in AUTO_SKILLS)
+    for row in rows: _assert_question(row, group.section.skill in AUTO_SKILLS, skill=group.section.skill)
     def write(exam):
         _assert_group_map_consistency(
             group,
@@ -738,7 +805,7 @@ def add_questions(actor, group_id: str, data: dict):
 def import_questions(actor, group_id: str, data: dict):
     from .mock_parse import build_correct_answers, parse_questions
     group = _group_or_throw(group_id)
-    parsed = parse_questions(data['text'])
+    parsed = parse_questions(data['text'], exam_type=group.section.exam.type, skill=group.section.skill)
     rows = parsed['questions']
     with transaction.atomic():
         exam = locked_exam(group.section.exam_id)
@@ -784,7 +851,7 @@ def update_question(actor, question_id: str, data: dict):
     group, exam, skill = question.group, question.group.section.exam, question.group.section.skill
     merged = {"number": data.get("number", question.number), "sortOrder": data.get("sortOrder", question.sort_order), "type": data.get("type", question.type), "prompt": data.get("prompt", question.prompt), "options": data.get("options", question.options), "correctAnswers": data.get("correctAnswers", question.correct_answers), "acceptedVariants": data.get("acceptedVariants", question.accepted_variants), "wordLimit": data.get("wordLimit", question.word_limit), "answerRule": data.get("answerRule", question.answer_rule), "points": data.get("points", question.points), "cefrLevel": data.get("cefrLevel", question.cefr_level), "skillTags": data.get("skillTags", question.skill_tags)}
     merged.update({key: data[key] for key in ("evidenceText", "audioStartSec") if key in data})
-    _assert_question(merged, skill in AUTO_SKILLS, complete=False)
+    _assert_question(merged, skill in AUTO_SKILLS, complete=False, skill=skill)
     def write(locked):
         _assert_group_map_consistency(
             group,
@@ -830,7 +897,7 @@ def save_group_content(actor, group_id: str, data: dict):
             raise ContractAPIException("MOCK_CONTENT_CONFLICT", "Savollar boshqa joyda o‘zgargan. Blokni qayta yuklang", 409)
         if any(question_id not in kept and question_id not in deleted for question_id in current):
             raise ContractAPIException("MOCK_CONTENT_CONFLICT", "Blokka yangi savollar qo‘shilgan. Saqlashdan oldin qayta yuklang", 409)
-        for row in incoming: _assert_question(row, group.section.skill in AUTO_SKILLS, complete=False)
+        for row in incoming: _assert_question(row, group.section.skill in AUTO_SKILLS, complete=False, skill=group.section.skill)
         _assert_group_map_consistency(
             group,
             incoming,
@@ -877,9 +944,11 @@ def readiness(actor, exam_id: str, effective_profile: str | None = None) -> dict
     items = [{"key": "has_content", "ok": bool(sections and group_count and question_count), "detail": f"{len(sections)} section(s), {group_count} group(s), {question_count} question(s)" if sections and group_count and question_count else "needs at least one section with a group and a question"}]
     is_full = tree['profile'] == 'full_mock'
     ielts = exam.type in ('ielts_academic', 'ielts_general')
+    is_sat = exam.type == 'sat'
     by_skill = {s['skill']: s for s in sections}
     if is_full:
-        for skill in ('listening', 'reading', 'writing') + (() if ielts else ('speaking',)):
+        required_full_skills = SAT_SKILLS if is_sat else (('listening', 'reading', 'writing') + (() if ielts else ('speaking',)))
+        for skill in required_full_skills:
             items.append(dict(key=skill + '_section', ok=skill in by_skill, detail='exists' if skill in by_skill else 'missing section'))
     from apps.legacy_schema.models import MockImportReviewIssue
 
@@ -889,6 +958,17 @@ def readiness(actor, exam_id: str, effective_profile: str | None = None) -> dict
         items.append(dict(key=key, ok=ok, detail=detail))
     persisted_groups = {s['id']: list(MockQuestionGroup.objects.filter(section_id=s['id']).order_by('sort_order')) for s in sections}
     persisted_questions = {g.id: list(MockQuestion.objects.filter(group_id=g.id).order_by('sort_order', 'number')) for gs in persisted_groups.values() for g in gs}
+    if is_sat:
+        for skill in SAT_SKILLS:
+            section = by_skill.get(skill)
+            if section is None:
+                continue
+            gs = persisted_groups[section['id']]
+            qs = [q for g in gs for q in persisted_questions[g.id]]
+            allowed_sat = set(sat_allowed_question_types(skill))
+            wrong_types = sorted({q.type for q in qs if q.type not in allowed_sat})
+            item(f'{skill}_content', len(qs) > 0 and not wrong_types,
+                 f'unsupported question type(s): {", ".join(wrong_types)}' if wrong_types else (f'{len(qs)} question(s)' if qs else 'needs at least one question'))
     for skill in ('listening', 'reading', 'writing', 'speaking'):
         section = by_skill.get(skill)
         if section is None:

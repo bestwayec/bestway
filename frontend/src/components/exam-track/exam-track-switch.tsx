@@ -26,8 +26,8 @@ export function ExamTrackSwitch() {
   return (
     <div className="flex flex-wrap items-center gap-3">
       <div role="group" aria-label={t("title")} className="inline-flex rounded-control border border-border bg-bg-subtle p-1">
-        {(["IELTS", "MULTILEVEL"] as ExamProgram[]).map((program) => {
-          const name = program === "IELTS" ? t("ieltsName") : t("multilevelName");
+        {(["IELTS", "MULTILEVEL", "SAT"] as ExamProgram[]).map((program) => {
+          const name = program === "IELTS" ? t("ieltsName") : program === "SAT" ? t("satName") : t("multilevelName");
           const active = current.activeProgram === program;
           const selectable = current.availablePrograms.includes(program) || selfSelect;
           const pending = save.isPending && save.variables?.activeProgram === program;

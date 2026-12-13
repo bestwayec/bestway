@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0",
+  "packageId": "sat-math-module-1-20261001080000",
+  "revision": 1,
+  "profile": "practice",
+  "source": {
+    "kind": "original_practice",
+    "label": "Digital SAT — Math Module 1",
+    "notes": "Edit or append your SAT module questions before publishing."
+  },
+  "exam": {
+    "type": "sat",
+    "title": "Digital SAT — Math Module 1",
+    "description": "Digital SAT single-module practice with automatic scaled score estimate.",
+    "level": "Digital SAT",
+    "isDemo": false,
+    "price": 0,
+    "isFreeForApproved": true,
+    "sections": [
+      {
+        "key": "math-m1",
+        "skill": "math_module_1",
+        "title": "Math — Module 1",
+        "instructions": "Solve each problem. For grid-in questions, enter a single number, decimal, or fraction.",
+        "durationMinutes": 35,
+        "groups": [
+          {
+            "key": "math-m1-g1",
+            "title": "Module 1 Questions",
+            "instructions": "Calculator allowed.",
+            "passageText": "",
+            "contentHtml": "",
+            "contentLayout": "document",
+            "audioScript": "",
+            "questions": [
+              {
+                "key": "math-m1-q1",
+                "number": 1,
+                "type": "multiple_choice",
+                "prompt": "If 3x + 7 = 22, what is the value of x?",
+                "options": [
+                  "3",
+                  "5",
+                  "7",
+                  "15"
+                ],
+                "correctAnswers": [
+                  "B"
+                ],
+                "acceptedVariants": [],
+                "points": 1,
+                "sourceRef": "sat-math-m1-q1"
+              },
+              {
+                "key": "math-m1-q2",
+                "number": 2,
+                "type": "math_spr",
+                "prompt": "If 4t = 2, what is the value of t? (Enter a decimal or fraction.)",
+                "options": [],
+                "correctAnswers": [
+                  "1/2"
+                ],
+                "acceptedVariants": [
+                  "0.5"
+                ],
+                "points": 1,
+                "sourceRef": "sat-math-m1-q2"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "media": [],
+  "reviewIssues": [
+    {
+      "key": "replace-template-placeholders",
+      "code": "OTHER",
+      "path": "/exam",
+      "message": "Template placeholders and sample answer keys must be replaced and verified against the source before publication.",
+      "sourceRef": "Generated Digital SAT import template"
+    }
+  ]
+}

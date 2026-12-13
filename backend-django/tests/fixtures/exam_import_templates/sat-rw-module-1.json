@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "1.0",
+  "packageId": "sat-rw-module-1-20261001080000",
+  "revision": 1,
+  "profile": "practice",
+  "source": {
+    "kind": "original_practice",
+    "label": "Digital SAT — Reading & Writing Module 1",
+    "notes": "Edit or append your SAT module questions before publishing."
+  },
+  "exam": {
+    "type": "sat",
+    "title": "Digital SAT — Reading & Writing Module 1",
+    "description": "Digital SAT single-module practice with automatic scaled score estimate.",
+    "level": "Digital SAT",
+    "isDemo": false,
+    "price": 0,
+    "isFreeForApproved": true,
+    "sections": [
+      {
+        "key": "rw-m1",
+        "skill": "rw_module_1",
+        "title": "Reading & Writing — Module 1",
+        "instructions": "Choose the best answer for each question.",
+        "durationMinutes": 32,
+        "groups": [
+          {
+            "key": "rw-m1-g1",
+            "title": "Module 1 Questions",
+            "instructions": "Read the text carefully and select the best choice.",
+            "passageText": "Astronomers analyzing archival telescope plates discovered that a faint binary star system had dimmed cyclically every eleven years, matching a previously unmodeled dust cloud.",
+            "contentHtml": "",
+            "contentLayout": "document",
+            "audioScript": "",
+            "questions": [
+              {
+                "key": "rw-m1-q1",
+                "number": 1,
+                "type": "multiple_choice",
+                "prompt": "Which choice best states the main finding described in the text?",
+                "options": [
+                  "Archival plates revealed a periodic dimming linked to a dust cloud.",
+                  "Telescope mirrors degrade every eleven years.",
+                  "Binary star systems never produce dust clouds.",
+                  "Astronomers stopped using archival plates after modeling dust."
+                ],
+                "correctAnswers": [
+                  "A"
+                ],
+                "acceptedVariants": [],
+                "points": 1,
+                "sourceRef": "sat-rw-m1-q1"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "media": [],
+  "reviewIssues": [
+    {
+      "key": "replace-template-placeholders",
+      "code": "OTHER",
+      "path": "/exam",
+      "message": "Template placeholders and sample answer keys must be replaced and verified against the source before publication.",
+      "sourceRef": "Generated Digital SAT import template"
+    }
+  ]
+}

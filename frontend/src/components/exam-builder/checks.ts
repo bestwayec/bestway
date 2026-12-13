@@ -14,6 +14,8 @@ export interface Check {
   target: Selection;
 }
 
+import { parseSatSprPreview } from "@/lib/sat";
+
 const OPTION_TYPES: ReadonlySet<string> = new Set([
   "multiple_choice",
   "multi_select",
@@ -21,7 +23,14 @@ const OPTION_TYPES: ReadonlySet<string> = new Set([
   "matching_headings",
 ]);
 
-const AUTO_SKILLS: ReadonlySet<MockSkill> = new Set(["listening", "reading"]);
+const AUTO_SKILLS: ReadonlySet<MockSkill> = new Set([
+  "listening",
+  "reading",
+  "rw_module_1",
+  "rw_module_2",
+  "math_module_1",
+  "math_module_2",
+]);
 
 function isAuto(q: MockQuestion, skill: MockSkill): boolean {
   if (q.type === "essay_task1" || q.type === "essay_task2" || q.type === "speaking_task")
@@ -40,6 +49,9 @@ export function questionIssues(q: MockQuestion, skill: MockSkill): string[] {
   if (isAuto(q, skill)) {
     const keys = (q.correctAnswers ?? []).filter((a) => a.trim() !== "");
     if (keys.length === 0) out.push(`Q${q.number}: answer key is missing`);
+    if (q.type === "math_spr" && keys.some((k) => !parseSatSprPreview(k).valid)) {
+      out.push(`Q${q.number}: SAT numeric answer must be a valid number or fraction`);
+    }
   }
   if (q.wordLimit != null && (!Number.isFinite(q.wordLimit) || q.wordLimit < 1)) {
     out.push(`Q${q.number}: word limit must be 1 or more`);

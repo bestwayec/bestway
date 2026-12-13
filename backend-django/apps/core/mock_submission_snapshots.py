@@ -199,6 +199,14 @@ def notify(attempt):
             return
         else:
             headline = '; '.join(f"{skill}: {number(raw['score'])}/{number(raw['max'])}" for skill,raw in (attempt.raw_scores or {}).items())+' (qisman mashq, umumiy daraja berilmaydi)' if is_partial(attempt) else f"estimated (unofficial): {number(attempt.overall_score)}/75 · {attempt.cefr_level or '—'}" if versioned(attempt) else f"daraja: {attempt.cefr_level or '—'}"
+    elif attempt.exam.type == 'sat':
+        sat = attempt.standard_scores if isinstance(attempt.standard_scores, dict) else {}
+        if sat.get('totalScore') is not None:
+            rw = (sat.get('readingWriting') or {}).get('scaledScore')
+            mt = (sat.get('math') or {}).get('scaledScore')
+            headline = f"SAT Score: {number(sat.get('totalScore'))}/1600 (R&W: {number(rw)}, Math: {number(mt)})"
+        else:
+            headline = '; '.join(f"{skill}: {number(raw['score'])}/{number(raw['max'])}" for skill, raw in (attempt.raw_scores or {}).items())
     else:
         headline = 'Overall Band: '+number(attempt.overall_band)
     title = student_title(attempt.exam.title)

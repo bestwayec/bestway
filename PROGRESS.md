@@ -7,6 +7,20 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 66-BLOK: Digital SAT Exam Track, Section Builder, Importer & 400–1600 Scoring (branch `feat/digital-sat-track`)
+- **Backend Digital SAT Schema, Authoring & Scoring (`apps/legacy_schema/models.py`, `0002_digital_sat_enums.py`, `sat_scoring.py`, `mock_authoring.py`, `mock_scoring.py`, `mock_rules.py`, `exam_programs.py`, `exam_timing.py`, `exam_blueprint.py`)**:
+  - `ExamProgram.SAT`, `MockExamType.SAT`, `MockSkill` (`rw_module_1`, `rw_module_2`, `math_module_1`, `math_module_2`) va `MockQuestionType.MATH_SPR` faqat qo'shimcha (additive, non-destructive) `ALTER TYPE ... ADD VALUE IF NOT EXISTS` migratsiyasi bilan qo'shildi (`makemigrations --check --dry-run` 0 ta o'zgarish).
+  - Reading & Writing (Module 1 & 2, 32 min) va Math (Module 1 & 2, 35 min) uchun bo'limma-bo'lim va to'liq 4 modulli yaratish/tahrirlash, Math SPR (grid-in) sonli ekvivalentlik (`0.5`, `.5`, `1/2`, manfiy sonlar, aralash kasrlar, davriy kasrlar) hamda avtomatik 400–1600 (R&W 200–800 + Math 200–800, 10 ballik qadam) baholash dvigateli yaratildi.
+  - `mock_import_validate.py`, `mock_imports.py`, `mock_parse.py`, `mock_export.py` va `GET /v1/mock/exam-imports/sat-template` orqali SAT JSON shablonlari, qisqa JSON importi, dry-run tekshiruvi va kasrlarni buzmaydigan bulk-paste parser qo'shildi.
+  - O'quvchi javob kalitlari (`correctAnswers`, `acceptedVariants`, `reviewExplanation`) yakunlanmagan urinishlarda qat'iy yashiriladi.
+- **Frontend Exam Builder, Runner & SAT Result Screen (`frontend/src/lib/sat.ts`, `ExamSetup.tsx`, `Sidebar.tsx`, `SectionPanel.tsx`, `JsonImportDialog.tsx`, `import-templates.ts`, `objective-question-input.tsx`, `sat-result-breakdown.tsx`, `mock-result-view.tsx`, `messages/en.json`, `messages/uz.json`)**:
+  - `ExamSetup`, `Sidebar`, `SectionPanel` va `JsonImportDialog` da Digital SAT turi, modullar bo'yicha tahrirlash va 5 ta tayyor Digital SAT JSON shabloni qo'shildi.
+  - `ObjectiveQuestionInput` da Math SPR sonli kiritish (jonli qiymat ko'rinishi bilan), yengil formula formatlash va SAT MCQ uchun variantni chizib tashlash (eliminator) qo'shildi.
+  - `SatResultBreakdown` va `AttemptScoreSummary` da 400–1600 umumiy ball, R&W (200–800), Math (200–800) va har bir modul kesimidagi aniqlik/xato tahlili (`uz`/`en` tarjimalari bilan) chiqariladi.
+- **Testlar va Tekshiruvlar**:
+  - Backend: `tests/test_sat_exam_track.py` va 23 ta template fixture tekshiruvi (`204 passed, 23 subtests passed`).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (`173/173` test files, `1,163/1,163` tests passed, jumladan `sat-exam-track.spec.ts` va i18n parity).
+
 ### 65-BLOK: Pure Django Schema Ownership & Migration Consolidation (branch `refactor/pure-django-migrations`)
 - **Django-Managed Platform Schema (`apps/legacy_schema/models.py`, `apps/legacy_schema/migrations/0001_initial.py`, `apps/legacy_schema/migrations/sql/0001_initial_postgres.sql`)**:
   - `LegacyModel.Meta.managed = True` yoqildi va 39 ta platforma modeli hamda 21 ta PostgreSQL ENUM turi uchun `SeparateDatabaseAndState` asosidagi idempotent, destruktiv SQL siz (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `pg_constraint` tekshiruvi, `reverse_sql=RunSQL.noop`) `legacy_schema.0001_initial` migratsiyasi yaratildi.

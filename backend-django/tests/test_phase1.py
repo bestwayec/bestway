@@ -68,7 +68,7 @@ class LegacyMappingTests(SimpleTestCase):
 
     def test_enum_values_are_exact_prisma_values(self):
         self.assertEqual(RoleValues(models.Role), {"super_admin", "admin", "teacher", "student", "parent"})
-        self.assertEqual(RoleValues(models.ExamProgram), {"IELTS", "MULTILEVEL"})
+        self.assertEqual(RoleValues(models.ExamProgram), {"IELTS", "MULTILEVEL", "SAT"})
         self.assertIn("PRACTICE_AUTO_AI", RoleValues(models.AssessmentPolicyMode))
         self.assertIn("speaking_task", RoleValues(models.MockQuestionType))
 

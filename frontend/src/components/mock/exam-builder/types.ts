@@ -80,6 +80,7 @@ export const AUTO_TYPES: MockQuestionType[] = [
   "table_completion",
   "short_answer",
   "map_labelling",
+  "math_spr",
 ];
 
 export const GROUPED_TYPES: Array<{ group: string; types: MockQuestionType[] }> = [
@@ -95,6 +96,7 @@ export const GROUPED_TYPES: Array<{ group: string; types: MockQuestionType[] }> 
       "summary_completion",
       "table_completion",
       "short_answer",
+      "math_spr",
     ],
   },
   { group: "Match", types: ["matching", "matching_headings", "map_labelling"] },
@@ -117,6 +119,7 @@ export const QTYPE_LABEL: Record<MockQuestionType, string> = {
   essay_task1: "Writing Task 1",
   essay_task2: "Writing Task 2",
   speaking_task: "Speaking task",
+  math_spr: "Math Grid-in (SPR)",
 };
 
 export function newQuestion(

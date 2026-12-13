@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, ArrowRight, BookOpenText, GraduationCap, Languages } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpenText, Calculator, GraduationCap, Languages } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Link, useRouter } from "@/i18n/navigation";
@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/app/page-header";
 import { useCreateMockExam } from "@/hooks/use-mock";
 import { ApiError } from "@/lib/api-client";
 import type { MockExamType, MockSkill, PracticeLevel } from "@/lib/types";
-import { EXAM_TYPES, EXAM_TYPE_LABEL, tx } from "./types";
+import { EXAM_TYPES, EXAM_TYPE_LABEL, SAT_SKILL_ORDER, SKILL_META, tx } from "./types";
 import { PracticeLevelField } from "./PracticeLevelField";
 
 const ALL_SKILLS: MockSkill[] = ["listening", "reading", "writing", "speaking"];
@@ -21,12 +21,14 @@ const TYPE_ICON: Record<MockExamType, typeof BookOpenText> = {
   ielts_academic: GraduationCap,
   ielts_general: BookOpenText,
   multilevel: Languages,
+  sat: Calculator,
 };
 
 const TYPE_HINT: Record<MockExamType, string> = {
   ielts_academic: "Full academic format · bands 0–9",
   ielts_general: "General training format · bands 0–9",
   multilevel: "Level placement · CEFR result (A1–C1)",
+  sat: "Digital SAT · R&W + Math · 400–1600 scale",
 };
 
 /**
@@ -51,6 +53,17 @@ export function ExamSetup() {
   const [skills, setSkills] = React.useState<MockSkill[]>(["reading"]);
   const [practiceLevel, setPracticeLevel] = React.useState<PracticeLevel | null>(null);
 
+  const availableSkills = type === "sat" ? SAT_SKILL_ORDER : ALL_SKILLS;
+
+  function handleSelectType(nextType: MockExamType) {
+    setType(nextType);
+    if (nextType === "sat") {
+      setSkills(["rw_module_1"]);
+    } else if (type === "sat") {
+      setSkills(["reading"]);
+    }
+  }
+
   function toggleSkill(skill: MockSkill) {
     setSkills((prev) =>
       prev.includes(skill) ? prev.filter((s) => s !== skill) : [...prev, skill],
@@ -69,7 +82,7 @@ export function ExamSetup() {
       return;
     }
     const full = mode === "full";
-    const chosen = full ? ALL_SKILLS : ALL_SKILLS.filter((s) => skills.includes(s));
+    const chosen = full ? availableSkills : availableSkills.filter((s) => skills.includes(s));
     if (chosen.length === 0) {
       setError(tx(t, "needOneSkill", "Select at least one skill."));
       return;
@@ -119,7 +132,7 @@ export function ExamSetup() {
           <CardTitle>{tx(t, "examType", "Exam type")}</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Exam type">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" role="radiogroup" aria-label="Exam type">
             {EXAM_TYPES.map((ty) => {
               const Icon = TYPE_ICON[ty];
               const active = type === ty;
@@ -129,7 +142,7 @@ export function ExamSetup() {
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  onClick={() => setType(ty)}
+                  onClick={() => handleSelectType(ty)}
                   className={`min-h-[88px] min-w-0 rounded-control border p-4 text-left transition sm:p-3 ${
                     active
                       ? "border-brand bg-brand-subtle"
@@ -197,7 +210,7 @@ export function ExamSetup() {
                 {tx(t, "chooseSkills", "Choose skills")}
               </legend>
               <div className="mt-1.5 flex flex-wrap gap-2">
-                {ALL_SKILLS.map((s) => {
+                {availableSkills.map((s) => {
                   const active = skills.includes(s);
                   return (
                     <button
@@ -205,13 +218,13 @@ export function ExamSetup() {
                       type="button"
                       aria-pressed={active}
                       onClick={() => toggleSkill(s)}
-                      className={`min-h-9 rounded-field border px-3 text-sm font-medium capitalize transition ${
+                      className={`min-h-9 rounded-field border px-3 text-sm font-medium transition ${
                         active
                           ? "border-brand bg-brand-subtle text-fg"
                           : "border-border text-fg-muted hover:border-fg-subtle hover:text-fg"
                       }`}
                     >
-                      {s}
+                      {SKILL_META[s]?.label ?? s}
                     </button>
                   );
                 })}
@@ -228,7 +241,11 @@ export function ExamSetup() {
         <input type="checkbox" checked={starterStructure} onChange={(event) => setStarterStructure(event.target.checked)} className="mt-1 accent-[var(--brand)]" />
         <span>
           <span className="block text-sm font-semibold">{t("starterTitle")}</span>
-          <span className="mt-1 block text-xs text-fg-muted">{t(type === "multilevel" ? "starterMultilevel" : "starterIelts")}</span>
+          <span className="mt-1 block text-xs text-fg-muted">
+            {type === "sat"
+              ? tx(t, "starterSat", "Creates Digital SAT modules (Reading & Writing 32 min, Math 35 min) with starter question sets.")
+              : t(type === "multilevel" ? "starterMultilevel" : "starterIelts")}
+          </span>
         </span>
       </label>
 
@@ -242,7 +259,7 @@ export function ExamSetup() {
               id="eb-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="IELTS Mock 1 — Academic"
+              placeholder={type === "sat" ? "Digital SAT Practice Test 1" : "IELTS Mock 1 — Academic"}
               autoFocus
             />
           </Field>

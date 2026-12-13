@@ -291,7 +291,7 @@ export function GroupEditor({
     const maxLocal = p.questions.reduce((m, q) => Math.max(m, q.number), 0);
     const maxExam = nextQuestionNumber(detail.sections, { id: sectionId }) - 1;
     const number = Math.max(maxLocal, maxExam) + 1;
-    const specPart = detail.profile === 'full_mock' ? detail.specification?.[skill].parts[detail.sections.find((s) => s.id === sectionId)?.groups.findIndex((g) => g.id === groupId) ?? 0] : undefined;
+    const specPart = detail.profile === 'full_mock' ? detail.specification?.[skill]?.parts[detail.sections.find((s) => s.id === sectionId)?.groups.findIndex((g) => g.id === groupId) ?? 0] : undefined;
     const preset = formatPreset && (!specPart || specPart.types.includes(formatPreset.type)) ? formatPreset : undefined;
     const type = preset?.type ?? (specPart?.types[0] as MockQuestionType | undefined) ?? defaultTypeFor(skill, p.questions);
     const auto = type !== "essay_task1" && type !== "essay_task2" && type !== "speaking_task";
@@ -304,7 +304,7 @@ export function GroupEditor({
 
   const serverAudio = `/api/backend/mock/groups/${group.id}/audio`;
   const serverImage = `/api/backend/mock/groups/${group.id}/image`;
-  const specificationPart = detail.profile === 'full_mock' ? detail.specification?.[skill].parts[detail.sections.find((s) => s.id === sectionId)?.groups.findIndex((g) => g.id === groupId) ?? 0] : undefined;
+  const specificationPart = detail.profile === 'full_mock' ? detail.specification?.[skill]?.parts[detail.sections.find((s) => s.id === sectionId)?.groups.findIndex((g) => g.id === groupId) ?? 0] : undefined;
   const allowedTypes = (specificationPart?.types as MockQuestionType[] | undefined) ?? TYPES_BY_SKILL[skill];
   // Unsaved visual draft for student preview (Task 9): same question mapping as
   // previewGroup, but passage/questions come from visual state. Constant id keeps

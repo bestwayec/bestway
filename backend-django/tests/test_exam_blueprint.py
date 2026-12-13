@@ -172,7 +172,7 @@ class BlueprintApiTests(SimpleTestCase):
         response = self.api().get("/v1/exam-blueprints")
         self.assertEqual(response.status_code, 200)
         data = response.data["data"]
-        self.assertEqual(sorted(data["exams"]), ["ielts_academic", "ielts_general", "multilevel"])
+        self.assertEqual(sorted(data["exams"]), ["ielts_academic", "ielts_general", "multilevel", "sat"])
         self.assertEqual(data["blueprintVersion"], exam_blueprint.BLUEPRINT_VERSION)
 
     def test_one_blueprint_and_unknown_type(self):

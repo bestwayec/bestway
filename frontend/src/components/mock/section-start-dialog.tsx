@@ -11,7 +11,16 @@ import type { MockAttemptMode, MockPracticeSkill, MockSkill } from "@/lib/types"
 export type PracticeChoice = { groupIds?: string[]; timer?: "none" | "section" | "part" };
 
 /** Default section time when the author gave none (the server uses the same defaults). */
-const DEFAULT_MINUTES: Record<MockSkill, number> = { listening: 40, reading: 60, writing: 60, speaking: 15 };
+const DEFAULT_MINUTES: Record<MockSkill, number> = {
+  listening: 40,
+  reading: 60,
+  writing: 60,
+  speaking: 15,
+  rw_module_1: 32,
+  rw_module_2: 32,
+  math_module_1: 35,
+  math_module_2: 35,
+};
 
 /** A part's share of the section time by questions, in whole minutes (at least one), like the server. */
 export function partMinutes(sectionMinutes: number, partQuestions: number, sectionQuestions: number): number {

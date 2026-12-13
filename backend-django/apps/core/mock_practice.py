@@ -11,9 +11,10 @@ from common.api.exceptions import ContractAPIException
 from .mock_content import exam_content_units
 from .mock_rules import MANUAL_TYPES, QUESTION_TYPES, objective_question_issues
 from .multilevel import SPECS, authored
+from .sat_scoring import SAT_SKILLS, sat_allowed_question_types
 
 SCOPE_KEY = '__practice_scope'
-PRACTICE_SKILLS = ('listening', 'reading', 'writing', 'speaking')
+PRACTICE_SKILLS = ('listening', 'reading', 'writing', 'speaking', *SAT_SKILLS)
 PLACEHOLDER = re.compile(r'\bREPLACE(?:\s+[—-]\s+|\s+WITH THE COMPLETE TEXT\b)')
 
 
@@ -64,7 +65,7 @@ def task_scope(tree, media_exists):
     Referenced media and the required picture part must still be available.
     """
     exam_type = tree.get('type')
-    if exam_type not in ('multilevel', 'ielts_academic', 'ielts_general'):
+    if exam_type not in ('multilevel', 'ielts_academic', 'ielts_general', 'sat'):
         return dict(skills=[], questionIds=[])
     spec = None
     if exam_type == 'multilevel':
@@ -110,7 +111,7 @@ def task_scope(tree, media_exists):
             if exam_type == 'multilevel' and skill == 'writing' and len(questions) != 1:
                 continue
 
-            is_auto = skill in ('listening', 'reading')
+            is_auto = skill in ('listening', 'reading', *SAT_SKILLS)
             for question in questions:
                 qtype = question.get('type')
                 prompt = question.get('prompt')
@@ -118,6 +119,9 @@ def task_scope(tree, media_exists):
 
                 if exam_type == 'multilevel':
                     if types is not None and qtype not in types:
+                        continue
+                elif exam_type == 'sat':
+                    if qtype not in sat_allowed_question_types(skill):
                         continue
                 else:
                     if skill == 'writing' and qtype not in ('essay_task1', 'essay_task2') or skill == 'speaking' and qtype != 'speaking_task' or is_auto and (qtype in MANUAL_TYPES or qtype not in QUESTION_TYPES):
@@ -196,7 +200,7 @@ def practice_plan(exam, _auto_seed=True):
 
     from .mock_authoring import group_payload, question_payload
     from .mock_media import resolve_key
-    if exam.type not in ('multilevel', 'ielts_academic', 'ielts_general'):
+    if exam.type not in ('multilevel', 'ielts_academic', 'ielts_general', 'sat'):
         return dict(skills=[], questionIds=[])
     # Unresolved import validation is not an authorisation to use sample content.
     if MockImportReviewIssue.objects.filter(import_record__exam_id=exam.id, status='open').exists():
@@ -239,13 +243,14 @@ def metadata(exam):
     value = practice_plan(exam)
     skills = list(value['skills'])
     q_ids = list(value['questionIds'])
-    for skill in PRACTICE_SKILLS:
+    candidate_skills = SAT_SKILLS if exam.type == 'sat' else ('listening', 'reading', 'writing', 'speaking')
+    for skill in candidate_skills:
         if skill not in skills:
             fb_ids = _authored_skill_question_ids(exam, skill)
             if fb_ids:
                 skills.append(skill)
                 q_ids.extend(fb_ids)
-    ordered_skills = [s for s in PRACTICE_SKILLS if s in skills]
+    ordered_skills = [s for s in candidate_skills if s in skills]
     ready = bool(q_ids)
     return dict(
         practiceReady=ready,

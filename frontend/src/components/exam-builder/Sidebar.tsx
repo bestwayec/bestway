@@ -2,6 +2,7 @@
 
 import {
   BookOpenText,
+  Calculator,
   CheckCircle2,
   Circle,
   ClipboardList,
@@ -22,13 +23,17 @@ import type { MockExamDetail, MockGroup, MockSkill } from "@/lib/types";
 import { examContentUnits } from "@/lib/exam-content-units";
 import { groupIssueCount, groupSourceStatuses, type GroupSourceStatus } from "./checks";
 import { clusterReadingPassages } from "./reading-passage-clusters";
-import { SKILL_META, SKILL_ORDER, tx, type Selection } from "./types";
+import { SKILL_META, skillOrderForExam, tx, type Selection } from "./types";
 
 const SKILL_ICON: Record<MockSkill, typeof Headphones> = {
   listening: Headphones,
   reading: BookOpenText,
   writing: PenLine,
   speaking: Mic,
+  rw_module_1: BookOpenText,
+  rw_module_2: BookOpenText,
+  math_module_1: Calculator,
+  math_module_2: Calculator,
 };
 
 function rangeLabel(questions: Array<{ number: number }>): string | null {
@@ -116,7 +121,7 @@ export function Sidebar({
     const section = bySkill.get(skill);
     if (!section) {
       createSection.mutate(
-        { skill, title: skill.charAt(0).toUpperCase() + skill.slice(1), sortOrder: detail.sections.length },
+        { skill, title: SKILL_META[skill]?.label ?? (skill.charAt(0).toUpperCase() + skill.slice(1)), sortOrder: detail.sections.length },
         {
           onSuccess: (s) => onSelect({ kind: "section", sectionId: (s as { id: string }).id }),
         },
@@ -177,11 +182,11 @@ export function Sidebar({
             </span>
           </OutlineButton>
 
-          {SKILL_ORDER.map((skill) => {
+          {skillOrderForExam(detail.type).map((skill) => {
             const section = bySkill.get(skill);
             const meta = SKILL_META[skill];
             const Icon = SKILL_ICON[skill];
-            const name = skill.charAt(0).toUpperCase() + skill.slice(1);
+            const name = meta.label ?? (skill.charAt(0).toUpperCase() + skill.slice(1));
             const open = Boolean(
               (selection.kind === "section" && selection.sectionId === section?.id) ||
                 (selection.kind === "group" &&

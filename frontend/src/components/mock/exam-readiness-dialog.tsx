@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
-import { BookOpenText, CalendarClock, CheckCircle2, Clock, FileQuestion, Headphones, Mic, PenLine, ShieldCheck, XCircle } from "lucide-react";
+import { BookOpenText, Calculator, CalendarClock, CheckCircle2, Clock, FileQuestion, Headphones, Mic, PenLine, ShieldCheck, XCircle } from "lucide-react";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -10,7 +10,16 @@ import { api } from "@/lib/api-client";
 import { DeviceCheck, type ReadinessSummary } from "./device-check";
 import type { MockSkill } from "@/lib/types";
 
-const SKILL_ICON: Record<MockSkill, typeof Headphones> = { listening: Headphones, reading: BookOpenText, writing: PenLine, speaking: Mic };
+const SKILL_ICON: Record<MockSkill, typeof Headphones> = {
+  listening: Headphones,
+  reading: BookOpenText,
+  writing: PenLine,
+  speaking: Mic,
+  rw_module_1: BookOpenText,
+  rw_module_2: BookOpenText,
+  math_module_1: Calculator,
+  math_module_2: Calculator,
+};
 const tashkent = (iso: string) => new Date(iso).toLocaleString(undefined, { timeZone: "Asia/Tashkent", dateStyle: "medium", timeStyle: "short" });
 
 export type AssignmentWindow = { assignmentTitle?: string; timingPolicy?: string; opensAt?: string | null; deadline?: string };

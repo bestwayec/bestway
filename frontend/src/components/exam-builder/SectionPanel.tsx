@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, Plus, Save, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, FileJson, Plus, Save, Trash2, XCircle } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ export function SectionPanel({
   onSelect,
   registerSave,
   onDirty,
+  onOpenJsonImport,
 }: {
   examId: string;
   detail: MockExamDetail;
@@ -33,6 +34,7 @@ export function SectionPanel({
   onSelect: (s: Selection) => void;
   registerSave: (fn: (() => Promise<boolean>) | null) => void;
   onDirty: (d: boolean) => void;
+  onOpenJsonImport?: () => void;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
@@ -94,8 +96,9 @@ export function SectionPanel({
 
   if (!section) return null;
   const meta = SKILL_META[section.skill];
-  const skillName = section.skill.charAt(0).toUpperCase() + section.skill.slice(1);
+  const skillName = meta.label ?? (section.skill.charAt(0).toUpperCase() + section.skill.slice(1));
   const questionCount = section.groups.reduce((a, g) => a + g.questions.length, 0);
+  const isSatSection = detail.type === "sat";
   // Generic fallback panel (only reached for unknown skills) — still guard
   // listening: its timing is audio-derived, never durationMinutes (backend
   // computeSkillTiming; keep in sync).
@@ -126,8 +129,8 @@ export function SectionPanel({
 
   return (
     <div className="space-y-4">
-      {detail.specification && <Card className="space-y-2 p-4"><p className="font-semibold">{detail.specificationVersion}</p>
-        {detail.specification[section.skill].parts.map((part) => <p key={part.key} className="text-sm">{part.key}: {part.count} questions/responses · {part.types.join(', ')}{part.rawMax ? ` · holistic raw maximum ${part.rawMax}` : ''}{part.wordMin ? ` · ${part.wordMin}–${part.wordMax} words` : ''}</p>)}
+      {detail.specification && detail.specification[section.skill] && <Card className="space-y-2 p-4"><p className="font-semibold">{detail.specificationVersion}</p>
+        {detail.specification[section.skill]!.parts.map((part) => <p key={part.key} className="text-sm">{part.key}: {part.count} questions/responses · {part.types.join(', ')}{part.rawMax ? ` · holistic raw maximum ${part.rawMax}` : ''}{part.wordMin ? ` · ${part.wordMin}–${part.wordMax} words` : ''}</p>)}
       </Card>}
       <Card>
         <CardHeader>
@@ -189,6 +192,17 @@ export function SectionPanel({
               <Save className="size-4 shrink-0" aria-hidden />
               {tc("save")}
             </Button>
+            {isSatSection && onOpenJsonImport && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={onOpenJsonImport}
+                className="min-h-9 justify-center sm:w-auto"
+              >
+                <FileJson className="size-4 shrink-0" aria-hidden />
+                {tx(t, "importSatJson", "Import SAT JSON")}
+              </Button>
+            )}
             <Button
               size="sm"
               variant="danger"
