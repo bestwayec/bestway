@@ -7,11 +7,12 @@ import json
 
 from django.db import connection
 from django.http import HttpResponse
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 
 from apps.legacy_schema.models import MockSection
 from common.api.exceptions import ContractAPIException
 from common.auth.permissions import Authenticated
+from common.auth.throttling import LiveRoomPinThrottle
 
 from . import exam_import_service, live_exam_service, prediction_service
 from .mock_attempt_views import success
@@ -236,6 +237,7 @@ def live_rooms_view(request):
 
 @api_view(["GET", "POST"])
 @permission_classes([Authenticated])
+@throttle_classes([LiveRoomPinThrottle])
 def live_room_join_view(request):
     if request.method == "GET":
         pin = request.query_params.get("pin") or ""
@@ -252,8 +254,9 @@ def live_room_join_view(request):
 
 @api_view(["GET"])
 @permission_classes([Authenticated])
+@throttle_classes([LiveRoomPinThrottle])
 def live_room_pin_view(request, pin: str):
-    return success(live_exam_service.get_session_by_pin(pin))
+    return success(live_exam_service.get_session_by_pin(pin, actor=request.user))
 
 
 @api_view(["GET"])
@@ -306,6 +309,7 @@ def live_room_telemetry_view(request):
 @api_view(["GET"])
 @permission_classes([Authenticated])
 def live_room_proctor_status_view(request, room_pin: str):
+    require_role(request, "teacher", "admin", "super_admin")
     return success(live_exam_service.get_proctor_status(request.user, room_pin))
 
 

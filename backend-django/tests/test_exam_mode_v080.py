@@ -285,6 +285,7 @@ class LiveExamServiceExportTests(SimpleTestCase):
             "session": {
                 "id": "room-1",
                 "pin": "482915",
+                "teacherId": "teacher-1",
                 "title": "IELTS Full Live Mock",
                 "examTitle": "IELTS Academic Test 1",
                 "examType": "ielts_academic",

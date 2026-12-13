@@ -12,6 +12,7 @@ from apps.legacy_schema.models import GalleryImage, Teacher
 from common.api.exceptions import ContractAPIException
 
 from .domain_contracts import invalid, js_length
+from .file_signatures import matches_image_signature, matches_video_signature, read_header
 from .game_points_views import js_number
 from .system_settings import audit
 
@@ -63,6 +64,11 @@ def save_upload(file, directory, limit=10*1024*1024):
     if not file.content_type.startswith('image/' if image else 'video/') or ext not in extensions:
         raise ContractAPIException('INVALID_FILE_TYPE', message, 400)
     if file.size > limit: raise ContractAPIException('PAYLOAD_TOO_LARGE', 'File too large', 413)
+    header = read_header(file)
+    if image and not matches_image_signature(header, ext):
+        raise ContractAPIException('INVALID_FILE_TYPE', message, 400)
+    if not image and not matches_video_signature(header, ext):
+        raise ContractAPIException('INVALID_FILE_TYPE', message, 400)
     key = f'{directory}/{uuid4()}{ext}'
     target = storage_path(key); target.parent.mkdir(parents=True, exist_ok=True)
     with target.open('wb') as output:

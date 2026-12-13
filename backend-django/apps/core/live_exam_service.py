@@ -201,6 +201,62 @@ def _session_row_to_dict(row) -> dict:
     }
 
 
+def _is_session_manager(actor, session: dict) -> bool:
+    if not actor or not getattr(actor, "is_authenticated", False):
+        return False
+    role = getattr(actor, "role", None)
+    if role in ("admin", "super_admin"):
+        return True
+    return role == "teacher" and session.get("teacherId") == getattr(actor, "id", None)
+
+
+def assert_session_manager(actor, session: dict) -> None:
+    """Enforce that actor is an admin/super_admin or the teacher who owns the live exam session."""
+    if not actor or not getattr(actor, "is_authenticated", False):
+        raise ContractAPIException("UNAUTHORIZED", "Avval tizimga kiring", 401)
+    if not _is_session_manager(actor, session):
+        raise ContractAPIException("FORBIDDEN", "Faqat xona egasi yoki admin bu amalni bajara oladi", 403)
+
+
+def _session_join_metadata(session: dict) -> dict:
+    """Minimal non-sensitive room fields safe for PIN join preview and participants."""
+    return {
+        "id": session["id"],
+        "roomId": session["roomId"],
+        "pin": session["pin"],
+        "title": session["title"],
+        "examTitle": session["examTitle"],
+        "examType": session["examType"],
+        "simulatorMode": session["simulatorMode"],
+        "status": session["status"],
+        "durationMinutes": session["durationMinutes"],
+    }
+
+
+def _is_session_participant_or_member(actor, session: dict) -> bool:
+    if not actor or not getattr(actor, "is_authenticated", False):
+        return False
+    actor_id = getattr(actor, "id", None)
+    if not actor_id:
+        return False
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT 1 FROM "LiveExamParticipant" WHERE "session_id"=%s AND "student_id"=%s LIMIT 1',
+            [session["id"], actor_id],
+        )
+        if cursor.fetchone():
+            return True
+    group_id = session.get("groupId")
+    if group_id:
+        from .classroom_roster import active_enrollments
+
+        if active_enrollments(group_id=group_id, student_id=actor_id).exists():
+            return True
+        if StudentProfile.objects.filter(user_id=actor_id, group_id=group_id).exists():
+            return True
+    return False
+
+
 def create_session(actor, data: dict) -> dict:
     """Create a new Live Exam Session with a unique 6-digit PIN."""
     ensure_live_exam_tables()
@@ -252,11 +308,15 @@ def create_session(actor, data: dict) -> dict:
 
 def list_sessions(actor, group_id: str | None = None, status: str | None = None) -> list[dict]:
     ensure_live_exam_tables()
+    role = getattr(actor, "role", None)
     filters = []
     params = []
-    if getattr(actor, "role", None) == "teacher":
+    if role == "teacher":
         filters.append('"teacher_id"=%s')
         params.append(actor.id)
+    elif role not in ("admin", "super_admin"):
+        filters.append('"id" IN (SELECT "session_id" FROM "LiveExamParticipant" WHERE "student_id"=%s)')
+        params.append(getattr(actor, "id", ""))
     if group_id:
         filters.append('"group_id"=%s')
         params.append(group_id)
@@ -278,10 +338,13 @@ def list_sessions(actor, group_id: str | None = None, status: str | None = None)
             params,
         )
         rows = cursor.fetchall()
-    return [_session_row_to_dict(r) for r in rows]
+    sessions = [_session_row_to_dict(r) for r in rows]
+    if role in ("teacher", "admin", "super_admin"):
+        return sessions
+    return [_session_join_metadata(s) for s in sessions]
 
 
-def get_session_by_pin(pin: str) -> dict:
+def _fetch_session_by_pin(pin: str) -> dict:
     ensure_live_exam_tables()
     clean_pin = re.sub(r"\D+", "", str(pin or "").strip())
     if len(clean_pin) != 6:
@@ -305,6 +368,15 @@ def get_session_by_pin(pin: str) -> dict:
     return _session_row_to_dict(row)
 
 
+def get_session_by_pin(pin: str, actor=None) -> dict:
+    session = _fetch_session_by_pin(pin)
+    if actor is not None:
+        if not _is_session_manager(actor, session) and not _is_session_participant_or_member(actor, session):
+            if session.get("groupId") or getattr(actor, "role", None) != "student":
+                raise ContractAPIException("FORBIDDEN", "Bu jonli imtihon xonasiga kirish huquqingiz yo'q", 403)
+    return _session_join_metadata(session)
+
+
 def get_session_detail(actor, room_id: str) -> dict:
     ensure_live_exam_tables()
     with connection.cursor() as cursor:
@@ -322,7 +394,12 @@ def get_session_detail(actor, room_id: str) -> dict:
         row = cursor.fetchone()
     if not row:
         raise ContractAPIException("LIVE_ROOM_NOT_FOUND", "Jonli imtihon xonasi topilmadi", 404)
-    return _session_row_to_dict(row)
+    session = _session_row_to_dict(row)
+    if _is_session_manager(actor, session):
+        return session
+    if _is_session_participant_or_member(actor, session):
+        return _session_join_metadata(session)
+    raise ContractAPIException("FORBIDDEN", "Bu jonli imtihon xonasini ko'rish huquqingiz yo'q", 403)
 
 
 def _start_or_resume_live_attempt(student_user, exam: MockExam, duration_minutes: int) -> dict:
@@ -389,7 +466,9 @@ def join_by_pin(student_user, pin: str, simulator_mode_override: str | None = No
     if not student_user or not getattr(student_user, "is_authenticated", False):
         raise ContractAPIException("UNAUTHORIZED", "Avval tizimga kiring", 401)
 
-    session = get_session_by_pin(pin)
+    session = _fetch_session_by_pin(pin)
+    if session.get("groupId") and not _is_session_manager(student_user, session) and not _is_session_participant_or_member(student_user, session):
+        raise ContractAPIException("FORBIDDEN", "Bu jonli imtihon xonasi faqat belgilangan guruh o'quvchilari uchun", 403)
     if session["status"] == "completed":
         raise ContractAPIException("LIVE_ROOM_CLOSED", "Bu imtihon xonasi allaqachon yakunlangan", 400)
 
@@ -491,8 +570,7 @@ def update_progress(user, room_id_or_pin: str, data: dict) -> dict:
 def close_session(actor, room_id: str) -> dict:
     ensure_live_exam_tables()
     session = get_session_detail(actor, room_id)
-    if actor.role not in ("admin", "super_admin") and session["teacherId"] != actor.id:
-        raise ContractAPIException("FORBIDDEN", "Faqat xona egasi yoki admin xonani yopa oladi", 403)
+    assert_session_manager(actor, session)
     with connection.cursor() as cursor:
         cursor.execute(
             """
@@ -509,6 +587,7 @@ def get_monitor_data(actor, room_id: str) -> dict:
     """Synchronize live participant attempts/answers and return full real-time monitoring table."""
     ensure_live_exam_tables()
     session = get_session_detail(actor, room_id)
+    assert_session_manager(actor, session)
 
     total_exam_questions = (
         MockQuestion.objects.filter(group__section__exam_id=session["examId"]).count() or 40
@@ -692,6 +771,7 @@ def export_session_excel(actor, room_id: str) -> tuple[bytes, str]:
     """Generate a styled Excel (.xlsx) report of the Live Exam Room results."""
     monitor = get_monitor_data(actor, room_id)
     session = monitor["session"]
+    assert_session_manager(actor, session)
     participants = monitor["participants"]
 
     wb = Workbook()
@@ -948,6 +1028,7 @@ def get_proctor_status(actor, room_pin_or_id: str) -> dict:
     """Return real-time participant matrix with strikes, focus, online status, and time remaining."""
     ensure_live_exam_tables()
     session = get_session_detail(actor, room_pin_or_id)
+    assert_session_manager(actor, session)
 
     total_exam_questions = (
         MockQuestion.objects.filter(group__section__exam_id=session["examId"]).count() or 40
@@ -1069,8 +1150,7 @@ def handle_proctor_action(actor, room_pin_or_id: str, data: dict) -> dict:
     """Execute teacher live invigilation actions (start_exam, disqualify_student, warn_student, end_room)."""
     ensure_live_exam_tables()
     session = get_session_detail(actor, room_pin_or_id)
-    if actor.role not in ("admin", "super_admin") and session["teacherId"] != actor.id:
-        raise ContractAPIException("FORBIDDEN", "Faqat xona egasi yoki admin buyruq bera oladi", 403)
+    assert_session_manager(actor, session)
 
     action = str(data.get("action") or "").strip().lower()
     student_id = str(data.get("student_id") or data.get("studentId") or "").strip()

@@ -65,8 +65,9 @@ def _attempt_group_map(attempts, *, teacher_id=None):
         if hw and hw.cohort:
             classroom = hw.cohort.classroom
             if classroom:
-                result[a.id] = (classroom.id, classroom.name)
-            else:
+                if teacher_id is None or classroom.teacher_id == teacher_id:
+                    result[a.id] = (classroom.id, classroom.name)
+            elif teacher_id is None:
                 result[a.id] = (f"cohort:{hw.cohort.id}", hw.cohort.name)
 
     # 2. Fallback to active classroom enrollment / student profile group
@@ -79,15 +80,24 @@ def _attempt_group_map(attempts, *, teacher_id=None):
             for enr in teacher_enrollments:
                 if enr.student_id not in student_group and enr.group:
                     student_group[enr.student_id] = (enr.group_id, enr.group.name)
-        for enr in enrollments:
-            if enr.student_id not in student_group and enr.group:
-                student_group[enr.student_id] = (enr.group_id, enr.group.name)
 
-        still_missing = missing_student_ids - set(student_group.keys())
-        if still_missing:
-            for sp in StudentProfile.objects.filter(pk__in=still_missing).select_related("group"):
-                if sp.group:
-                    student_group[sp.pk] = (sp.group_id, sp.group.name)
+            still_missing = missing_student_ids - set(student_group.keys())
+            if still_missing:
+                for sp in StudentProfile.objects.filter(
+                    pk__in=still_missing, group__teacher_id=teacher_id,
+                ).select_related("group"):
+                    if sp.group:
+                        student_group[sp.pk] = (sp.group_id, sp.group.name)
+        else:
+            for enr in enrollments:
+                if enr.student_id not in student_group and enr.group:
+                    student_group[enr.student_id] = (enr.group_id, enr.group.name)
+
+            still_missing = missing_student_ids - set(student_group.keys())
+            if still_missing:
+                for sp in StudentProfile.objects.filter(pk__in=still_missing).select_related("group"):
+                    if sp.group:
+                        student_group[sp.pk] = (sp.group_id, sp.group.name)
 
     for a in attempts:
         if a.id not in result and a.student_id in student_group:
@@ -179,7 +189,10 @@ def build_gradebook(actor, params):
     rows = []
     for a in all_attempts:
         gid, gname = group_map.get(a.id, (None, None))
-        if gid and gid not in group_options:
+        if actor.role == "teacher":
+            if gid not in group_options:
+                gid, gname = None, None
+        elif gid and gid not in group_options:
             group_options[gid] = gname
         exam_options[a.exam_id] = {
             "id": a.exam_id,

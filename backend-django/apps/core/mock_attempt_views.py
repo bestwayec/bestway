@@ -492,6 +492,9 @@ def _extract_uploaded_images(request, max_size=10 * 1024 * 1024):
                 '.png': 'image/png',
                 '.webp': 'image/webp',
             }.get(ext, 'image/jpeg')
+        from .file_signatures import matches_image_signature
+        if not matches_image_signature(raw_bytes[:32], ext):
+            engine.fail('INVALID_FILE_TYPE', 'Rasm formati faqat JPG, PNG yoki WEBP bo‘lishi kerak', 400)
         extracted.append((raw_bytes, mime, ext))
 
     if not extracted and isinstance(getattr(request, 'data', None), dict):
@@ -521,6 +524,9 @@ def _extract_uploaded_images(request, max_size=10 * 1024 * 1024):
                     engine.fail('INVALID_FILE_TYPE', 'Base64 rasm formati noto‘g‘ri', 400)
                 if len(raw_bytes) > max_size:
                     engine.fail('FILE_TOO_LARGE', 'Har bir rasm hajmi 10 MB dan oshmasligi kerak', 400)
+                from .file_signatures import matches_image_signature
+                if not matches_image_signature(raw_bytes[:32], ext):
+                    engine.fail('INVALID_FILE_TYPE', 'Rasm formati faqat JPG, PNG yoki WEBP bo‘lishi kerak', 400)
                 extracted.append((raw_bytes, mime, ext))
 
     if not extracted:

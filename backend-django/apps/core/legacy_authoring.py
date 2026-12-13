@@ -111,11 +111,14 @@ def import_questions(actor,test_id,data):
 
 
 def upload_audio(actor,identifier,file):
+    from .file_signatures import matches_audio_signature, read_header
     key=None
     if file:
-        if not file.content_type.startswith('audio/') or Path(file.name).suffix.lower() not in {'.mp3','.m4a','.wav','.ogg','.aac','.webm','.mp4'}:service.fail('INVALID_FILE_TYPE','Audio fayl yuklang (mp3, m4a, wav, ogg)')
+        ext = Path(file.name).suffix.lower()
+        if not file.content_type.startswith('audio/') or ext not in {'.mp3','.m4a','.wav','.ogg','.aac','.webm','.mp4'}:service.fail('INVALID_FILE_TYPE','Audio fayl yuklang (mp3, m4a, wav, ogg)')
         if file.size>50*1024*1024:service.fail('PAYLOAD_TOO_LARGE','File too large',413)
-        key=f'tests/{uuid4()}{Path(file.name).suffix.lower()}';target=storage_path(key);target.parent.mkdir(parents=True,exist_ok=True)
+        if not matches_audio_signature(read_header(file), ext):service.fail('INVALID_FILE_TYPE','Audio fayl yuklang (mp3, m4a, wav, ogg)')
+        key=f'tests/{uuid4()}{ext}';target=storage_path(key);target.parent.mkdir(parents=True,exist_ok=True)
         with target.open('wb') as out:
             for chunk in file.chunks():out.write(chunk)
     row=get(Question,identifier)
