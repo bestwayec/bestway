@@ -53,7 +53,7 @@ def content(package: dict) -> dict:
 
 class TemplateValidationTests(SimpleTestCase):
     def test_all_eighteen_templates_are_committed(self):
-        self.assertEqual(len(all_fixtures()), 18)
+        self.assertEqual(len(all_fixtures()), 23)
 
     def test_every_template_is_importable_but_never_publishable(self):
         for name in all_fixtures():

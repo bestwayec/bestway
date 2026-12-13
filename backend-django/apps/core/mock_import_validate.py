@@ -12,15 +12,23 @@ from .mock_rules import (
     MANUAL_TYPES,
     MAP_INPUT_MODES,
     QUESTION_TYPES,
+    SPR_TYPES,
     TEXT_TYPES,
     canonical_decision,
     objective_group_issues,
     objective_question_issues,
 )
+from .sat_scoring import (
+    SAT_SKILLS,
+    expand_shorthand_sat_package,
+    is_sat_skill,
+    parse_sat_numeric,
+    sat_allowed_question_types,
+)
 
 KEY = re.compile(r'^[a-z][a-z0-9_-]{0,79}$')
-SKILLS = ('listening', 'reading', 'writing', 'speaking')
-EXAM_TYPES = ('ielts_academic', 'ielts_general', 'multilevel')
+SKILLS = ('listening', 'reading', 'writing', 'speaking', *SAT_SKILLS)
+EXAM_TYPES = ('ielts_academic', 'ielts_general', 'multilevel', 'sat')
 ISSUE_CODES = ('MISSING_ANSWER', 'AMBIGUOUS_TEXT', 'MISSING_MEDIA', 'UNSUPPORTED_LAYOUT', 'NUMBERING_REVIEW', 'OTHER')
 
 
@@ -163,7 +171,7 @@ def optional_question_issues(question, group, skill, source=None):
                 check(question[field])
             except ContractAPIException as error:
                 found.append((code, '/' + field, error.contract_message))
-    if question.get('reviewExplanation') and skill not in ('reading', 'listening'):
+    if question.get('reviewExplanation') and skill not in ('reading', 'listening', *SAT_SKILLS):
         found.append(('REVIEW_EXPLANATION', '/reviewExplanation', 'reviewExplanation is for objective sections'))
     if question.get('audioStartSec') not in (None, '') and skill != 'listening':
         found.append(('AUDIO_START', '/audioStartSec', 'audioStartSec is only for Listening questions'))
@@ -195,6 +203,7 @@ def normalize_import_package(pkg):
     if not isinstance(pkg, dict):
         return pkg
     import copy
+    pkg = expand_shorthand_sat_package(pkg)
     out = copy.deepcopy(pkg)
     media = out.get('media')
     media_keys = set()
@@ -354,6 +363,10 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                 skill = section.get('skill')
                 if skill not in SKILLS:
                     add('ENUM_INVALID', base + '/skill', 'section.skill is invalid')
+                elif exam.get('type') == 'sat' and not is_sat_skill(skill):
+                    add('ENUM_INVALID', base + '/skill', f'SAT exam only accepts SAT module skills (got "{skill}")')
+                elif exam.get('type') != 'sat' and is_sat_skill(skill):
+                    add('ENUM_INVALID', base + '/skill', f'SAT module skill "{skill}" requires exam.type "sat"')
                 elif skill in skills:
                     add('SKILL_DUPLICATE', base + '/skill', f'skill "{skill}" appears more than once')
                 else:
@@ -459,6 +472,8 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                             add('TYPE_SKILL_MISMATCH', qb + '/type', 'writing groups accept only essay tasks')
                         if skill == 'speaking' and qt != 'speaking_task':
                             add('TYPE_SKILL_MISMATCH', qb + '/type', 'speaking groups accept only speaking_task')
+                        if is_sat_skill(skill) and qt not in sat_allowed_question_types(skill):
+                            add('TYPE_SKILL_MISMATCH', qb + '/type', f'type "{qt}" is not allowed for SAT {skill}')
                         if not nonblank(question.get('prompt')):
                             add('PROMPT', qb + '/prompt', 'question.prompt must be non-blank')
                         options = question.get('options')
@@ -483,7 +498,7 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                                     code, label = ('TFNG_OPTIONS', 'TFNG') if qt == 'true_false_notgiven' else ('YNNG_OPTIONS', 'YNNG')
                                     display = '["TRUE","FALSE","NOT GIVEN"]' if label == 'TFNG' else '["YES","NO","NOT GIVEN"]'
                                     add(code, qb + '/options', f'{label} options must be exactly {display}')
-                            if qt in TEXT_TYPES and options:
+                            if (qt in TEXT_TYPES or qt in SPR_TYPES) and options:
                                 add('OPTIONS_FORBIDDEN', qb + '/options', f'type "{qt}" must have empty options')
                             if manual and options:
                                 add('OPTIONS_FORBIDDEN', qb + '/options', 'manual tasks must have empty options')
@@ -512,6 +527,10 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                                 for key in correct:
                                     if not isinstance(key, str) or canonical_decision(key) not in permitted:
                                         add('CORRECT_VALUE', qb + '/correctAnswers', 'TFNG key must be TRUE, FALSE or NOT GIVEN' if qt == 'true_false_notgiven' else 'YNNG key must be YES, NO or NOT GIVEN')
+                            if qt == 'math_spr':
+                                for key in correct:
+                                    if not isinstance(key, str) or parse_sat_numeric(key) is None:
+                                        add('CORRECT_VALUE', qb + '/correctAnswers', f'math_spr key "{js_string(key)}" must be a valid number or fraction')
                         variants = question.get('acceptedVariants')
                         if not isinstance(variants, list):
                             add('VARIANTS', qb + '/acceptedVariants', 'acceptedVariants must be an array')
@@ -521,7 +540,10 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                             for variant in variants:
                                 if not nonblank(variant) or len(variant) > 1000:
                                     add('VARIANT_VALUE', qb + '/acceptedVariants', 'each variant must be 1-1000 chars')
-                                if isinstance(variant, str) and '/' in variant:
+                                if qt == 'math_spr':
+                                    if parse_sat_numeric(variant) is None:
+                                        add('VARIANT_VALUE', qb + '/acceptedVariants', f'math_spr variant "{js_string(variant)}" must be a valid number or fraction')
+                                elif isinstance(variant, str) and '/' in variant:
                                     add('VARIANT_FORMAT', qb + '/acceptedVariants', 'variants must not use a/b syntax')
                         points = question.get('points')
                         if not integer(points) or not 1 <= points <= 20:
@@ -542,7 +564,7 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                                         add('WORD_LIMIT', qb + '/correctAnswers', f'answer "{answer}" exceeds wordLimit {limit}')
                         if question.get('answerRule') is not None and question['answerRule'] not in tuple(ANSWER_RULES):
                             add('ANSWER_RULE', qb + '/answerRule', 'answerRule is invalid')
-                        for issue in objective_question_issues(question, skill in ('reading', 'listening'), audio_stem=skill == 'listening'):
+                        for issue in objective_question_issues(question, skill in ('reading', 'listening', *SAT_SKILLS), audio_stem=skill == 'listening'):
                             key_issue = keyless and ('key' in issue)
                             add('QUESTION_ENGINE', qb, issue, ('publish',) if key_issue else ('import',))
                         if not nonblank(question.get('sourceRef')):
@@ -551,7 +573,7 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                     group_input_mode = group.get('inputMode')
                     if 'inputMode' in group and group_input_mode not in MAP_INPUT_MODES:
                         add('INPUT_MODE', gb + '/inputMode', 'inputMode must be letter_select or word_input')
-                    for issue in objective_group_issues(dict(contentLayout=group.get('contentLayout'), inputMode=group_input_mode, optionsReusable=group.get('optionsReusable'), imageKey=group.get('imageRef'), questions=[q for q in questions if isinstance(q, dict)]), skill in ('reading', 'listening')):
+                    for issue in objective_group_issues(dict(contentLayout=group.get('contentLayout'), inputMode=group_input_mode, optionsReusable=group.get('optionsReusable'), imageKey=group.get('imageRef'), questions=[q for q in questions if isinstance(q, dict)]), skill in ('reading', 'listening', *SAT_SKILLS)):
                         publish_only = 'require an image' in issue or (template and 'key' in issue and all(
                             isinstance(q, dict) and q.get('correctAnswers') == [] for q in questions))
                         add('QUESTION_ENGINE', gb, issue, ('publish',) if publish_only else ('import',))
@@ -679,6 +701,19 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
             if exam.get('type') == 'multilevel':
                 for issue in blueprint_issues(exam.get('sections') or [], imported=True):
                     add('PROFILE_BLUEPRINT', '/exam/sections', issue, ('publish',))
+            elif exam.get('type') == 'sat':
+                present_sat = {
+                    s.get('skill'): sum(
+                        len(g.get('questions') or [])
+                        for g in (s.get('groups') or [])
+                        if isinstance(g, dict) and isinstance(g.get('questions'), list)
+                    )
+                    for s in (exam.get('sections') or [])
+                    if isinstance(s, dict)
+                }
+                for req_skill in SAT_SKILLS:
+                    if present_sat.get(req_skill, 0) < 1:
+                        add('PROFILE_BLUEPRINT', '/exam/sections', f'full_mock SAT requires {req_skill} with at least 1 question', ('publish',))
             else:
                 by_skill = {}
                 for section in exam['sections'] if isinstance(exam.get('sections'), list) else []:

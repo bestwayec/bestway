@@ -11,9 +11,10 @@ from collections import defaultdict
 from apps.legacy_schema.models import MockAnswer, MockAttempt, MockQuestion
 
 from .mock_practice import scope
+from .sat_scoring import SAT_SKILLS
 
-AUTO_SKILLS = ("listening", "reading")
-PROGRAM_TYPES = {"IELTS": ("ielts_academic", "ielts_general"), "MULTILEVEL": ("multilevel",)}
+AUTO_SKILLS = ("listening", "reading", *SAT_SKILLS)
+PROGRAM_TYPES = {"IELTS": ("ielts_academic", "ielts_general"), "MULTILEVEL": ("multilevel",), "SAT": ("sat",)}
 
 
 def _asked(attempt, questions):

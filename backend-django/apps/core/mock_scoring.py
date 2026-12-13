@@ -97,6 +97,9 @@ def variants(value):
 def correct(kind, response, keys, *, word_limit=None, accepted_variants=None, answer_rule=None, options=None):
     if not response or not trim(response) or not keys:
         return False
+    if kind == 'math_spr':
+        from .sat_scoring import spr_matches
+        return spr_matches(response, keys, accepted_variants)
     if answer_rule in ('ONE_WORD', 'ONE_WORD_AND_OR_NUMBER'):
         return respects_answer_rule(response, answer_rule) and any(strict_answer_text(response) == strict_answer_text(k) for k in keys+(accepted_variants or []))
     if kind in ('true_false_notgiven', 'yes_no_notgiven'):
@@ -178,6 +181,8 @@ BELOW_RANGE_BAND = 3.5
 
 
 def grading_system_for_exam(exam_type):
+    if exam_type == 'sat':
+        return 'sat'
     return 'ielts' if exam_type in ('ielts_academic', 'ielts_general') else 'multilevel'
 
 
@@ -289,6 +294,9 @@ def cefr_percent(percent):
 
 def calculate(exam_type, sections, answers, *, versioned=False, full_test=False, tables=None):
     """Return exact result and answer-score projections, without mutating inputs."""
+    if exam_type == 'sat':
+        from .sat_scoring import calculate_sat
+        return calculate_sat(sections, answers, full_test=full_test)
     aggregates, projections = [], {}
     ielts = exam_type in ('ielts_academic','ielts_general')
     versioned = versioned and not ielts
@@ -485,6 +493,19 @@ def overall_without_skipped(exam_type, overall, section_bands, skipped):
 
 def partial_result(result):
     """A selected/incomplete practice is graded only on its observed work."""
+    if result.get('gradingSystem') == 'sat':
+        sat_scores = result.get('standardScores') or result.get('satScores') or {}
+        is_full_sat = bool(isinstance(sat_scores, dict) and sat_scores.get('isFullSat'))
+        return dict(
+            result,
+            standardScores=sat_scores,
+            satScores=sat_scores,
+            overallScore=result.get('overallScore') if is_full_sat else None,
+            overallBand=None,
+            cefrLevel=None,
+            scoreMethod='PRACTICE_PARTIAL',
+            isOfficial=False,
+        )
     standards = (result.get('standardScores') or {}) if len(result.get('rawScores') or {}) <= 1 else {}
     return dict(result, standardScores=standards, overallScore=None, overallBand=None, cefrLevel=None,
         scoreMethod='PRACTICE_PARTIAL', scoreVersion=None, isOfficial=False)

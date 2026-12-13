@@ -55,12 +55,16 @@ export function ExamTrackSelector({ studentId }: { studentId?: string }) {
           </p>
         </div>
         <Badge variant="neutral" className="border border-brand/30 text-brand-subtle-fg bg-brand/10 text-xs">
-          {t("activeBadge", { program: current.activeProgram ? t(current.activeProgram === "IELTS" ? "ieltsName" : "multilevelName") : "—" })}
+          {t("activeBadge", {
+            program: current.activeProgram
+              ? t(current.activeProgram === "IELTS" ? "ieltsName" : current.activeProgram === "SAT" ? "satName" : "multilevelName")
+              : "—",
+          })}
         </Badge>
       </div>
 
-      <div className="grid grid-cols-1 items-stretch gap-3 min-[420px]:grid-cols-2">
-        {(["IELTS", "MULTILEVEL"] as ExamProgram[]).map((program) => {
+      <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-3">
+        {(["IELTS", "MULTILEVEL", "SAT"] as ExamProgram[]).map((program) => {
           const isActive = current.activeProgram === program;
           const available = current.availablePrograms.includes(program);
           const selectable = available || (!manage && accessPolicy === "SELF_SELECT");

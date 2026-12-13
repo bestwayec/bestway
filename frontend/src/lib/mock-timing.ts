@@ -17,14 +17,21 @@ export const IELTS_LISTENING_PREVIEW_SEC = 30;
 export const FALLBACK_LISTENING_SEC = 30 * 60;
 export const DEFAULT_SECTION_MIN = 60;
 
-export const IELTS_STANDARD_MINUTES: Record<MockSkill, number | null> = {
+export const SAT_MODULE_MINUTES: Record<string, number> = {
+  rw_module_1: 32,
+  rw_module_2: 32,
+  math_module_1: 35,
+  math_module_2: 35,
+};
+
+export const IELTS_STANDARD_MINUTES: Partial<Record<MockSkill, number | null>> = {
   listening: 30,
   reading: 60,
   writing: 60,
   speaking: null,
 };
 
-export const MULTILEVEL_SPEC_MINUTES: Record<MockSkill, number> = {
+export const MULTILEVEL_SPEC_MINUTES: Partial<Record<MockSkill, number>> = {
   listening: 45,
   reading: 60,
   writing: 60,
@@ -96,8 +103,12 @@ export function sectionDisplayMinutes(
   section: TimingSectionInput,
   examType?: MockExamType | string | null,
 ): number | null {
+  if (examType === "sat" || section.skill in SAT_MODULE_MINUTES) {
+    const mins = section.durationMinutes;
+    return mins != null && Number.isFinite(mins) && mins > 0 ? mins : (SAT_MODULE_MINUTES[section.skill] ?? 32);
+  }
   if (examType === "multilevel") {
-    return MULTILEVEL_SPEC_MINUTES[section.skill];
+    return MULTILEVEL_SPEC_MINUTES[section.skill] ?? 60;
   }
   if (section.skill === "speaking") {
     return null;

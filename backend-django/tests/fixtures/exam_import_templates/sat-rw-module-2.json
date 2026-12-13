@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "1.0",
+  "packageId": "sat-rw-module-2-20261001080000",
+  "revision": 1,
+  "profile": "practice",
+  "source": {
+    "kind": "original_practice",
+    "label": "Digital SAT — Reading & Writing Module 2",
+    "notes": "Edit or append your SAT module questions before publishing."
+  },
+  "exam": {
+    "type": "sat",
+    "title": "Digital SAT — Reading & Writing Module 2",
+    "description": "Digital SAT single-module practice with automatic scaled score estimate.",
+    "level": "Digital SAT",
+    "isDemo": false,
+    "price": 0,
+    "isFreeForApproved": true,
+    "sections": [
+      {
+        "key": "rw-m2",
+        "skill": "rw_module_2",
+        "title": "Reading & Writing — Module 2",
+        "instructions": "Choose the best answer for each question.",
+        "durationMinutes": 32,
+        "groups": [
+          {
+            "key": "rw-m2-g1",
+            "title": "Module 2 Questions",
+            "instructions": "Choose the option that conforms to the conventions of Standard English.",
+            "passageText": "Because the ceramic fragments were fired at unusually high temperatures, archaeologists _____ able to trace their origin to a single kiln.",
+            "contentHtml": "",
+            "contentLayout": "document",
+            "audioScript": "",
+            "questions": [
+              {
+                "key": "rw-m2-q1",
+                "number": 1,
+                "type": "multiple_choice",
+                "prompt": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+                "options": [
+                  "was",
+                  "were",
+                  "is",
+                  "has been"
+                ],
+                "correctAnswers": [
+                  "B"
+                ],
+                "acceptedVariants": [],
+                "points": 1,
+                "sourceRef": "sat-rw-m2-q1"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "media": [],
+  "reviewIssues": [
+    {
+      "key": "replace-template-placeholders",
+      "code": "OTHER",
+      "path": "/exam",
+      "message": "Template placeholders and sample answer keys must be replaced and verified against the source before publication.",
+      "sourceRef": "Generated Digital SAT import template"
+    }
+  ]
+}

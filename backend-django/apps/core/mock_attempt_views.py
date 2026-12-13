@@ -83,8 +83,8 @@ def start_view(request, exam_id=None):
         if not isinstance(sec, str):
             engine.fail('VALIDATION_ERROR', 'section_filter must be a string')
         sec_str = sec.strip().lower()
-        if sec_str not in engine.SKILLS:
-            engine.fail('VALIDATION_ERROR', f'section_filter must be one of: {", ".join(engine.SKILLS)}')
+        if sec_str not in engine.ALL_SKILLS:
+            engine.fail('VALIDATION_ERROR', f'section_filter must be one of: {", ".join(engine.ALL_SKILLS)}')
         data['skills'] = [sec_str]
         data['flow'] = 'single_skill'
 
@@ -100,7 +100,7 @@ def start_view(request, exam_id=None):
     if 'skills' in data:
         skills = data['skills']
         if (not isinstance(skills, list) or not 1 <= len(skills) <= 4
-                or any(skill not in engine.SKILLS for skill in skills)
+                or any(skill not in engine.ALL_SKILLS for skill in skills)
                 or len(set(skills)) != len(skills)):
             engine.fail('VALIDATION_ERROR', 'skills must contain unique skill selections')
         if data.get('flow') == 'full_test':
@@ -171,13 +171,13 @@ def submit_view(request, attempt_id):
     )
     if not skills and sec and isinstance(sec, str):
         sec_str = sec.strip().lower()
-        if sec_str in engine.SKILLS:
+        if sec_str in engine.ALL_SKILLS:
             skills = [sec_str]
     if skills is not None:
         if not isinstance(skills, list):
             engine.fail('VALIDATION_ERROR', 'skills must be an array')
-        if any(skill not in engine.SKILLS for skill in skills):
-            engine.fail('VALIDATION_ERROR', 'each value in skills must be one of the following values: listening, reading, writing, speaking')
+        if any(skill not in engine.ALL_SKILLS for skill in skills):
+            engine.fail('VALIDATION_ERROR', 'each value in skills must be a valid exam skill or SAT module')
     force = request.user.role in ('admin', 'super_admin') and bool(
         data.get('confirm')
         or data.get('confirmed')
@@ -220,7 +220,7 @@ def advance_view(request, attempt_id):
     exam_session.guard(request, attempt_id)
     data = body(request, {'expectedSkill', 'requireExpired'})
     expected_skill = data.get('expectedSkill')
-    if expected_skill is not None and expected_skill not in engine.SKILLS:
+    if expected_skill is not None and expected_skill not in engine.ALL_SKILLS:
         engine.fail('VALIDATION_ERROR', 'expectedSkill must be an exam skill')
     return success(engine.advance(request.user, attempt_id, expected_skill, require_expired=data.get('requireExpired') is True), 201)
 
@@ -364,8 +364,8 @@ def mine_view(request):
         query[key] = value
     if query.get('status') is not None and query['status'] not in ('in_progress', 'grading', 'completed'):
         engine.fail('VALIDATION_ERROR', 'status must be one of the following values: in_progress, grading, completed')
-    if query.get('program') is not None and query['program'] not in ('IELTS', 'MULTILEVEL'):
-        engine.fail('VALIDATION_ERROR', 'program must be one of the following values: IELTS, MULTILEVEL')
+    if query.get('program') is not None and query['program'] not in ('IELTS', 'MULTILEVEL', 'SAT'):
+        engine.fail('VALIDATION_ERROR', 'program must be one of the following values: IELTS, MULTILEVEL, SAT')
     data, meta = engine.my_attempts(request.user, query)
     return Response(dict(success=True, data=wire(data), meta=meta))
 
@@ -390,8 +390,8 @@ def type_accuracy_view(request):
     if extra:
         engine.fail('VALIDATION_ERROR', f'property {extra} should not exist')
     program = query.get('program')
-    if program is not None and program not in ('IELTS', 'MULTILEVEL'):
-        engine.fail('VALIDATION_ERROR', 'program must be one of the following values: IELTS, MULTILEVEL')
+    if program is not None and program not in ('IELTS', 'MULTILEVEL', 'SAT'):
+        engine.fail('VALIDATION_ERROR', 'program must be one of the following values: IELTS, MULTILEVEL, SAT')
     try:
         limit = int(query.get('limit', 10))
         if not 1 <= limit <= 30:

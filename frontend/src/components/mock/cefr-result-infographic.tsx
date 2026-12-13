@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
-import { BookOpenText, Headphones, Mic, PenLine } from "lucide-react";
+import { BookOpenText, Calculator, Headphones, Mic, PenLine } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import type { MockSkill } from "@/lib/types";
@@ -37,6 +37,10 @@ const SKILL_ICONS: Record<MockSkill, typeof Headphones> = {
   reading: BookOpenText,
   writing: PenLine,
   speaking: Mic,
+  rw_module_1: BookOpenText,
+  rw_module_2: BookOpenText,
+  math_module_1: Calculator,
+  math_module_2: Calculator,
 };
 
 const MULTILEVEL_MAX = 75;

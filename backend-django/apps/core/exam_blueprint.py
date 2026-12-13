@@ -62,6 +62,10 @@ SOURCES = {
         "title": "Rating scale for Multilevel speaking exams (yangi format)",
         "url": "https://uzbmb.uz/upload/file/pdf/phone/yangi_format_eng.pdf",
     },
+    "collegeboard-digital-sat": {
+        "title": "Digital SAT Suite test structure and scoring overview",
+        "url": "https://satsuite.collegeboard.org/sat/whats-on-the-test",
+    },
 }
 
 SKILLS = ("listening", "reading", "writing", "speaking")
@@ -191,11 +195,57 @@ def _multilevel() -> dict:
     }
 
 
+def _sat() -> dict:
+    from .sat_scoring import SAT_MODULE_MINUTES, SAT_MODULE_QUESTION_TARGETS, SAT_SCORE_VERSION, sat_allowed_question_types
+    return {
+        "examType": "sat",
+        "family": "sat",
+        "version": SAT_SCORE_VERSION,
+        "isOfficial": False,
+        "sections": [
+            {
+                "skill": skill,
+                "durationSeconds": SAT_MODULE_MINUTES[skill] * 60,
+                "durationApproximate": False,
+                "questionCount": SAT_MODULE_QUESTION_TARGETS[skill],
+                "sources": ["collegeboard-digital-sat"],
+                "parts": [
+                    {
+                        "key": "1",
+                        "questionCount": None,
+                        "allowedTypes": list(sat_allowed_question_types(skill)),
+                    }
+                ],
+            }
+            for skill in ("rw_module_1", "rw_module_2", "math_module_1", "math_module_2")
+        ],
+        "scale": {
+            "type": "sat_scaled",
+            "min": 400,
+            "max": 1600,
+            "step": 10,
+            "sectionMin": 200,
+            "sectionMax": 800,
+            "sectionScale": "200-800",
+            "overall": "SUM_OF_RW_AND_MATH_SCALED_SCORES",
+            "sources": ["collegeboard-digital-sat"],
+        },
+        "unverified": [
+            {
+                "field": "scale.rawToScaled",
+                "note": "Official Digital SAT scores use multistage adaptive IRT equating; BestWay scales raw accuracy linearly to 200-800 per section (400-1600 total) in 10-point increments as a practice estimate.",
+            }
+        ],
+    }
+
+
 def blueprint(exam_type: str) -> dict | None:
     if exam_type in ("ielts_academic", "ielts_general"):
         return _ielts(exam_type)
     if exam_type == "multilevel":
         return _multilevel()
+    if exam_type == "sat":
+        return _sat()
     return None
 
 
@@ -204,7 +254,7 @@ def all_blueprints() -> dict:
         "blueprintVersion": BLUEPRINT_VERSION,
         "checkedOn": CHECKED_ON,
         "sources": SOURCES,
-        "exams": {exam_type: blueprint(exam_type) for exam_type in ("ielts_academic", "ielts_general", "multilevel")},
+        "exams": {exam_type: blueprint(exam_type) for exam_type in ("ielts_academic", "ielts_general", "multilevel", "sat")},
     }
 
 
@@ -228,6 +278,11 @@ def conformity(exam_type: str, profile: str, sections: list[dict], specification
     if exam_type == "multilevel":
         if full:
             issues.extend(multilevel.readiness({"specification_version": specification_version, "profile": profile, "sections": sections})["issues"])
+    elif exam_type == "sat":
+        if full:
+            for skill in ("rw_module_1", "rw_module_2", "math_module_1", "math_module_2"):
+                if skill not in present:
+                    issues.append(f"{skill}: section is missing")
     elif full:
         # BestWay runs IELTS Speaking outside the timed mock; the other three are required.
         for skill in ("listening", "reading", "writing"):
@@ -249,8 +304,8 @@ def conformity(exam_type: str, profile: str, sections: list[dict], specification
         duration = _get(section, "duration_minutes", "durationMinutes")
         if duration is not None and duration * 60 != expected["durationSeconds"] and not expected["durationApproximate"]:
             issues.append(f"{skill}: duration is {duration} min, blueprint is {expected['durationSeconds'] // 60} min")
-        if exam_type == "multilevel":
-            continue  # parts and counts were checked by the Multilevel readiness above
+        if exam_type in ("multilevel", "sat"):
+            continue  # parts and counts are handled flexibly or by readiness
         if len(groups) != len(expected["parts"]):
             issues.append(f"{skill}: {len(groups)} parts, blueprint has {len(expected['parts'])}")
         if expected["questionCount"] is not None and len(questions) != expected["questionCount"]:

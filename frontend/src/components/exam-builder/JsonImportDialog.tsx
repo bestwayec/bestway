@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   BookOpenText,
+  Calculator,
   Check,
   Clipboard,
   Download,
@@ -77,6 +78,7 @@ const EXAM_TYPE_LABEL: Record<string, string> = {
   ielts_academic: "IELTS Academic",
   ielts_general: "IELTS General Training",
   multilevel: "CEFR Multilevel",
+  sat: "Digital SAT",
 };
 
 const SKILL_ICON = {
@@ -85,6 +87,7 @@ const SKILL_ICON = {
   reading: BookOpenText,
   writing: PenLine,
   speaking: Mic,
+  math: Calculator,
 } as const;
 
 function errText(e: unknown, fallback: string): string {
@@ -104,11 +107,13 @@ export function JsonImportDialog({
   open,
   onClose,
   initialTargetExamId,
+  initialFamily = "ielts",
 }: {
   open: boolean;
   onClose: () => void;
   /** Pre-select an existing draft as the destination (e.g. from the editor). */
   initialTargetExamId?: string;
+  initialFamily?: ExamImportTemplateFamily;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
@@ -124,9 +129,11 @@ export function JsonImportDialog({
   const [commitError, setCommitError] = React.useState<string | null>(null);
   const [lookupOn, setLookupOn] = React.useState(false);
   const [imported, setImported] = React.useState<MockImportCommit | null>(null);
-  const [family, setFamily] = React.useState<ExamImportTemplateFamily>("ielts");
+  const [family, setFamily] = React.useState<ExamImportTemplateFamily>(initialFamily);
   const [templateSkill, setTemplateSkill] = React.useState<ExamImportTemplateSkill>("full");
-  const [templateId, setTemplateId] = React.useState<ExamImportTemplateId>("ielts-academic-full");
+  const [templateId, setTemplateId] = React.useState<ExamImportTemplateId>(
+    initialFamily === "sat" ? "sat-full" : initialFamily === "multilevel" ? "multilevel-full" : "ielts-academic-full",
+  );
   const [targetExamId, setTargetExamId] = React.useState(initialTargetExamId ?? "");
   const [syntaxError, setSyntaxError] = React.useState<JsonErrorLocation | null>(null);
   const [dragOver, setDragOver] = React.useState(false);
@@ -166,10 +173,12 @@ export function JsonImportDialog({
   const lineCount = React.useMemo(() => (text ? text.split("\n").length : 0), [text]);
 
   function pickTemplate(nextFamily: ExamImportTemplateFamily, nextSkill: ExamImportTemplateSkill) {
-    const first = EXAM_IMPORT_TEMPLATES.find((o) => o.family === nextFamily && o.skill === nextSkill);
+    const first =
+      EXAM_IMPORT_TEMPLATES.find((o) => o.family === nextFamily && o.skill === nextSkill) ??
+      EXAM_IMPORT_TEMPLATES.find((o) => o.family === nextFamily);
     if (!first) return;
     setFamily(nextFamily);
-    setTemplateSkill(nextSkill);
+    setTemplateSkill(first.skill);
     setTemplateId(first.id);
   }
 
@@ -460,20 +469,20 @@ export function JsonImportDialog({
                     {tx(t, "jsonTemplateHint", "Choose a section template, then load, copy or download the JSON. Replace all placeholders and answer keys before importing.")}
                   </p>
                 </div>
-                <div className="grid grid-cols-2 gap-1 rounded-control border border-border bg-bg p-1" role="radiogroup" aria-label={tx(t, "jsonTemplateFamily", "Exam family")}>
-                  {(["ielts", "multilevel"] as const).map((value) => (
+                <div className="grid grid-cols-3 gap-1 rounded-control border border-border bg-bg p-1" role="radiogroup" aria-label={tx(t, "jsonTemplateFamily", "Exam family")}>
+                  {(["ielts", "multilevel", "sat"] as const).map((value) => (
                     <button
                       key={value}
                       type="button"
                       role="radio"
                       aria-checked={family === value}
-                      onClick={() => pickTemplate(value, templateSkill)}
+                      onClick={() => pickTemplate(value, value === "sat" ? "full" : templateSkill)}
                       className={cn(
                         "min-h-9 rounded-[calc(var(--radius-control)-2px)] px-2 text-xs font-medium transition-colors",
                         family === value ? "bg-brand text-white shadow-e1" : "text-fg-muted hover:bg-surface-hover",
                       )}
                     >
-                      {value === "ielts" ? "IELTS" : "CEFR Multilevel"}
+                      {value === "ielts" ? "IELTS" : value === "sat" ? "Digital SAT" : "CEFR Multilevel"}
                     </button>
                   ))}
                 </div>
@@ -482,7 +491,10 @@ export function JsonImportDialog({
                   aria-label={tx(t, "jsonTemplateSkill", "Template skill")}
                   className="grid grid-cols-3 gap-1 sm:grid-cols-5 lg:grid-cols-3"
                 >
-                  {(["full", "listening", "reading", "writing", "speaking"] as const).map((skill) => {
+                  {(family === "sat"
+                    ? (["full", "reading", "math"] as const)
+                    : (["full", "listening", "reading", "writing", "speaking"] as const)
+                  ).map((skill) => {
                     const Icon = SKILL_ICON[skill];
                     const active = templateSkill === skill;
                     return (
@@ -501,7 +513,11 @@ export function JsonImportDialog({
                         <span className="truncate">
                           {skill === "full"
                             ? tx(t, "templateFull", "Full mock")
-                            : tx(t, `template${skill[0].toUpperCase()}${skill.slice(1)}`, skill[0].toUpperCase() + skill.slice(1))}
+                            : family === "sat" && skill === "reading"
+                              ? tx(t, "templateSatRw", "R&W")
+                              : skill === "math"
+                                ? tx(t, "templateSatMath", "Math")
+                                : tx(t, `template${skill[0].toUpperCase()}${skill.slice(1)}`, skill[0].toUpperCase() + skill.slice(1))}
                         </span>
                       </button>
                     );

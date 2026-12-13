@@ -63,13 +63,17 @@ const SKILL_NAME: Record<MockSkill, string> = {
   reading: "Reading",
   writing: "Writing",
   speaking: "Speaking",
+  rw_module_1: "Reading & Writing — Module 1",
+  rw_module_2: "Reading & Writing — Module 2",
+  math_module_1: "Math — Module 1",
+  math_module_2: "Math — Module 2",
 };
 
 const MANUAL_TYPES: ReadonlySet<string> = new Set(["essay_task1", "essay_task2", "speaking_task"]);
 
 function isAutoQuestion(q: MockQuestion, skill: MockSkill): boolean {
   if (MANUAL_TYPES.has(q.type)) return false;
-  return skill === "listening" || skill === "reading";
+  return skill === "listening" || skill === "reading" || skill.startsWith("rw_module_") || skill.startsWith("math_module_");
 }
 
 function sortedGroups(section: MockSection): MockGroup[] {

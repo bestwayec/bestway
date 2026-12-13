@@ -651,7 +651,7 @@ def my_exam_programs_view(request):
 
             return success({
 
-                "availablePrograms": ["IELTS", "MULTILEVEL"],
+                "availablePrograms": ["IELTS", "MULTILEVEL", "SAT"],
 
                 "activeProgram": "IELTS",
 
@@ -745,9 +745,9 @@ def mock_exams_view(request):
 
     program, exam_type, practice = q.get("program"), q.get("type"), q.get("practiceLevel")
 
-    if program and program not in {"IELTS", "MULTILEVEL"}: raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
+    if program and program not in {"IELTS", "MULTILEVEL", "SAT"}: raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
 
-    if exam_type and exam_type not in {"ielts_academic", "ielts_general", "multilevel"}: raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
+    if exam_type and exam_type not in {"ielts_academic", "ielts_general", "multilevel", "sat"}: raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
 
     user = request.user if getattr(request.user, "is_authenticated", False) else None
 

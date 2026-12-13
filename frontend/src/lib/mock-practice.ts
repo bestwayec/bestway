@@ -1,7 +1,16 @@
 import { examContentUnits } from "./exam-content-units";
 import type { MockAttemptDetail, MockExamDetail, MockExamListItem, MockPracticeSkill, MockSection, MockSkill } from "./types";
 
-const ALL_SKILLS: MockPracticeSkill[] = ["listening", "reading", "writing", "speaking"];
+const ALL_SKILLS: MockPracticeSkill[] = [
+  "listening",
+  "reading",
+  "writing",
+  "speaking",
+  "rw_module_1",
+  "rw_module_2",
+  "math_module_1",
+  "math_module_2",
+];
 
 export function availablePracticeSkills(
   exam: Pick<MockExamListItem, "type" | "practiceReady" | "practiceSkills"> & {

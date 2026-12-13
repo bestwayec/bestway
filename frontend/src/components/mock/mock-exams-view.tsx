@@ -16,6 +16,7 @@ import {
   ShoppingCart,
   Trash2,
   BookOpenText,
+  Calculator,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -66,6 +67,10 @@ const SKILL_ICON: Record<MockSkill, typeof Headphones> = {
   reading: BookOpenText,
   writing: PenLine,
   speaking: Mic,
+  rw_module_1: BookOpenText,
+  rw_module_2: BookOpenText,
+  math_module_1: Calculator,
+  math_module_2: Calculator,
 };
 
 const LEVELS = ["all", "A1", "A2", "B1", "B2", "C1"] as const;

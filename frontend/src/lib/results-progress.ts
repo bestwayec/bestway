@@ -44,7 +44,16 @@ export const MAX_POINTS = 12;
 
 export const PROGRESS_SKILLS = ["listening", "reading", "writing", "speaking"] as const;
 const AUTO_SKILLS = ["listening", "reading"] as const;
-const skillPoints = (): Record<MockSkill, MockPoint[]> => ({ listening: [], reading: [], writing: [], speaking: [] });
+const skillPoints = (): Record<MockSkill, MockPoint[]> => ({
+  listening: [],
+  reading: [],
+  writing: [],
+  speaking: [],
+  rw_module_1: [],
+  rw_module_2: [],
+  math_module_1: [],
+  math_module_2: [],
+});
 
 function valid(value: number | null | undefined, max: number): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max;

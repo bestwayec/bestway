@@ -1,12 +1,13 @@
 "use client";
 
-import type * as React from "react";
+import * as React from "react";
 
 import { Input } from "@/components/ui/input";
-import { Check, CheckCircle2, RotateCcw } from "lucide-react";
+import { Check, CheckCircle2, RotateCcw, Strikethrough } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
 import { answerRuleHint, isObjectiveChoice, MATCHING_TYPES, objectiveNumberLabel, objectiveOptions, selectedObjectiveOptions, toggleObjectiveOption, type ObjectiveQuestion } from "@/lib/objective-question";
+import { formatMathText, parseSatSprPreview } from "@/lib/sat";
 
 /** Shared objective controls for active attempts and author student previews. */
 /** The first run of 3+ underscores or an ellipsis gap in a prompt: where the answer field belongs. */
@@ -55,7 +56,7 @@ function CompactTextEntry({ q, value, onChange, disabled, readOnly = false, inpu
   );
 }
 
-export function ObjectiveQuestionInput({ question: q, value, onChange, unavailableOptions = [], disabled = false, readOnly = false, inputClassName, renderPrompt, renderOption, headerAction, sharedBank = false, compact = false, groupInstructions }: {
+export function ObjectiveQuestionInput({ question: q, value, onChange, unavailableOptions = [], disabled = false, readOnly = false, inputClassName, renderPrompt, renderOption, headerAction, sharedBank = false, compact = false, groupInstructions, showEliminator = false }: {
   question: ObjectiveQuestion;
   value: string;
   onChange: (value: string) => void;
@@ -73,17 +74,35 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
   /** Exam window: typed answers render as compact inline rows instead of cards. */
   compact?: boolean;
   groupInstructions?: string | null;
+  /** Show Digital SAT style option strikethrough/eliminator buttons on MCQ options. */
+  showEliminator?: boolean;
 }) {
   const t = useTranslations("mock.runnerUx");
   const numberLabel = objectiveNumberLabel(q);
   const multiple = q.type === "multi_select";
+  const isMathSpr = q.type === "math_spr";
+  const isMcq = q.type === "multiple_choice";
   const options = objectiveOptions(q);
   const selected = multiple || sharedBank ? selectedObjectiveOptions(value, options) : [value];
   const hint = answerRuleHint(q);
   const hasResponse = multiple ? selected.length > 0 : !!value.trim();
   const isShortOptions = options.length >= 4 && options.every((o) => o.trim().length <= 3);
   const isDecisionType = !multiple && (q.type === "true_false_notgiven" || q.type === "yes_no_notgiven");
-  if (compact && !sharedBank && !isObjectiveChoice(q)) {
+  const [eliminated, setEliminated] = React.useState<Set<string>>(() => new Set());
+  const sprPreview = React.useMemo(() => (isMathSpr ? parseSatSprPreview(value) : null), [isMathSpr, value]);
+  const formattedPrompt = React.useMemo(
+    () => (q.prompt && (isMathSpr || /\\(frac|sqrt|pi|le|ge|ne|times|cdot|pm|theta)|\$[^$]+\$|\^/.test(q.prompt)) ? formatMathText(q.prompt) : q.prompt),
+    [q.prompt, isMathSpr],
+  );
+  function toggleEliminate(option: string) {
+    setEliminated((prev) => {
+      const next = new Set(prev);
+      if (next.has(option)) next.delete(option);
+      else next.add(option);
+      return next;
+    });
+  }
+  if (compact && !sharedBank && !isMathSpr && !isObjectiveChoice(q)) {
     return <CompactTextEntry q={q} value={value} onChange={onChange} disabled={disabled} readOnly={readOnly} inputClassName={inputClassName} renderPrompt={renderPrompt}
       headerAction={headerAction} numberLabel={numberLabel} hint={hint} groupInstructions={groupInstructions} />;
   }
@@ -122,9 +141,9 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
         >
           {numberLabel}
         </span>
-        {q.prompt && q.prompt.trim() ? (
-          renderPrompt ? <div className={cn("min-w-0 flex-1 whitespace-pre-line font-normal text-fg", compact ? "text-[15px] leading-snug" : "pt-0.5 text-base leading-relaxed")}>{renderPrompt(q.prompt)}</div>
-            : <p className={cn("min-w-0 flex-1 whitespace-pre-line font-normal text-fg", compact ? "text-[15px] leading-snug" : "pt-0.5 text-base leading-relaxed")}>{q.prompt}</p>
+        {formattedPrompt && formattedPrompt.trim() ? (
+          renderPrompt ? <div className={cn("min-w-0 flex-1 whitespace-pre-line font-normal text-fg", compact ? "text-[15px] leading-snug" : "pt-0.5 text-base leading-relaxed")}>{renderPrompt(formattedPrompt)}</div>
+            : <p className={cn("min-w-0 flex-1 whitespace-pre-line font-normal text-fg", compact ? "text-[15px] leading-snug" : "pt-0.5 text-base leading-relaxed")}>{formattedPrompt}</p>
         ) : <span className="flex-1" />}
         {headerAction}
       </div>
@@ -216,25 +235,98 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
                 {options.map((option, optIdx) => {
                   const checked = selected.includes(option);
                   const unavailable = MATCHING_TYPES.has(q.type) && unavailableOptions.includes(option) && !checked;
+                  const isStruck = isMcq && eliminated.has(option) && !checked;
+                  const displayOption = /\\(frac|sqrt|pi|le|ge|ne|times|cdot|pm|theta)|\$[^$]+\$|\^/.test(option)
+                    ? formatMathText(option)
+                    : option;
                   return (
-                    <label
-                      key={option}
-                      onClick={guardOptionLabelClick}
-                      className={cn("flex min-h-10 items-center gap-2.5 rounded-field border px-2.5 py-1.5 text-sm leading-snug transition-colors focus-within:ring-2 focus-within:ring-brand/30", compact && "md:min-h-8 md:py-1", checked ? "border-brand bg-brand-subtle font-medium text-brand-subtle-fg" : "border-border text-fg", unavailable || disabled ? "opacity-50" : "cursor-pointer hover:border-brand/50 hover:bg-bg-subtle")}
-                    >
-                      <input type={multiple ? "checkbox" : "radio"} name={`objective-answer-${q.id}`} value={option} checked={checked} disabled={disabled || unavailable}
-                        onChange={() => onChange(multiple ? toggleObjectiveOption(value, option, options) : option)} className="size-4 shrink-0 accent-brand" />
-                      <span className="min-w-0 flex-1 select-text break-words">
-                        {renderOption ? renderOption(option, optIdx) : option}
-                      </span>
-                      {checked && <Check aria-hidden className="size-4 shrink-0" />}
-                      {unavailable && <span className="text-xs text-fg-subtle">Already used</span>}
-                    </label>
+                    <div key={option} className="flex items-center gap-1.5">
+                      <label
+                        onClick={guardOptionLabelClick}
+                        className={cn(
+                          "flex min-h-10 flex-1 items-center gap-2.5 rounded-field border px-2.5 py-1.5 text-sm leading-snug transition-colors focus-within:ring-2 focus-within:ring-brand/30",
+                          compact && "md:min-h-8 md:py-1",
+                          checked
+                            ? "border-brand bg-brand-subtle font-medium text-brand-subtle-fg"
+                            : isStruck
+                              ? "border-border/60 bg-bg-subtle/60 text-fg-subtle line-through opacity-60"
+                              : "border-border text-fg",
+                          unavailable || disabled ? "opacity-50" : "cursor-pointer hover:border-brand/50 hover:bg-bg-subtle",
+                        )}
+                      >
+                        <input
+                          type={multiple ? "checkbox" : "radio"}
+                          name={`objective-answer-${q.id}`}
+                          value={option}
+                          checked={checked}
+                          disabled={disabled || unavailable}
+                          onChange={() => {
+                            if (eliminated.has(option)) toggleEliminate(option);
+                            onChange(multiple ? toggleObjectiveOption(value, option, options) : option);
+                          }}
+                          className="size-4 shrink-0 accent-brand"
+                        />
+                        <span className="min-w-0 flex-1 select-text break-words">
+                          {renderOption ? renderOption(displayOption, optIdx) : displayOption}
+                        </span>
+                        {checked && <Check aria-hidden className="size-4 shrink-0" />}
+                        {unavailable && <span className="text-xs text-fg-subtle">Already used</span>}
+                      </label>
+                      {showEliminator && isMcq && !disabled && !readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => toggleEliminate(option)}
+                          aria-pressed={isStruck}
+                          aria-label={t("eliminateOption", { option: String.fromCharCode(65 + optIdx) })}
+                          title={t("eliminateOption", { option: String.fromCharCode(65 + optIdx) })}
+                          className={cn(
+                            "grid size-8 shrink-0 place-items-center rounded-field border transition-colors",
+                            isStruck
+                              ? "border-danger/40 bg-danger/10 text-danger"
+                              : "border-transparent text-fg-subtle hover:border-border hover:bg-surface-hover hover:text-fg",
+                          )}
+                        >
+                          <Strikethrough className="size-3.5" aria-hidden />
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>
             )}
           </fieldset>
+        ) : isMathSpr ? (
+          <div className="space-y-1.5" data-testid={`sat-spr-container-${q.id}`}>
+            <Input
+              value={value}
+              onChange={(event) => { if (!readOnly) onChange(event.target.value); }}
+              disabled={disabled}
+              readOnly={readOnly}
+              inputMode="decimal"
+              placeholder={t("satSprPlaceholder")}
+              aria-label={t("answerFor", { number: numberLabel })}
+              autoComplete="off"
+              spellCheck={false}
+              data-testid={`sat-spr-input-${q.id}`}
+              className={cn(
+                "min-h-10 max-w-xs font-mono text-base tabular-nums",
+                sprPreview && !sprPreview.empty && !sprPreview.valid && "border-danger focus-visible:ring-danger/40",
+                inputClassName,
+              )}
+            />
+            {sprPreview && !sprPreview.empty && (
+              sprPreview.valid ? (
+                <p className="text-xs text-fg-muted tabular-nums" data-testid={`sat-spr-preview-${q.id}`}>
+                  {t("satSprPreview", { value: sprPreview.formattedDecimal ?? value.trim() })}
+                </p>
+              ) : (
+                <p role="alert" className="text-xs text-danger" data-testid={`sat-spr-error-${q.id}`}>
+                  {sprPreview.error === "division_by_zero" ? t("satSprDivZero") : t("satSprInvalid")}
+                </p>
+              )
+            )}
+            <p className="text-[11px] text-fg-subtle">{t("satSprHint")}</p>
+          </div>
         ) : (
           <Input value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} aria-label={t("answerFor", { number: numberLabel })} autoComplete="off" spellCheck={false} className="min-h-10" />
         )}

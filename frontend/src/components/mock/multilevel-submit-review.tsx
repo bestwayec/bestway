@@ -7,7 +7,16 @@ import { cn } from "@/lib/utils";
 import { multilevelSkillLabel, type MultilevelMissingWork, type MultilevelSectionWork } from "@/lib/multilevel-completeness";
 import type { MockSkill } from "@/lib/types";
 
-const SKILL_ICON: Record<MockSkill, string> = { listening: "🎧", reading: "📖", writing: "✍️", speaking: "🎙️" };
+const SKILL_ICON: Record<MockSkill, string> = {
+  listening: "🎧",
+  reading: "📖",
+  writing: "✍️",
+  speaking: "🎙️",
+  rw_module_1: "📘",
+  rw_module_2: "📘",
+  math_module_1: "🧮",
+  math_module_2: "🧮",
+};
 
 function statusText(section: MultilevelSectionWork): string {
   if (section.closed) return `Submitted · ${section.answered} / ${section.total}`;

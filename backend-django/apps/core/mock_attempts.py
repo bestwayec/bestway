@@ -54,8 +54,10 @@ from .multilevel import (
     speaking_profile,
     task_guidance,
 )
+from .sat_scoring import SAT_SKILLS
 
 SKILLS = ('listening', 'reading', 'writing', 'speaking')
+ALL_SKILLS = (*SKILLS, *SAT_SKILLS)
 
 
 def fail(code, message, status=400):
@@ -155,11 +157,12 @@ def skill_seconds(skill, section, exam_type):
 
 def timing(exam_type, sections, mode, flow, at, selected_skills=None):
     by_skill = {s['skill']: s for s in sections}
+    ordered_skills = SAT_SKILLS if exam_type == 'sat' else SKILLS
     deadlines = {}
     last = None
     cursor = at
     if flow == 'partial_practice' or (flow == 'single_skill' and selected_skills):
-        active_skills = [s for s in (selected_skills or SKILLS) if s in by_skill]
+        active_skills = [s for s in (selected_skills or ordered_skills) if s in by_skill]
         if mode == 'timed':
             for skill in active_skills:
                 seconds = partial_skill_seconds(skill, by_skill.get(skill), exam_type)
@@ -172,8 +175,10 @@ def timing(exam_type, sections, mode, flow, at, selected_skills=None):
         return deadlines or None, overall, last
 
     if mode == 'timed':
-        for skill in SKILLS:
+        for skill in ordered_skills:
             if flow != 'full_test' and skill not in by_skill:
+                continue
+            if exam_type == 'sat' and skill not in by_skill:
                 continue
             seconds = skill_seconds(skill, by_skill.get(skill), exam_type)
             if seconds is None:
@@ -249,13 +254,17 @@ def start(actor, exam_id, data):
     partial = 'skills' in data
     explicit_scope = partial  # the client named the sections (legacy resumes do not)
     if partial:
-        if exam.type not in ('multilevel', 'ielts_academic', 'ielts_general'):
-            fail('VALIDATION_ERROR', 'Selected task practice is only available for Multilevel and IELTS exams')
+        if exam.type not in ('multilevel', 'ielts_academic', 'ielts_general', 'sat'):
+            fail('VALIDATION_ERROR', 'Selected task practice is only available for Multilevel, IELTS, and SAT exams')
         if data.get('flow') == 'full_test':
             fail('VALIDATION_ERROR', 'Selected task practice cannot be run with full_test flow')
         skills = data.get('skills')
         if not isinstance(skills, list) or not skills or len(set(skills)) != len(skills) or any(s not in PRACTICE_SKILLS for s in skills):
             fail('VALIDATION_ERROR', 'skills must be a non-empty list of unique valid skills')
+        if exam.type == 'sat' and any(s not in SAT_SKILLS for s in skills):
+            fail('VALIDATION_ERROR', 'SAT practice skills must be valid SAT modules')
+        if exam.type != 'sat' and any(s in SAT_SKILLS for s in skills):
+            fail('VALIDATION_ERROR', 'SAT modules are only valid for SAT exams')
         if data.get('mode') is not None and data['mode'] not in ('practice', 'timed'):
             fail('VALIDATION_ERROR', 'mode must be one of the following values: practice, timed')
     from . import practice_mode
@@ -414,7 +423,10 @@ def start(actor, exam_id, data):
             # Supervised classroom exam: every attempt ends at the common closing time.
             deadlines, overall, last = cap_to_close(deadlines, overall, last, assignment.deadline)
         first_skill = shaped.get('sections', [{}])[0].get('skill', 'listening') if shaped.get('sections') else 'listening'
-        if any(s.get('skill') == 'listening' for s in shaped.get('sections', [])):
+        if exam.type == 'sat':
+            present_sat = [s.get('skill') for s in shaped.get('sections', [])]
+            first_skill = next((sk for sk in SAT_SKILLS if sk in present_sat), first_skill)
+        elif any(s.get('skill') == 'listening' for s in shaped.get('sections', [])):
             first_skill = 'listening'
         media_state = {SCOPE_KEY: practice} if partial else {}
         if assignment:
@@ -684,8 +696,9 @@ def advance(actor, attempt_id, expected_skill=None, *, require_expired=False):
         if attempt.flow_mode != 'full_test':
             fail('NOT_FULL_TEST', 'Bu urinish full_test rejimida emas')
         existing_skills = [s.skill for s in MockSection.objects.filter(exam_id=attempt.exam_id).order_by('sort_order')]
-        filtered_order = [s for s in SKILLS if s in existing_skills]
-        order = filtered_order or existing_skills or list(SKILLS)
+        base_order = SAT_SKILLS if attempt.exam.type == 'sat' else SKILLS
+        filtered_order = [s for s in base_order if s in existing_skills]
+        order = filtered_order or existing_skills or list(base_order)
         if versioned(attempt):
             assert_program(actor, attempt)
         submitted = list(attempt.submitted_sections or [])
@@ -709,6 +722,23 @@ def advance(actor, attempt_id, expected_skill=None, *, require_expired=False):
             deadlines = dict(attempt.section_deadlines or {})
             for skill in order[index+1:]:
                 cursor += timedelta(minutes=SPECS[CURRENT_SPEC][skill]['duration'])
+                if limit:
+                    cursor = min(limit, cursor)
+                deadlines[skill] = iso(cursor)
+            attempt.section_deadlines = deadlines
+            attempt.overall_deadline_at = attempt.deadline_at = cursor
+            fields += ['section_deadlines', 'overall_deadline_at', 'deadline_at']
+        elif attempt.exam.type == 'sat':
+            from .exam_timing import section_duration_seconds
+            cursor = timezone.now()
+            limit = aware(attempt.overall_deadline_at)
+            deadlines = dict(attempt.section_deadlines or {})
+            sec_by_skill = {s.skill: s for s in MockSection.objects.filter(exam_id=attempt.exam_id)}
+            for skill in order[index+1:]:
+                sec_obj = sec_by_skill.get(skill)
+                sec_dict = {'durationMinutes': sec_obj.duration_minutes} if sec_obj else None
+                seconds = section_duration_seconds(skill, sec_dict, 'sat') or (32 * 60)
+                cursor += timedelta(seconds=seconds)
                 if limit:
                     cursor = min(limit, cursor)
                 deadlines[skill] = iso(cursor)
@@ -887,6 +917,16 @@ def summary(attempt, *, detail=False):
                                       if isinstance(phase, dict) and 'prepEndsAt' in phase]
     if attempt.exam.type == 'multilevel':
         result.update(standardScores=getattr(attempt, 'standard_scores', None), overallScore=getattr(attempt, 'overall_score', None))
+    elif attempt.exam.type == 'sat':
+        sat_scores = getattr(attempt, 'standard_scores', None)
+        result.update(
+            standardScores=sat_scores,
+            satScores=sat_scores,
+            overallScore=getattr(attempt, 'overall_score', None),
+            scoreMethod=attempt.score_method,
+            scoreVersion=attempt.score_version,
+            isOfficial=False,
+        )
     if versioned(attempt):
         result.update(specificationVersion=attempt.specification_version,
                       scoreMethod=attempt.score_method, scoreVersion=attempt.score_version, isOfficial=False)
@@ -912,6 +952,8 @@ def my_attempts(actor, query):
     req_program = query.get('program')
     if req_program == 'MULTILEVEL':
         types = ['multilevel']
+    elif req_program == 'SAT':
+        types = ['sat']
     elif req_program == 'IELTS':
         types = ['ielts_academic', 'ielts_general']
     else:

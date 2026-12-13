@@ -401,6 +401,7 @@
     "loadError": "Could not load exam tracks. Please retry.",
     "ieltsDescription": "Academic / General IELTS",
     "multilevelDescription": "Uzbekistan CEFR B1 / B2 / C1",
+    "satDescription": "Digital SAT · Reading & Writing + Math (400–1600)",
     "active": "Active track",
     "enrolled": "Enrolled",
     "locked": "Locked - not enrolled",
@@ -423,6 +424,7 @@
     "requiredAction": "Select Exam Track",
     "ieltsName": "IELTS",
     "multilevelName": "Multi-Level (CEFR)",
+    "satName": "Digital SAT",
     "currentTrack": "This is your current track",
     "switchTo": "Switch to {program}",
     "activeBadge": "Active track: {program}"
@@ -1443,6 +1445,12 @@
       "choicesSelected": "{count} choices selected",
       "answerEntered": "Answer entered",
       "clearAnswer": "Clear answer",
+      "eliminateOption": "Eliminate option {option}",
+      "satSprPlaceholder": "e.g. 0.5, 1/2, -3",
+      "satSprPreview": "Parsed value: {value}",
+      "satSprInvalid": "Enter a valid number, decimal, or fraction (e.g., 0.5, 1/2, -3).",
+      "satSprDivZero": "Division by zero is not allowed.",
+      "satSprHint": "Accepts integers, decimals (.5 or 0.5), negatives, and fractions (1/2).",
       "microphoneStep": "Microphone",
       "recordStep": "Response",
       "uploadStep": "Upload",
@@ -1736,13 +1744,32 @@
     "types": {
       "ielts_academic": "IELTS Academic",
       "ielts_general": "IELTS General",
-      "multilevel": "Multilevel"
+      "multilevel": "Multilevel",
+      "sat": "Digital SAT"
     },
     "skills": {
       "listening": "Listening",
       "reading": "Reading",
       "writing": "Writing",
-      "speaking": "Speaking"
+      "speaking": "Speaking",
+      "rw_module_1": "Reading & Writing — Module 1",
+      "rw_module_2": "Reading & Writing — Module 2",
+      "math_module_1": "Math — Module 1",
+      "math_module_2": "Math — Module 2"
+    },
+    "satResult": {
+      "totalScoreLabel": "Total Digital SAT Score",
+      "scaleNote": "Scaled 400–1600 in 10-point increments (Reading & Writing + Math)",
+      "fullMockBadge": "Full Digital SAT",
+      "practiceModeTitle": "Section / Module Practice Estimate",
+      "practiceModeHint": "Complete both Reading & Writing and Math modules for a full 400–1600 composite score.",
+      "readingWriting": "Reading & Writing",
+      "math": "Math",
+      "sectionRange": "200–800 scale",
+      "rawCorrect": "Raw",
+      "estimatedBadge": "Estimated",
+      "moduleBreakdownTitle": "Per-Module Breakdown",
+      "accuracyLabel": "{percent}% accuracy"
     },
     "status": {
       "in_progress": "In progress",
@@ -2649,6 +2676,10 @@
     "starterTitle": "Create a ready-to-fill structure",
     "starterIelts": "4 listening parts, 3 reading passages, 2 writing tasks and 3 speaking parts. Add your material and questions directly, then review before publishing. Turn off to start blank.",
     "starterMultilevel": "Listening, reading, writing and speaking sections with one editable block each. Customize the structure for your test. Turn off to start blank.",
+    "starterSat": "Creates Digital SAT modules (Reading & Writing 32 min each, Math 35 min each) with starter question sets. Turn off to start blank.",
+    "importSatJson": "Import SAT JSON",
+    "templateSatRw": "R&W",
+    "templateSatMath": "Math",
     "draftSavedIdle": "Draft saved — nothing pending.",
     "draftSaved": "Draft saved.",
     "backToList": "Back to exams",

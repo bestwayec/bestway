@@ -35,6 +35,7 @@ import {
 } from "@/lib/exam-settings";
 import { objectiveReviewCounts, ResultReviewTable } from "./result-review-table";
 import { IeltsResultBreakdown } from "./ielts-result-breakdown";
+import { SatResultBreakdown } from "./sat-result-breakdown";
 import { TypeAccuracyCard } from "./type-accuracy-card";
 import { AssessmentPanel } from "./assessment-panel";
 import { AiDiagnosticCoach } from "./ai-diagnostic-coach";
@@ -112,7 +113,8 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
       .reduce((total, section) => { const counts = objectiveReviewCounts(section.groups); return total + counts.wrong + counts.unanswered; }, 0)
     : 0;
 
-  const isIelts = attempt.gradingSystem === "ielts" || (attempt.gradingSystem == null && attempt.examType !== "multilevel");
+  const isSat = attempt.gradingSystem === "sat" || attempt.examType === "sat";
+  const isIelts = !isSat && (attempt.gradingSystem === "ielts" || (attempt.gradingSystem == null && attempt.examType !== "multilevel"));
   const completed = attempt.status === "completed";
   const empty = isEmptyAttempt(attempt);
   // Section practice (scoped practice or a legacy single-skill attempt) has
@@ -246,7 +248,9 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
 
         {attempt.status === "grading" && <GradingNotice />}
 
-        {partialPractice && (
+        {isSat && completed && <SatResultBreakdown attempt={attempt} />}
+
+        {!isSat && partialPractice && (
           <div className="mt-4 space-y-3 border-t border-border pt-4">
             <div className="space-y-1">
               <p className="font-semibold text-fg">{t("partialPracticeResult")}</p>
@@ -303,7 +307,7 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
               })()}
           </div>
         )}
-        {completed && !partialPractice && (
+        {!isSat && completed && !partialPractice && (
           <div className="mt-5 flex flex-col gap-6 border-t border-border pt-5 md:flex-row md:items-start md:gap-10">
             <div className="shrink-0 md:w-60">
               {isIelts ? (

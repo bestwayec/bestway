@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { MockQuestionType, MockSkill, ObjectiveAnswerRule } from "@/lib/types";
+import { parseSatSprPreview } from "@/lib/sat";
 import { GROUPED_TYPES, QTYPE_LABEL, isAutoType, type BuilderQuestion } from "./types";
 
 /* ── Schema-driven question authoring ─────────────────────────────────────
@@ -57,9 +58,17 @@ const VARIANTS_SET: ReadonlySet<MockQuestionType> = new Set([
   "table_completion",
   "short_answer",
   "map_labelling",
+  "math_spr",
 ]);
 
-const AUTO_SKILLS: ReadonlySet<MockSkill> = new Set(["listening", "reading"]);
+const AUTO_SKILLS: ReadonlySet<MockSkill> = new Set([
+  "listening",
+  "reading",
+  "rw_module_1",
+  "rw_module_2",
+  "math_module_1",
+  "math_module_2",
+]);
 
 const TFNG_OPTIONS = ["TRUE", "FALSE", "NOT GIVEN"] as const;
 const YNNG_OPTIONS = ["YES", "NO", "NOT GIVEN"] as const;
@@ -97,6 +106,7 @@ function kindOf(type: MockQuestionType): Kind {
     case "table_completion":
       return "completion";
     case "short_answer":
+    case "math_spr":
       return "short";
     case "map_labelling":
       return "map";
@@ -223,6 +233,9 @@ export function getQuestionFieldErrors(
       }
     } else if (kind === "completion" || kind === "short" || kind === "map") {
       if (keys.length === 0) errs.correct = "Add at least one accepted answer.";
+      else if (q.type === "math_spr" && keys.some((k) => !parseSatSprPreview(k).valid)) {
+        errs.correct = "Enter a valid number or fraction (e.g., 0.5, 1/2, -3).";
+      }
     }
   }
   if (WORD_LIMIT_SET.has(q.type) && q.wordLimit != null) {

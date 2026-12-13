@@ -4,7 +4,7 @@ import { api } from '@/lib/api-client';
 import { isProgramDataKey } from '@/lib/program-cache';
 import { programGate, needsProgramSelection, type ProgramGate } from '@/lib/program-gate';
 import { useMe } from './use-me';
-export type ExamProgram = 'IELTS' | 'MULTILEVEL';
+export type ExamProgram = 'IELTS' | 'MULTILEVEL' | 'SAT';
 export interface ProgramState { availablePrograms: ExamProgram[]; activeProgram: ExamProgram | null; accessPolicy?: 'SELF_SELECT' | 'STAFF_ASSIGNED' }
 export function useExamPrograms(studentId?: string, enabled = true) {
   const me = useMe();

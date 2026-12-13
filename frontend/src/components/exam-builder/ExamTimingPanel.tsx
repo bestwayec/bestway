@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AlertTriangle, BookOpenText, CheckCircle2, Clock, Headphones, Mic, PenLine, RotateCcw } from "lucide-react";
+import { AlertTriangle, BookOpenText, Calculator, CheckCircle2, Clock, Headphones, Mic, PenLine, RotateCcw } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +25,10 @@ const SKILL_ICON: Record<MockSkill, typeof Headphones> = {
   reading: BookOpenText,
   writing: PenLine,
   speaking: Mic,
+  rw_module_1: BookOpenText,
+  rw_module_2: BookOpenText,
+  math_module_1: Calculator,
+  math_module_2: Calculator,
 };
 
 /**

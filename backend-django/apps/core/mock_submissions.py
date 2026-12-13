@@ -13,6 +13,7 @@ from . import mock_attempts as attempts
 from . import mock_catalog
 from . import mock_scoring as scoring
 from .mock_practice import is_partial, scope_sections
+from .sat_scoring import SAT_SKILLS
 
 
 def _exam_type(attempt):
@@ -29,13 +30,19 @@ def _exam_type(attempt):
 
 
 def saved_result(attempt):
-    is_ielts = scoring.grading_system_for_exam(_exam_type(attempt)) == 'ielts'
-    return dict(status=attempt.status, gradingSystem='ielts' if is_ielts else 'multilevel',
+    exam_type = _exam_type(attempt)
+    grading_system = scoring.grading_system_for_exam(exam_type)
+    is_ielts = grading_system == 'ielts'
+    is_sat = grading_system == 'sat'
+    res = dict(status=attempt.status, gradingSystem=grading_system,
         rawScores=attempt.raw_scores or {},
         sectionBands=attempt.section_bands, overallBand=attempt.overall_band,
-        cefrLevel=None if is_ielts else attempt.cefr_level, standardScores=attempt.standard_scores,
+        cefrLevel=None if (is_ielts or is_sat) else attempt.cefr_level, standardScores=attempt.standard_scores,
         overallScore=attempt.overall_score, specificationVersion=attempt.specification_version,
         scoreMethod=attempt.score_method, scoreVersion=attempt.score_version, isOfficial=False)
+    if is_sat:
+        res['satScores'] = attempt.standard_scores
+    return res
 
 
 def has_evidence(response, audio_key=None, rubric_scores=None) -> bool:
@@ -132,7 +139,7 @@ def submit(actor, attempt_id, skills=None, *, force=False, in_flight_answers=Non
     existing_q_ids = {a.question_id for a in rows}
     missing, blank = [], []
     for section in sections:
-        auto = section.get('skill') in ('listening', 'reading')
+        auto = section.get('skill') in ('listening', 'reading', *SAT_SKILLS)
         for group in section.get('groups', []):
             for q in group.get('questions', []):
                 qid = q['id']
@@ -187,10 +194,11 @@ def submit(actor, attempt_id, skills=None, *, force=False, in_flight_answers=Non
         MockAnswer.objects.bulk_update(projected, ['is_correct', 'score', 'is_graded', 'updated_at'], batch_size=500)
     fields = dict(status='status', raw_scores='rawScores', section_bands='sectionBands',
         overall_band='overallBand', cefr_level='cefrLevel')
-    if versioned:
+    if versioned or exam.type == 'sat':
         fields.update(standard_scores='standardScores', overall_score='overallScore',
             score_method='scoreMethod', score_version='scoreVersion')
-        result['specificationVersion'] = attempt.specification_version
+        if versioned:
+            result['specificationVersion'] = attempt.specification_version
     for field, key in fields.items():
         setattr(attempt, field, result[key])
     attempt.submitted_at = now

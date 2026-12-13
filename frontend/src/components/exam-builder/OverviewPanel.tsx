@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Headphones, BookOpenText, PenLine, Mic, Save, Trash2, EyeOff } from "lucide-react";
+import { Headphones, BookOpenText, Calculator, PenLine, Mic, Save, Trash2, EyeOff } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { useRouter } from "@/i18n/navigation";
@@ -26,6 +26,10 @@ const SKILL_ICON: Record<MockSkill, typeof Headphones> = {
   reading: BookOpenText,
   writing: PenLine,
   speaking: Mic,
+  rw_module_1: BookOpenText,
+  rw_module_2: BookOpenText,
+  math_module_1: Calculator,
+  math_module_2: Calculator,
 };
 
 /** Exam settings + content summary + danger zone. */

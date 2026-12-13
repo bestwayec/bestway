@@ -137,7 +137,7 @@ function EditorContextBar({ detail, selection }: { detail: MockExamDetail; selec
     const status: ItemStatus = s.groups.length === 0 ? "empty" : groupStatus(issues, qs);
     return (
       <ContextShell
-        primary={<span className="capitalize">{s.skill}</span>}
+        primary={<span>{meta.label ?? (s.skill.charAt(0).toUpperCase() + s.skill.slice(1))}</span>}
         secondary={`${units.length} ${(units.length === 1 ? meta.unit : meta.units).toLowerCase()} · ${qs} ${tx(t, qs === 1 ? "questionOne" : "questions", qs === 1 ? "question" : "questions")}`}
         trailing={<StatusChip status={status} issueCount={issues} />}
       />
@@ -167,7 +167,7 @@ function EditorContextBar({ detail, selection }: { detail: MockExamDetail; selec
       <ContextShell
         primary={
           <>
-            <span className="font-normal capitalize text-fg-muted">{s.skill}</span>
+            <span className="font-normal text-fg-muted">{meta.label ?? s.skill}</span>
             <span aria-hidden className="font-normal text-fg-subtle">
               {" / "}
             </span>
@@ -750,6 +750,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onOpenJsonImport={() => setJsonImportOpen(true)}
               />
             )}
             {effective.kind === "group" && activeGroup && activeGroup.s.skill === "listening" && detail.type !== 'multilevel' && (
@@ -854,7 +855,12 @@ export function ExamBuilder({ examId }: { examId: string }) {
 
       {detail && (
         <>
-        <JsonImportDialog open={jsonImportOpen} onClose={() => setJsonImportOpen(false)} initialTargetExamId={examId} />
+        <JsonImportDialog
+          open={jsonImportOpen}
+          onClose={() => setJsonImportOpen(false)}
+          initialTargetExamId={examId}
+          initialFamily={detail.type === "sat" ? "sat" : detail.type === "multilevel" ? "multilevel" : "ielts"}
+        />
         <QuestionBankDialog
           open={bankOpen}
           onClose={() => setBankOpen(false)}

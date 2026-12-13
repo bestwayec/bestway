@@ -15,6 +15,7 @@ import math
 from typing import Any
 
 from .multilevel import CURRENT_SPEC, SPECS
+from .sat_scoring import SAT_MODULE_MINUTES, is_sat_skill
 
 IELTS_TYPES = frozenset({"ielts_academic", "ielts_general"})
 IELTS_STANDARD_MINUTES: dict[str, int | None] = {
@@ -33,6 +34,8 @@ def is_ielts(exam_type: str | None) -> bool:
 
 
 def default_section_minutes(exam_type: str | None, skill: str) -> int | None:
+    if exam_type == "sat" or is_sat_skill(skill):
+        return SAT_MODULE_MINUTES.get(skill, 32)
     if exam_type == "multilevel":
         return SPECS[CURRENT_SPEC][skill]["duration"]
     if is_ielts(exam_type):
@@ -85,6 +88,14 @@ def listening_required_seconds(groups: list[Any], exam_type: str | None) -> int:
 
 def section_duration_seconds(skill: str, section: dict | None, exam_type: str | None) -> int | None:
     """Authoritative server deadline duration in seconds for one skill."""
+    if exam_type == "sat" or is_sat_skill(skill):
+        minutes = (section or {}).get("durationMinutes")
+        if minutes is None and section is not None:
+            minutes = section.get("duration_minutes")
+        if isinstance(minutes, int) and minutes > 0:
+            return minutes * 60
+        return SAT_MODULE_MINUTES.get(skill, 32) * 60
+
     if exam_type == "multilevel":
         return SPECS[CURRENT_SPEC][skill]["duration"] * 60 if section is not None else None
 
@@ -116,6 +127,12 @@ def section_duration_seconds(skill: str, section: dict | None, exam_type: str | 
 def section_display_minutes(exam_type: str | None, section: dict) -> int | None:
     """Display duration in minutes for catalog, overview, and builder summary."""
     skill = section["skill"]
+    if exam_type == "sat" or is_sat_skill(skill):
+        minutes = section.get("durationMinutes")
+        if minutes is None:
+            minutes = section.get("duration_minutes")
+        return minutes if isinstance(minutes, int) and minutes > 0 else SAT_MODULE_MINUTES.get(skill, 32)
+
     if exam_type == "multilevel":
         return SPECS[CURRENT_SPEC][skill]["duration"]
 

@@ -59,6 +59,30 @@ const SKILL_CONFIG: Record<
     bg: "bg-amber-500/10 border-amber-500/20",
     duration: "15 min",
   },
+  rw_module_1: {
+    icon: BookOpenText,
+    color: "text-blue-500",
+    bg: "bg-blue-500/10 border-blue-500/20",
+    duration: "32 min",
+  },
+  rw_module_2: {
+    icon: BookOpenText,
+    color: "text-indigo-500",
+    bg: "bg-indigo-500/10 border-indigo-500/20",
+    duration: "32 min",
+  },
+  math_module_1: {
+    icon: PenLine,
+    color: "text-emerald-500",
+    bg: "bg-emerald-500/10 border-emerald-500/20",
+    duration: "35 min",
+  },
+  math_module_2: {
+    icon: PenLine,
+    color: "text-teal-500",
+    bg: "bg-teal-500/10 border-teal-500/20",
+    duration: "35 min",
+  },
 };
 
 export function ExamTrackDashboard() {

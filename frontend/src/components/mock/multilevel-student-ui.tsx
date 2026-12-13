@@ -12,6 +12,10 @@ const SKILL_NAMES: Record<MockSkill, string> = {
   reading: "Reading",
   writing: "Writing",
   speaking: "Speaking",
+  rw_module_1: "Reading & Writing — Module 1",
+  rw_module_2: "Reading & Writing — Module 2",
+  math_module_1: "Math — Module 1",
+  math_module_2: "Math — Module 2",
 };
 
 const TASK_NAMES: Record<string, string> = {

@@ -36,8 +36,9 @@ from common.api.exceptions import ContractAPIException
 from .mock_authoring import assert_author
 from .mock_content import LAYOUTS, source_only_groups
 from .mock_import_validate import KEY, SKILLS
+from .sat_scoring import SAT_MODULE_LABELS
 
-SKILL_TITLES = {'listening': 'Listening', 'reading': 'Reading', 'writing': 'Writing', 'speaking': 'Speaking'}
+SKILL_TITLES = {'listening': 'Listening', 'reading': 'Reading', 'writing': 'Writing', 'speaking': 'Speaking', **SAT_MODULE_LABELS}
 _SLUG = re.compile(r'[^a-z0-9_-]+')
 
 
@@ -97,7 +98,7 @@ def export_package(actor, exam_id: str, skill: str | None = None, *, template: b
     # Answer keys travel in the package: same ownership rule as editing.
     assert_author(actor, exam)
     if skill is not None and skill not in SKILLS:
-        raise ContractAPIException('VALIDATION_ERROR', 'skill must be listening, reading, writing or speaking', 400)
+        raise ContractAPIException('VALIDATION_ERROR', 'skill must be a valid exam skill or SAT module', 400)
 
     sections = list(MockSection.objects.filter(exam_id=exam.id).order_by('sort_order', 'skill'))
     if skill:
