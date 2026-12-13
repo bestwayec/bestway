@@ -234,6 +234,13 @@
       "reviewed": "Teacher reviewed",
       "failed": "Failed — manual review pending"
     },
+    "topicRelevance": {
+      "on_topic": "On topic",
+      "partially_off_topic": "Partially off-topic",
+      "off_topic": "Off-topic",
+      "memorized_or_irrelevant": "Memorized / irrelevant",
+      "cappedNotice": "Score capped due to topic relevance"
+    },
     "multilevel": {
       "writing": "Estimated Multilevel Writing Score",
       "speaking": "Estimated Multilevel Speaking Score"

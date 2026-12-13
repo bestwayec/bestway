@@ -7,7 +7,39 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
-### 67-BLOK: Phase 4 — Set-Based Subway Vocab Runner, Group Assignments & Exam Vocabulary (branch `feat/vocab-runner-groups-and-exam-vocab`)
+### 68-BLOK: Phase 5 — Off-Topic Score Enforcement, Scoring & Teacher Handoff Hardening, and Telegram Group Results (branch `feat/assessment-offtopic-and-group-results`)
+- **Off-Topic / Out-of-Topic AI Prompts & Deterministic Server-Side Score Caps (`assessment_prompts.py`, `assessment_quality.py`, `assessment_results.py`, `assessment_providers.py`)**:
+  - IELTS va Multilevel (CEFR) Writing (Task 1 & Task 2) hamda Speaking (Parts 1, 2, 3) promptlari va JSON sxemasi aniq topshiriq matniga nisbatan mavzu mosligini baholashni hamda `topic_relevance` (`on_topic` | `partially_off_topic` | `off_topic` | `memorized_or_irrelevant`) va `off_topic_reason` maydonlarini qaytarishni majburiy qildi.
+  - Python server tomonida deterministik cheklovlar (`enforce_topic_relevance_part_caps`) joriy qilindi:
+    - **IELTS Writing / Speaking**: `off_topic` / `memorized_or_irrelevant` uchun TA/TR va vazifa bandi `<= 3.5` (umuman aloqasiz/gibberish matnda `<= 2.0`), `partially_off_topic` uchun `<= 5.0` qilib cheklanadi; `off_topic=True`, `needs_review=True` va pasaytirilgan confidence (`<= 0.65`) belgilanadi.
+    - **Multilevel Writing / Speaking**: `off_topic` / `memorized_or_irrelevant` uchun `<= 25%` (`max=5` -> `<= 1.0`, `max=6` -> `<= 1.5`, B2/C1 inflyatsiyasini to'liq to'sadi), `partially_off_topic` uchun `<= 50%` (`2.5/5`, `3.0/6`) qilib cheklanadi.
+  - Adjudication (`combine`) ikki baholash orasidan qattiqroq `topic_relevance` belgisini saqlaydi; eski saqlangan evaluatsiyalar va `feedback_edit` bilan 100% orqaga moslik saqlandi.
+- **Per-Section Scoring & Teacher Handoff Hardening (`assessment.py`, `mock_grading.py`, `mock_submission_snapshots.py`, `homework_scoring.py`, `teacher_gradebook.py`)**:
+  - `assessment.finish()` `off_topic` / `needs_review` holatida `status='NEEDS_REVIEW'`, `failure_code='OFF_TOPIC_REVIEW_REQUIRED'` belgilaydi va biriktirilgan ustozga ichki `Notification` hamda idempotent Telegram ogohlantirish (`off_topic_review:...`) yuboradi.
+  - `teacher_grade_attempt()` da IELTS umumiy bandi uchun rasmiy chorak-band yaxlitlash (`round_half`, 6.25 -> 6.5) tuzatildi hamda Multilevel override paytida `overall_score` va `cefr_level` atomar yangilanishi ta'minlandi; `assessment.review()` da `recompute(..., notify_if_completed=True)` orqali yakunlangan baho o'zgartirilganda ham o'quvchi va ota-onaga bildirishnoma yuborilishi kafolatlandi.
+  - `teacher_gradebook.build_gradebook()` va `assessment.for_attempt()` ustozga `offTopic`, `topicRelevance`, `offTopicReason` hamda `needsTeacherReview` maydonlarini chiqaradi (o'quvchiga esa faqat ustoz tasdiqlaganidan so'ng ko'rsatiladi).
+- **Telegram Group Results & Classroom Delivery Hardening (`exam_report.py`, `exam_report_delivery.py`, `telegram_notify.py`, `telegram_views.py`)**:
+  - `POST /v1/groups/<group_id>/telegram-report` endpointida topshiriqning aynan shu guruhga tegishliligi (`cohort__classroom_id=group.id`) bo'yicha qat'iy egalik tekshiruvi qo'shildi va ixtiyoriy `includeLeaderboard` orqali bog'langan Telegram guruhga reytingli hisobot yuborish (`deliver_group_summary`) qo'llab-quvvatlandi.
+  - `exam_report.build()` har bir talaba qatorida `offTopicSkills` ni jamlaydi; `exam_report_delivery.pages()` `⚠️ Off-topic` va `🛡️` proctoring belgilarini xavfsiz HTML escaping bilan chiqaradi hamda yakuniy sahifa footer qo'shilganda ham `PAGE_LIMIT` (`<= 3500 < 4096`) dan oshmasdan toza sahifalarga bo'linadi.
+  - `homework_group_report(..., reason="manual")` va `deliver_group_summary()` reviziya asosidagi deterministik `dedupe_key` bilan to'liq idempotent qilindi (qayta urinishda dublikat xabar yuborilmaydi).
+- **Frontend UI & Translations (`assessment-types.ts`, `assessment-panel.tsx`, `teacher-evaluation-dialog.tsx`, `assessment-panel.spec.ts`, `messages/en.json`, `messages/uz.json`)**:
+  - `AssessmentCard` va `TeacherEvaluationDialog` da semantik dizayn tokenlari hamda to'liq `uz`/`en` tarjimalari bilan `topicRelevance` badge va `offTopicReason` ogohlantirish bloki ko'rsatiladi (o'quvchiga faqat yakuniy natija tasdiqlangach ochiladi).
+- **Testlar va Tekshiruvlar**:
+  - Backend: `tests/test_assessment_offtopic_and_delivery.py` + `test_assessment*.py` + `test_ielts_rubric_and_calibration.py` + `test_grading_consistency.py` + `test_teacher_grading_and_export.py` + `test_result_card.py` + `test_telegram_outbox.py` + `test_phase3_telegram_classroom.py` + `test_phase4_acceptance.py` (**312 passed, 3 skipped, 66 subtests passed**); `makemigrations --check --dry-run` (`No changes detected`).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npx vitest run --maxWorkers=2` (**174/174** test files, **1,171/1,171** tests passed).
+
+## Jarayonda
+- `feat/assessment-offtopic-and-group-results` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini yakunlash va squash-merge qilish.
+
+## Keyingi qadamlar
+- CI barcha tekshiruvlari yashil bo'lgach PR ni `main` ga birlashtirish va lokal `main` ni yangilash.
+- Production serverga deploy qilinganda worker va outbox xizmatlari yangi `topic_relevance` cheklovlari va guruh hisobotlari bilan ishlashini monitoring qilish.
+
+## Muhim qarorlar
+- Barcha `topic_relevance` va `off_topic_reason` metadata mavjud JSONField (`AssessmentEvaluation.result`, `AssessmentJob.final_result`, `AssessmentJob.approved_feedback`) ichida saqlandi — qo'shimcha DB migratsiyasi talab etilmadi va barcha eski yozuvlar bilan 100% moslik saqlandi.
+- Avtomatik guruh hisobotlarida kichik guruh maxfiylik qoidasi saqlanib qoldi; reytingli guruh jadvali (`deliver_group_summary`) faqat egalik tekshiruvidan o'tgan ustoz/admin so'rovi va faol tasdiqlangan `TelegramClassroomBinding` mavjud bo'lganda `telegram_outbox` orqali idempotent tarzda navbatga qo'yiladi.
+
+### 67-BLOK: Phase 4 — Set-Based Subway Vocab Runner, Group Assignments & Exam Vocabulary (merged via PR #244)
 - **Backend Models & Additive Pure Django Migration (`apps/core/models.py`, `migrations/0037_vocab_runner_groups_and_exam_tracks.py`, `test_migration_graph.py`)**:
   - `VocabularySet.exam_track` (`general` / `ielts` / `multilevel` / `sat`) hamda kengaytirilgan daraja belgilari (`C2`, `ACADEMIC`, `MULTILEVEL`, `SAT`), `HomeworkAssignment.vocabulary_activity` (`any` / `quiz` / `runner` / `srs`) va `RunnerGameSession` modeli faqat qo'shimcha (additive, non-destructive) Django migratsiyasi orqali qo'shildi (`makemigrations --check --dry-run` 0 ta o'zgarish).
 - **Set-Based, Assignment-Scoped, Exam-Track & Missed-Words Runner (`runner_game_service.py`, `runner_game_views.py`)**:
@@ -24,17 +56,6 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 - **Testlar va Tekshiruvlar**:
   - Backend: `tests/test_vocab_runner_groups.py` + `test_runner_game.py` + `test_milestone5_runner_vocab_sets.py` + `test_vocabulary_*.py` + `test_migration_graph.py` + `test_migration_safety.py` + `test_teacher_workspace.py` (**93 passed, 15 subtests passed**).
   - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**174/174** test files, **1,170/1,170** tests passed, jumladan `VocabRunnerGame.spec.ts`, `VocabularyPhase4.spec.ts`, `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts` va `design-system.spec.ts`).
-
-## Jarayonda
-- `feat/vocab-runner-groups-and-exam-vocab` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini yakunlash va squash-merge qilish.
-
-## Keyingi qadamlar
-- CI barcha tekshiruvlari yashil bo'lgach PR ni `main` ga birlashtirish va lokal `main` ni yangilash.
-- Production serverga deploy qilinganda `manage.py migrate --noinput` orqali `core.0037_vocab_runner_groups_and_exam_tracks` qo'llanilishini tasdiqlash.
-
-## Muhim qarorlar
-- `RunnerGameSession` va `VocabularySet.exam_track` / `HomeworkAssignment.vocabulary_activity` faqat qo'shimcha (additive) Django migratsiyasi orqali kiritildi, legacy jadvallarga destruktiv DDL ishlatilmadi.
-- Runner `fill_blank` savollarida audio/TTS/talaffuz yuborilmaydi (qat'iy anti-spoiler); `replay_score` 3-qiymatli qaytarish shartnomasi saqlanib qolindi.
 
 ### 66-BLOK: Digital SAT Exam Track, Section Builder, Importer & 400–1600 Scoring (branch `feat/digital-sat-track`)
 - **Backend Digital SAT Schema, Authoring & Scoring (`apps/legacy_schema/models.py`, `0002_digital_sat_enums.py`, `sat_scoring.py`, `mock_authoring.py`, `mock_scoring.py`, `mock_rules.py`, `exam_programs.py`, `exam_timing.py`, `exam_blueprint.py`)**:

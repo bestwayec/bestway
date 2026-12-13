@@ -402,6 +402,26 @@ export function TeacherEvaluationDialog({
                 </div>
               </div>
 
+              {assessmentData?.topicRelevance && assessmentData.topicRelevance !== "on_topic" && (
+                <div className="rounded-xl border border-danger-border bg-danger-bg p-3 text-xs text-danger space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {assessmentData.topicRelevance === "partially_off_topic"
+                        ? "Qisman mavzudan chetda"
+                        : assessmentData.topicRelevance === "memorized_or_irrelevant"
+                          ? "Yodlangan / mavzuga aloqasiz"
+                          : "Mavzudan chetda (Off-topic)"}
+                    </span>
+                    <Badge variant={assessmentData.topicRelevance === "partially_off_topic" ? "warning" : "danger"} size="sm">
+                      {assessmentData.topicRelevance}
+                    </Badge>
+                  </div>
+                  {assessmentData.offTopicReason && (
+                    <p className="text-[11px] leading-relaxed">{assessmentData.offTopicReason}</p>
+                  )}
+                </div>
+              )}
+
               {/* Criteria Scores grid */}
               <div className="space-y-2">
                 <h4 className="text-xs font-medium text-slate-300">Baholash Mezonlari Bo&apos;yicha Natijalar:</h4>

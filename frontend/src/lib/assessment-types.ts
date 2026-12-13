@@ -3,6 +3,7 @@ export type AssessmentStatus = "PENDING" | "PROCESSING" | "SUCCEEDED" | "RETRY" 
 export type AssessmentProgram = "IELTS_ACADEMIC" | "IELTS_GENERAL" | "MULTILEVEL";
 export type AssessmentPolicy = "PRACTICE_AUTO_AI" | "FULL_MOCK_AI_WITH_REVIEW" | "MANUAL_ONLY";
 export type PronunciationEvidence = "UNAVAILABLE" | "ACOUSTIC";
+export type TopicRelevance = "on_topic" | "partially_off_topic" | "off_topic" | "memorized_or_irrelevant";
 
 export interface AssessmentPartFeedback {
   taskCoverage: string;
@@ -30,6 +31,10 @@ export interface AssessmentResult {
     evidence: Record<string, string>;
     evidenceQuotes?: Array<{ criterion: string; responseIndex: number; quote: string }>;
     feedback: AssessmentPartFeedback;
+    topic_relevance?: TopicRelevance;
+    off_topic_reason?: string;
+    off_topic?: boolean;
+    needs_review?: boolean;
   }>;
   overallStrengths: string[];
   priorityImprovements: string[];
@@ -39,6 +44,10 @@ export interface AssessmentResult {
   recommendedPractice: string[];
   confidence: number;
   pronunciationEvidence: PronunciationEvidence;
+  topic_relevance?: TopicRelevance;
+  off_topic_reason?: string;
+  off_topic?: boolean;
+  needs_review?: boolean;
 }
 
 export interface AssessmentJobView {
@@ -62,6 +71,9 @@ export interface AssessmentJobView {
   evaluation: { result: AssessmentResult; provider?: string; model?: string } | null;
   teacherDraft?: { parts: NonNullable<AssessmentReviewInput["parts"]>; reason: string; comment: string };
   teacherComment?: string | null;
+  topicRelevance?: TopicRelevance | null;
+  offTopic?: boolean;
+  offTopicReason?: string;
   approvedFeedback: AssessmentResult | null;
   finalResult?: AssessmentResult | null;
   submissions: Array<{
@@ -113,6 +125,12 @@ export interface AttemptAssessments {
   teacherComment?: string | null;
   teacher_reviewed_by?: string | null;
   teacherReviewedBy?: string | null;
+  topicRelevance?: TopicRelevance | null;
+  topic_relevance?: TopicRelevance | null;
+  offTopic?: boolean;
+  off_topic?: boolean;
+  offTopicReason?: string;
+  off_topic_reason?: string;
   criteria_scores?: Record<string, number>;
   strengths?: string[];
   weaknesses?: string[];

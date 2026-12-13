@@ -97,7 +97,7 @@ def sync_from_exam(assignment, student_id, *, attempt=None, graded_by_id=None):
     return submission
 
 
-def propagate_attempt_finalization(attempt, actor=None, *, now=None) -> list:
+def propagate_attempt_finalization(attempt, actor=None, *, now=None, notify_in_app: bool = False) -> list:
     """Propagate finalized teacher/exam grades to linked HomeworkSubmission and private Telegram notifications."""
     from html import escape as html_escape
 
@@ -127,6 +127,12 @@ def propagate_attempt_finalization(attempt, actor=None, *, now=None) -> list:
             exam_report_delivery.deliver(assignment_id, now=now)
 
     if attempt.status == "completed":
+        if notify_in_app:
+            try:
+                from .mock_submission_snapshots import notify as notify_attempt_completed
+                notify_attempt_completed(attempt)
+            except Exception:
+                pass
         exam = getattr(attempt, "exam", None) or MockExam.objects.filter(pk=attempt.exam_id).first()
         exam_title = exam.title if exam else "Mock Exam"
         if exam and exam.type == "multilevel" and attempt.overall_score is not None:

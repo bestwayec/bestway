@@ -334,7 +334,9 @@ def group_telegram_binding_view(request, group_id: str):
 @api_view(['POST'])
 @permission_classes([Authenticated])
 def group_telegram_report_view(request, group_id: str):
+    from . import exam_report_delivery
     from . import groups as group_service
+    from .models import HomeworkAssignment
 
     group = group_service.get_group(group_id)
     group_service.assert_manages_group(request.user, group)
@@ -342,4 +344,12 @@ def group_telegram_report_view(request, group_id: str):
     assignment_id = str(data.get('assignmentId') or data.get('assignment_id') or '').strip()
     if not assignment_id:
         raise ContractAPIException('VALIDATION_ERROR', 'assignmentId majburiy', 400)
-    return success(tg_notify.homework_group_report(assignment_id, reason='manual'))
+    assignment = HomeworkAssignment.objects.filter(id=assignment_id, cohort__classroom_id=group.id).first()
+    if assignment is None:
+        raise ContractAPIException('NOT_FOUND', 'Topshiriq ushbu guruhga tegishli emas', 404)
+    include_leaderboard = bool(data.get('includeLeaderboard') or data.get('include_leaderboard'))
+    result = tg_notify.homework_group_report(assignment_id, reason='manual')
+    if include_leaderboard and assignment.exam_id:
+        board = exam_report_delivery.deliver_group_summary(assignment_id, actor=request.user)
+        result['leaderboard'] = board
+    return success(result)

@@ -170,16 +170,31 @@ def build(row, *, now=None):
     names = dict(User.objects.filter(id__in=ids).values_list("id", "name"))
     attempts = _attempts(row, ids)
     jobs = classroom_assessments(list(attempts.values())) if attempts else {}
-    from apps.legacy_schema.models import AssessmentJob
+    from apps.legacy_schema.models import AssessmentEvaluation, AssessmentJob
+    from .assessment_quality import OFF_TOPIC_SEVERE
     final_scores = dict(AssessmentJob.objects.filter(
         id__in=[j["id"] for rows in jobs.values() for j in rows if j["finalized"]]).values_list("id", "final_score"))
+    all_job_ids = [j["id"] for rows in jobs.values() for j in rows]
+    job_details = {
+        row.id: row
+        for row in AssessmentJob.objects.filter(id__in=all_job_ids).only(
+            "id", "skill", "failure_code", "selected_evaluation_id", "final_result", "approved_feedback",
+        )
+    } if all_job_ids else {}
+    eval_ids = [
+        jd.selected_evaluation_id for jd in job_details.values()
+        if jd.selected_evaluation_id and not (jd.approved_feedback or jd.final_result)
+    ]
+    eval_results = dict(
+        AssessmentEvaluation.objects.filter(id__in=eval_ids).values_list("id", "result")
+    ) if eval_ids else {}
     closed = now >= aware(row.deadline)
     out_rows = []
     for sid in ids:
         attempt = attempts.get(sid)
         entry = dict(studentId=sid, name=names.get(sid) or "—", attemptId=None, participation=None, grading="none",
                      scores={s: None for s in SKILLS}, overall=None, cefr=None, rawScore=None, rawMax=None,
-                     pendingSkills=[], aiFailedSkills=[], belowRange=[], submittedAt=None, rank=None, previous=None, growth=None)
+                     pendingSkills=[], aiFailedSkills=[], offTopicSkills=[], belowRange=[], submittedAt=None, rank=None, previous=None, growth=None)
         if attempt is None:
             entry["participation"] = "not_submitted" if closed else "not_started"
             out_rows.append(entry)
@@ -196,6 +211,19 @@ def build(row, *, now=None):
         pending = [j for j in latest if not j["finalized"]]
         entry["pendingSkills"] = sorted({j["skill"] for j in pending})
         entry["aiFailedSkills"] = sorted({j["skill"] for j in pending if j["status"] in ("FAILED", "NEEDS_REVIEW") and j["failure_code"]})
+        ot_skills = set()
+        for j in latest:
+            jd = job_details.get(j["id"])
+            if jd is None:
+                continue
+            res = jd.approved_feedback or jd.final_result or eval_results.get(jd.selected_evaluation_id) or {}
+            rel = res.get("topic_relevance") or res.get("topicRelevance") if isinstance(res, dict) else None
+            if (
+                jd.failure_code == "OFF_TOPIC_REVIEW_REQUIRED"
+                or (isinstance(res, dict) and (res.get("off_topic") or res.get("offTopic") or rel in OFF_TOPIC_SEVERE))
+            ):
+                ot_skills.add(j["skill"])
+        entry["offTopicSkills"] = sorted(ot_skills)
         for skill in SKILLS:
             if skill in SUBJECTIVE and skill in {j["skill"] for j in latest} and skill not in final_skills:
                 continue  # awaiting the teacher: shown as pending, never as a number

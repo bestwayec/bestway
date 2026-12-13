@@ -162,21 +162,42 @@ def enqueue(attempt, wanted=None):
                 version=1,attempt_count=0,created_at=now,updated_at=now))
 
 
+def _assigned_teacher_ids(attempt):
+    """Resolve supervising teacher IDs from linked homework assignments or active classroom roster."""
+    from apps.legacy_schema.models import StudentProfile
+    from .classroom_results import _linked_assignments
+    from .classroom_roster import active_enrollments
+    from .classrooms import teacher_id
+
+    teachers = {
+        teacher_id(assignment.cohort)
+        for assignment in _linked_assignments(attempt).select_related("cohort__classroom")
+    } - {None}
+    if teachers:
+        return teachers
+    enrolled = {
+        enr.group.teacher_id
+        for enr in active_enrollments(student_id=attempt.student_id).select_related("group")
+        if enr.group and enr.group.teacher_id
+    }
+    if enrolled:
+        return enrolled
+    profile = StudentProfile.objects.select_related("group").filter(user_id=attempt.student_id).first()
+    if profile and profile.group and profile.group.teacher_id:
+        return {profile.group.teacher_id}
+    return set()
+
+
 def notify(attempt):
     """Route named hand-in notifications to authorized recipients."""
     from .mock_attempts import versioned
     def create(user_id, text):
         Notification.objects.create(id=new_id(),user_id=user_id,type='test_result',text=text,read=False,created_at=timezone.now())
     if attempt.status == 'grading':
-        from .classroom_results import _linked_assignments
-        from .classrooms import teacher_id
         from .telegram_outbox import enqueue as telegram_enqueue
         from .teacher_workspace import site_url
 
-        teachers = {
-            teacher_id(assignment.cohort)
-            for assignment in _linked_assignments(attempt).select_related("cohort__classroom")
-        } - {None}
+        teachers = _assigned_teacher_ids(attempt)
         for recipient in teachers:
             create(recipient, "Yangi mock imtihoni Writing/Speaking baholashini kutmoqda.")
             telegram_enqueue(

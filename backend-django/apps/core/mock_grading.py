@@ -32,7 +32,7 @@ def scoring_answer(answer):
                 audioKey=answer.audio_key, hasImages=bool(handwriting_fields(answer.rubric_scores).get('imageKeys')))
 
 
-def recompute(attempt_id):
+def recompute(attempt_id, *, notify_if_completed=False):
     attempt=MockAttempt.objects.select_related('exam').filter(id=attempt_id).first()
     if attempt is None:fail('MOCK_ATTEMPT_NOT_FOUND','Urinish topilmadi',404)
     sections=scope_sections(attempt,shape_exam(attempt.exam,True)['sections']);answers={a.question_id:a for a in MockAnswer.objects.filter(attempt_id=attempt.id)}
@@ -44,7 +44,7 @@ def recompute(attempt_id):
     if is_partial(attempt):result=scoring.partial_result(result)
     was_completed=attempt.status=='completed'
     save_projection(attempt,result)
-    if result['status']=='completed' and not was_completed:
+    if result['status']=='completed' and (not was_completed or notify_if_completed):
         from .mock_submission_snapshots import notify
         notify(attempt)
     return result

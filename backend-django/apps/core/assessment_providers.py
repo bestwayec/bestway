@@ -418,12 +418,16 @@ def _sanitize_llm_result_for_validation(parsed, input):
             'evidence': clean_evid,
             'feedback': clean_fb,
         }
+        if isinstance(p_obj.get('topic_relevance'), str):
+            part_dict['topic_relevance'] = p_obj['topic_relevance']
+        if isinstance(p_obj.get('off_topic_reason'), str):
+            part_dict['off_topic_reason'] = p_obj['off_topic_reason']
         if enabled(input):
             part_dict['evidenceQuotes'] = quotes
         clean_parts.append(part_dict)
 
     res['parts'] = clean_parts
-    allowed_keys = set(RESULT)
+    allowed_keys = set(RESULT) | {'topic_relevance', 'off_topic_reason'}
     return {k: res[k] for k in allowed_keys if k in res}
 
 
