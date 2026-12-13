@@ -85,6 +85,7 @@ export function ClickToVocabWrapper({
       await api.post("/v1/vocabulary/user-words/add", {
         english: selectedWord,
         uzbek: lookupData.uzbek,
+        contextSentence: lookupData.contextSentence || undefined,
       });
       setIsAddedSrs(true);
     } catch (err) {

@@ -33,7 +33,17 @@ export interface VocabularyBuilderProps {
   onCancel?: () => void;
 }
 
-const LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2", "IELTS", "MULTILEVEL"];
+const LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2", "ACADEMIC", "IELTS", "MULTILEVEL", "SAT"];
+const EXAM_TRACKS = ["general", "ielts", "multilevel", "sat"] as const;
+type ExamTrack = (typeof EXAM_TRACKS)[number];
+const ACTIVITY_MODES = ["runner", "quiz", "srs", "any"] as const;
+type ActivityMode = (typeof ACTIVITY_MODES)[number];
+
+interface BuilderGroupOption {
+  id: string;
+  name: string;
+  studentCount?: number;
+}
 
 export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: VocabularyBuilderProps) {
   const t = useTranslations("vocabularyBuilder");
@@ -43,8 +53,45 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
   const [title, setTitle] = React.useState(collection?.title ?? "");
   const [description, setDescription] = React.useState(collection?.description ?? "");
   const [level, setLevel] = React.useState(collection?.level ?? "B1");
+  const [examTrack, setExamTrack] = React.useState<ExamTrack>(
+    ((collection as (VocabularyCollection & { examTrack?: ExamTrack }) | undefined)?.examTrack ?? "general"),
+  );
   const [isPublic, setIsPublic] = React.useState(collection?.isPublic ?? true);
   const [words, setWords] = React.useState<WordItem[]>(collection?.words ?? []);
+
+  // Optional one-flow assignment to one or more groups right after saving
+  const [assignAfterSave, setAssignAfterSave] = React.useState(false);
+  const [teacherGroups, setTeacherGroups] = React.useState<BuilderGroupOption[]>([]);
+  const [selectedGroupIds, setSelectedGroupIds] = React.useState<string[]>(groupId ? [groupId] : []);
+  const [activityMode, setActivityMode] = React.useState<ActivityMode>("runner");
+  const [assignDeadline, setAssignDeadline] = React.useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 3);
+    d.setHours(20, 0, 0, 0);
+    return d.toISOString().slice(0, 16);
+  });
+  const [assignMinPass, setAssignMinPass] = React.useState(70);
+
+  React.useEffect(() => {
+    if (!assignAfterSave || teacherGroups.length > 0) return;
+    let active = true;
+    api
+      .get<{ groups?: BuilderGroupOption[] }>("/teacher/workspace/overview")
+      .then((res) => {
+        if (!active || !res?.groups) return;
+        setTeacherGroups(res.groups);
+      })
+      .catch(() => {
+        /* ignore if teacher has no workspace overview access */
+      });
+    return () => {
+      active = false;
+    };
+  }, [assignAfterSave, teacherGroups.length]);
+
+  const toggleGroupSelection = (gid: string) => {
+    setSelectedGroupIds((prev) => (prev.includes(gid) ? prev.filter((x) => x !== gid) : [...prev, gid]));
+  };
 
   // Single word inputs
   const [engInput, setEngInput] = React.useState("");
@@ -170,6 +217,7 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
         title: title.trim(),
         description: description.trim() || undefined,
         level,
+        examTrack,
         groupId: groupId || undefined,
         isPublic,
         words: words.map(word => ({ ...word, synonyms: word.synonyms?.map(item => item.trim()).filter(Boolean) })),
@@ -177,7 +225,7 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
       const res = collection
         ? await api.patch<VocabularyCollection>(`/v1/vocabulary/sets/${encodeURIComponent(collection.id)}`, {
             revision: collection.revision,
-            title: payload.title, description: description.trim(), level, isPublic,
+            title: payload.title, description: description.trim(), level, examTrack, isPublic,
             words: payload.words.map(({ part_of_speech, context_sentence, ...word }) => ({
               ...word,
               partOfSpeech: word.partOfSpeech ?? part_of_speech,
@@ -185,6 +233,18 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
             })),
           })
         : await api.post<VocabularyCollection>("/v1/vocabulary/sets", payload);
+
+      if (assignAfterSave && selectedGroupIds.length > 0 && res?.id) {
+        await api.post("/v1/teacher/vocabulary/assign", {
+          vocabularySetId: res.id,
+          groupIds: selectedGroupIds,
+          activityMode,
+          title: payload.title,
+          deadline: new Date(assignDeadline).toISOString(),
+          minPassPercent: assignMinPass,
+        });
+        setNotice(t("assignSuccess", { count: selectedGroupIds.length }));
+      }
       if (onSuccess) {
         onSuccess(res);
       }
@@ -242,7 +302,7 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
       )}
 
       {/* Meta Inputs */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="md:col-span-2 space-y-2">
           <label htmlFor="vb-title" className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
             {t("setTitle")}
@@ -270,6 +330,23 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
                 {lvl}
               </option>
             ))}
+          </select>
+        </div>
+        <div className="space-y-2">
+          <label htmlFor="vb-exam-track" className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+            {t("examTrack")}
+          </label>
+          <select
+            id="vb-exam-track"
+            data-testid="vb-exam-track"
+            value={examTrack}
+            onChange={(e) => setExamTrack(e.target.value as ExamTrack)}
+            className="w-full h-10 px-3 rounded-md border border-input bg-bg text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-brand"
+          >
+            <option value="general">{t("trackGeneral")}</option>
+            <option value="ielts">{t("trackIelts")}</option>
+            <option value="multilevel">{t("trackMultilevel")}</option>
+            <option value="sat">{t("trackSat")}</option>
           </select>
         </div>
       </div>
@@ -436,6 +513,103 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </div>
+
+      {/* Optional Assign to Group(s) Flow */}
+      <div className="rounded-xl border border-border bg-bg-subtle/30 p-4 space-y-3" data-testid="vb-assign-panel">
+        <label className="flex items-start gap-2.5 cursor-pointer">
+          <input
+            type="checkbox"
+            data-testid="vb-assign-toggle"
+            checked={assignAfterSave}
+            onChange={(e) => setAssignAfterSave(e.target.checked)}
+            className="mt-0.5 rounded border-input text-brand focus:ring-brand h-4 w-4"
+          />
+          <span>
+            <span className="block text-sm font-semibold text-fg">{t("assignNowToggle")}</span>
+            <span className="block text-xs text-fg-muted">{t("assignNowHint")}</span>
+          </span>
+        </label>
+
+        {assignAfterSave && (
+          <div className="grid gap-3 pt-2 border-t border-border sm:grid-cols-2">
+            <div className="sm:col-span-2 space-y-1.5">
+              <span className="text-xs font-semibold uppercase tracking-wider text-fg-muted">{t("selectGroups")}</span>
+              {teacherGroups.length === 0 ? (
+                <p className="text-xs text-fg-muted">{t("noActiveGroups")}</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {teacherGroups.map((g) => {
+                    const checked = selectedGroupIds.includes(g.id);
+                    return (
+                      <label
+                        key={g.id}
+                        className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer transition ${
+                          checked ? "border-brand bg-brand/10 text-fg" : "border-border bg-surface text-fg-muted"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleGroupSelection(g.id)}
+                          className="h-3.5 w-3.5 rounded text-brand"
+                        />
+                        <span>{g.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="vb-activity-mode" className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                {t("activityMode")}
+              </label>
+              <select
+                id="vb-activity-mode"
+                data-testid="vb-activity-mode"
+                value={activityMode}
+                onChange={(e) => setActivityMode(e.target.value as ActivityMode)}
+                className="w-full h-10 px-3 rounded-md border border-input bg-bg text-sm"
+              >
+                <option value="runner">{t("activityRunner")}</option>
+                <option value="quiz">{t("activityQuiz")}</option>
+                <option value="srs">{t("activitySrs")}</option>
+                <option value="any">{t("activityAny")}</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="vb-assign-deadline" className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                {t("assignDeadline")}
+              </label>
+              <Input
+                id="vb-assign-deadline"
+                type="datetime-local"
+                value={assignDeadline}
+                onChange={(e) => setAssignDeadline(e.target.value)}
+                className="bg-bg"
+              />
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2">
+              <label htmlFor="vb-assign-pass" className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                {t("assignMinPass")}: {assignMinPass}%
+              </label>
+              <input
+                id="vb-assign-pass"
+                type="range"
+                min={50}
+                max={100}
+                step={5}
+                value={assignMinPass}
+                onChange={(e) => setAssignMinPass(Number(e.target.value))}
+                className="w-full accent-brand"
+              />
+            </div>
           </div>
         )}
       </div>

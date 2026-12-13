@@ -251,10 +251,41 @@ def teacher_assignments_view(request):
     if user_role in ("teacher", "instructor") and str(cohort.teacher_id) != str(request.user.id):
         raise ContractAPIException("FORBIDDEN", "Siz faqat o'zingizning guruhingizga vazifa biriktira olasiz", 403)
 
-    return success(create_assignment(cohort, data, title), 201)
+    vocab_set = None
+    vocab_mode = None
+    vocab_activity = "any"
+    vocab_set_id = data.get("vocabulary_set_id") or data.get("vocabularySetId")
+    if vocab_set_id:
+        from .models import QuizMode, VocabularyActivityMode
+        from .vocabulary_views import managed_set
+
+        vocab_set = managed_set(request, str(vocab_set_id))
+        if not vocab_set.words.filter(is_archived=False).exists():
+            raise ContractAPIException("VALIDATION_ERROR", "To'plamda so'zlar yo'q", 400)
+        raw_activity = str(data.get("vocabulary_activity") or data.get("vocabularyActivity") or "any").strip().lower()
+        if raw_activity not in VocabularyActivityMode.values:
+            raise ContractAPIException("VALIDATION_ERROR", "Faoliyat turi yaroqsiz", 400)
+        vocab_activity = raw_activity
+        raw_mode = data.get("vocabulary_mode") or data.get("vocabularyMode")
+        if raw_mode:
+            if raw_mode not in QuizMode.values:
+                raise ContractAPIException("VALIDATION_ERROR", "Savol turi yaroqsiz", 400)
+            vocab_mode = raw_mode
+
+    return success(
+        create_assignment(
+            cohort,
+            data,
+            title,
+            vocabulary_set=vocab_set,
+            vocabulary_mode=vocab_mode,
+            vocabulary_activity=vocab_activity,
+        ),
+        201,
+    )
 
 
-def create_assignment(cohort, data, title, *, vocabulary_set=None, vocabulary_mode=None):
+def create_assignment(cohort, data, title, *, vocabulary_set=None, vocabulary_mode=None, vocabulary_activity="any"):
     from .telegram_notify import homework_assigned
 
     lesson_id = data.get("lesson_id")
@@ -291,6 +322,7 @@ def create_assignment(cohort, data, title, *, vocabulary_set=None, vocabulary_mo
         vocabulary_set=vocabulary_set,
         vocabulary_revision=vocabulary_collections.snapshot(vocabulary_set) if vocabulary_set else None,
         vocabulary_mode=vocabulary_mode if vocabulary_set else None,
+        vocabulary_activity=vocabulary_activity if vocabulary_set else "any",
         participant_ids=classrooms.participant_ids(cohort) if exam else None,
         deadline=deadline,
         timing_policy=timing_policy,
@@ -343,6 +375,8 @@ def assignment_payload(assignment):
         "exam_id": assignment.exam_id,
         "exam_title": assignment.exam.title if assignment.exam else None,
         "vocabulary_set_id": assignment.vocabulary_set_id,
+        "vocabulary_mode": assignment.vocabulary_mode,
+        "vocabulary_activity": assignment.vocabulary_activity,
         "deadline": assignment.deadline.isoformat(),
         "timing_policy": assignment.timing_policy,
         "opens_at": assignment.opens_at.isoformat() if assignment.opens_at else None,
@@ -364,7 +398,7 @@ def classroom_assignments_view(request, group_id):
     cohort = classrooms.homework_cohort(actor, group_id, create=True)
     from .domain_contracts import invalid, payload
     data = payload(request, {"title", "deadline", "min_pass_percent", "lesson_id", "exam_id", "vocabulary_set_id",
-                             "timing_policy", "opens_at"})
+                             "vocabulary_mode", "vocabulary_activity", "timing_policy", "opens_at"})
     title = data.get("title")
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= 255:
         invalid("Vazifa nomi 1–255 belgi bo‘lishi kerak")
@@ -386,9 +420,12 @@ def classroom_assignments_view(request, group_id):
         if key in data and (not isinstance(data[key], str) or not collection.filter(id=data[key]).exists()):
             invalid(f"{key} topilmadi")
     vocab_set = None
+    vocab_mode = None
+    vocab_activity = "any"
     if "vocabulary_set_id" in data:
         if "lesson_id" in data or "exam_id" in data or not isinstance(data["vocabulary_set_id"], str):
             invalid("Vazifa faqat bitta lug‘at to‘plamiga bog‘lanishi mumkin")
+        from .models import QuizMode, VocabularyActivityMode
         from .vocabulary_views import managed_set
 
         vocab_set = managed_set(request, data["vocabulary_set_id"])
@@ -397,6 +434,15 @@ def classroom_assignments_view(request, group_id):
             invalid("Lug‘at boshqa guruhga tegishli")
         if not vocab_set.words.filter(is_archived=False).exists():
             invalid("To‘plamda so‘zlar yo‘q")
+        if "vocabulary_activity" in data and data["vocabulary_activity"] is not None:
+            raw_act = str(data["vocabulary_activity"]).strip().lower()
+            if raw_act not in VocabularyActivityMode.values:
+                invalid("Faoliyat turi yaroqsiz")
+            vocab_activity = raw_act
+        if "vocabulary_mode" in data and data["vocabulary_mode"] is not None:
+            if data["vocabulary_mode"] not in QuizMode.values:
+                invalid("Savol turi yaroqsiz")
+            vocab_mode = data["vocabulary_mode"]
     if "exam_id" in data:
         # homework_cohort holds the classroom lock for this request.
         matching = HomeworkAssignment.objects.filter(cohort=cohort, exam_id=data["exam_id"],
@@ -405,7 +451,17 @@ def classroom_assignments_view(request, group_id):
         existing = matching.select_related("exam").first()
         if existing:
             return success(assignment_payload(existing), 201)
-    return success(create_assignment(cohort, data, title.strip(), vocabulary_set=vocab_set), 201)
+    return success(
+        create_assignment(
+            cohort,
+            data,
+            title.strip(),
+            vocabulary_set=vocab_set,
+            vocabulary_mode=vocab_mode,
+            vocabulary_activity=vocab_activity,
+        ),
+        201,
+    )
 
 
 def assignable_exams():
@@ -438,7 +494,16 @@ def classroom_vocabulary_view(request, group_id):
     if actor.role == "teacher":
         sets = sets.filter(Q(created_by_id=actor.id) | Q(group_id=group_id))
     sets = sets.annotate(wordCount=Count("words", filter=Q(words__is_archived=False))).filter(wordCount__gt=0)
-    return success(list(sets.order_by("title", "id").values("id", "title", "wordCount")))
+    return success([
+        {
+            "id": s.id,
+            "title": s.title,
+            "level": s.level,
+            "examTrack": s.exam_track,
+            "wordCount": s.wordCount,
+        }
+        for s in sets.order_by("title", "id")
+    ])
 
 
 @api_view(["POST"])
@@ -504,12 +569,37 @@ def student_assignment_rows(user):
     request.user = user
     assignments_qs = HomeworkAssignment.objects.filter(
         classrooms.student_homework_scope(request.user.id),
-    ).select_related("cohort__teacher", "cohort__classroom__teacher", "lesson", "exam").order_by("deadline")
+    ).select_related("cohort__teacher", "cohort__classroom__teacher", "lesson", "exam", "vocabulary_set").order_by("deadline")
 
     submissions = {
         str(s.assignment_id): s
         for s in HomeworkSubmission.objects.filter(student_id=request.user.id)
     }
+    vocab_assignment_ids = [
+        a.id for a in assignments_qs
+        if isinstance(getattr(a, "vocabulary_set_id", None), str)
+    ]
+    runner_best_by_assignment = {}
+    if vocab_assignment_ids:
+        from .models import RunnerGameSession
+        for rs in RunnerGameSession.objects.filter(
+            student_id=request.user.id, assignment_id__in=vocab_assignment_ids,
+        ).order_by("-score", "-accuracy_percent"):
+            aid = str(rs.assignment_id)
+            entry = runner_best_by_assignment.get(aid)
+            if entry is None:
+                runner_best_by_assignment[aid] = {
+                    "bestScore": rs.score,
+                    "accuracy": round(rs.accuracy_percent, 1),
+                    "bestStreak": rs.best_streak,
+                    "runsCount": 1,
+                }
+            else:
+                entry["runsCount"] += 1
+                if rs.best_streak > entry["bestStreak"]:
+                    entry["bestStreak"] = rs.best_streak
+                if rs.accuracy_percent > entry["accuracy"]:
+                    entry["accuracy"] = round(rs.accuracy_percent, 1)
     from . import homework_scoring as scoring
     for a in assignments_qs:
         sub = submissions.get(str(a.id))
@@ -557,7 +647,12 @@ def student_assignment_rows(user):
             "opens_at": a.opens_at.isoformat() if a.opens_at else None,
             "timing_policy": a.timing_policy,
             "exam_attempt_id": sub.attempt_id if a.exam_id and sub and sub.source == "exam_attempt" else None,
-            "vocabulary_set_id": getattr(a, "vocabulary_set_id", None),
+            "vocabulary_set_id": getattr(a, "vocabulary_set_id", None) if isinstance(getattr(a, "vocabulary_set_id", None), str) else None,
+            "vocabulary_set_title": a.vocabulary_set.title if isinstance(getattr(a, "vocabulary_set_id", None), str) and getattr(a, "vocabulary_set", None) else None,
+            "vocabulary_exam_track": getattr(a.vocabulary_set, "exam_track", None) if isinstance(getattr(a, "vocabulary_set_id", None), str) and getattr(a, "vocabulary_set", None) else None,
+            "vocabulary_mode": getattr(a, "vocabulary_mode", None) if isinstance(getattr(a, "vocabulary_mode", None), str) else None,
+            "vocabulary_activity": getattr(a, "vocabulary_activity", "any") if isinstance(getattr(a, "vocabulary_activity", None), str) else "any",
+            "runner_stats": runner_best_by_assignment.get(str(a.id)),
             "deadline": a.deadline.isoformat(),
             "min_pass_percent": a.min_pass_percent,
             "is_submitted": is_submitted,

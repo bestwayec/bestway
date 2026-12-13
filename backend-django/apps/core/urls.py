@@ -659,6 +659,11 @@ urlpatterns = [
     path('v1/vocabulary/sets/parse-text', vocabulary.parse_text_preview_view),
     path('v1/vocabulary/sets/parse-text/', vocabulary.parse_text_preview_view),
 
+    path('teacher/vocabulary/assign', vocabulary.assign_vocabulary_to_groups_view),
+    path('teacher/vocabulary/assign/', vocabulary.assign_vocabulary_to_groups_view),
+    path('v1/teacher/vocabulary/assign', vocabulary.assign_vocabulary_to_groups_view),
+    path('v1/teacher/vocabulary/assign/', vocabulary.assign_vocabulary_to_groups_view),
+
     path('vocabulary/sets/<str:set_id>', vocabulary.vocabulary_set_detail_view),
     path('vocabulary/sets/<str:set_id>/', vocabulary.vocabulary_set_detail_view),
     path('v1/vocabulary/sets/<str:set_id>', vocabulary.vocabulary_set_detail_view),

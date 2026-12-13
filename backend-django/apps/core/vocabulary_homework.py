@@ -18,7 +18,7 @@ from common.api.exceptions import ContractAPIException
 from .classroom_roster import member_profiles
 from . import classrooms, vocabulary_answers, vocabulary_collections, vocabulary_service
 from .domain_contracts import invalid, payload
-from .models import ClassroomEnrollment, HomeworkAssignment, HomeworkSubmission, QuizMode, VocabularyAttempt, VocabularyFlashcardProgress, VocabularyFlashcardReceipt, VocabularyHomeworkSession
+from .models import ClassroomEnrollment, HomeworkAssignment, HomeworkSubmission, QuizMode, RunnerGameSession, VocabularyAttempt, VocabularyFlashcardProgress, VocabularyFlashcardReceipt, VocabularyHomeworkSession
 from .teacher_views import require_authenticated, require_role, success
 
 
@@ -81,12 +81,30 @@ def start_view(request, assignment_id):
 @api_view(["GET"])
 @transaction.atomic
 def settings_view(request, assignment_id):
-    """What the learner needs before starting: the teacher's question type, if any."""
+    """What the learner needs before starting: the teacher's question type & activity mode, if any."""
     actor = require_authenticated(request)
     require_role(request, "student")
     assignment = assignment_for_student(actor.id, assignment_id)
     started = VocabularyHomeworkSession.objects.filter(assignment=assignment, student_id=actor.id).values_list("mode", flat=True).first()
-    return success({"mode": assignment.vocabulary_mode, "startedMode": started})
+    runner_best = (
+        RunnerGameSession.objects.filter(assignment=assignment, student_id=actor.id)
+        .order_by("-score", "-accuracy_percent")
+        .first()
+    )
+    return success({
+        "mode": assignment.vocabulary_mode,
+        "startedMode": started,
+        "activityMode": assignment.vocabulary_activity,
+        "title": assignment.title,
+        "vocabularySetId": assignment.vocabulary_set_id,
+        "deadline": assignment.deadline.isoformat() if assignment.deadline else None,
+        "minPassPercent": assignment.min_pass_percent,
+        "runnerStats": {
+            "bestScore": runner_best.score,
+            "accuracyPercent": round(runner_best.accuracy_percent, 1),
+            "bestStreak": runner_best.best_streak,
+        } if runner_best else None,
+    })
 
 
 @api_view(["GET"])
@@ -222,22 +240,93 @@ def results_view(request, group_id, assignment_id):
         Q(started_at__lte=assignment.deadline) | Q(started_at__isnull=True),
     ).values_list("student_id", flat=True)
     sessions = VocabularyHomeworkSession.objects.filter(assignment=assignment, result__isnull=False)
+    runner_runs = list(RunnerGameSession.objects.filter(assignment=assignment).order_by("-score", "-accuracy_percent"))
+    runner_student_ids = {r.student_id for r in runner_runs}
     roster = dict(User.objects.filter(
-        Q(id__in=current_members) | Q(id__in=periods) | Q(id__in=sessions.values("student_id")),
+        Q(id__in=current_members)
+        | Q(id__in=periods)
+        | Q(id__in=sessions.values("student_id"))
+        | Q(id__in=runner_student_ids),
     ).values_list("id", "name"))
     misses = {}
+    runner_by_student = {}
+    for run in runner_runs:
+        for mw in (run.missed_words or []):
+            if isinstance(mw, dict):
+                wlabel = str(mw.get("english") or mw.get("prompt") or "").strip()
+                if wlabel:
+                    misses[wlabel] = misses.get(wlabel, 0) + 1
+        sid = run.student_id
+        cur = runner_by_student.get(sid)
+        if cur is None:
+            runner_by_student[sid] = {
+                "bestScore": run.score,
+                "accuracyPercent": round(run.accuracy_percent, 1),
+                "bestStreak": run.best_streak,
+                "correctCount": run.correct_count,
+                "totalAnswered": run.total_answered,
+                "runsCount": 1,
+                "missedCount": len(run.missed_words or []),
+            }
+        else:
+            cur["runsCount"] += 1
+            cur["missedCount"] += len(run.missed_words or [])
+            if run.best_streak > cur["bestStreak"]:
+                cur["bestStreak"] = run.best_streak
+            if run.accuracy_percent > cur["accuracyPercent"]:
+                cur["accuracyPercent"] = round(run.accuracy_percent, 1)
+
     students = []
+    seen_students = set()
     for student_id, result in sessions.values_list("student_id", "result").iterator(chunk_size=100):
         for row in result["wrongAnswers"]:
             misses[row["english"]] = misses.get(row["english"], 0) + 1
         if student_id not in roster:
             continue
+        seen_students.add(student_id)
+        rstat = runner_by_student.get(student_id)
         students.append({
             "studentId": student_id, "name": roster[student_id],
             "currentlyEnrolled": student_id in current,
             "score": result["score"], "totalWords": result["totalWords"],
             "percentage": result["percentage"], "isPassed": result["isPassed"],
+            "completedVia": "quiz",
+            "runnerBestScore": rstat["bestScore"] if rstat else None,
+            "runnerAccuracy": rstat["accuracyPercent"] if rstat else None,
+            "runnerBestStreak": rstat["bestStreak"] if rstat else None,
+            "runnerRunsCount": rstat["runsCount"] if rstat else 0,
         })
+    for student_id, rstat in runner_by_student.items():
+        if student_id in seen_students or student_id not in roster:
+            continue
+        seen_students.add(student_id)
+        pct = rstat["accuracyPercent"]
+        students.append({
+            "studentId": student_id, "name": roster[student_id],
+            "currentlyEnrolled": student_id in current,
+            "score": rstat["correctCount"], "totalWords": rstat["totalAnswered"],
+            "percentage": pct, "isPassed": round(pct) >= assignment.min_pass_percent,
+            "completedVia": "runner",
+            "runnerBestScore": rstat["bestScore"],
+            "runnerAccuracy": pct,
+            "runnerBestStreak": rstat["bestStreak"],
+            "runnerRunsCount": rstat["runsCount"],
+        })
+    leaderboard = sorted(
+        (
+            {
+                "studentId": sid,
+                "name": roster.get(sid, "Student"),
+                "bestScore": rstat["bestScore"],
+                "accuracyPercent": rstat["accuracyPercent"],
+                "bestStreak": rstat["bestStreak"],
+                "runsCount": rstat["runsCount"],
+            }
+            for sid, rstat in runner_by_student.items()
+            if sid in roster
+        ),
+        key=lambda row: (-row["bestScore"], -row["accuracyPercent"], row["name"]),
+    )
     ranked_misses = sorted(misses.items(), key=lambda row: (-row[1], row[0]))
     students.sort(key=lambda row: (row["name"], row["studentId"]))
     completed = {student["studentId"] for student in students}
@@ -256,11 +345,13 @@ def results_view(request, group_id, assignment_id):
     filtered = [row for row in students if term in row["name"].casefold()]
     offset = (query["page"] - 1) * query["limit"]
     return success({
+        "activityMode": assignment.vocabulary_activity,
         "assignedCount": len(roster), "completedCount": len(students),
         "overdueCount": len(overdue_rows), "overdueStudents": overdue_rows[:100],
         "students": filtered[offset:offset + query["limit"]], "page": query["page"],
         "hasNext": len(filtered) > offset + query["limit"],
         "missedWords": [{"english": word, "count": count} for word, count in ranked_misses],
+        "leaderboard": [{"rank": idx, **row} for idx, row in enumerate(leaderboard[:25], 1)],
     })
 
 

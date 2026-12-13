@@ -7,16 +7,25 @@ export type LaneIndex = -1 | 0 | 1;
 export type RunnerDifficulty = "relaxed" | "standard" | "turbo";
 export type GatePhase = "approaching" | "impact_correct" | "impact_wrong";
 
+export type RunnerQuestionType = "translation" | "synonym" | "fill_blank" | "audio";
+
 export interface RunnerQuestionItem {
   id: string;
+  wordId?: string;
   category: string;
+  questionType?: RunnerQuestionType;
   prompt: string;
   correct: string;
   options: string[];
   explanation?: string;
+  speak?: string | null;
+  audioUrl?: string | null;
+  pronunciation?: string | null;
 }
 
 export interface RunnerMistakeItem {
+  questionId?: string;
+  wordId?: string;
   prompt: string;
   chosen: string;
   correct: string;
@@ -268,6 +277,8 @@ export function resolveGateCollision(
   const nextMistakes: RunnerMistakeItem[] = [
     ...state.mistakes,
     {
+      questionId: question.id,
+      wordId: question.wordId,
       prompt: question.prompt,
       chosen: chosenOption || "—",
       correct: question.correct,

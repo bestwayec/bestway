@@ -3,17 +3,19 @@
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import {
-  AlertTriangle,
   BookA,
   BookOpen,
   ChevronRight,
+  ClipboardCheck,
   FileSpreadsheet,
+  Gamepad2,
   Layers,
   Play,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
+  Zap,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
@@ -27,13 +29,13 @@ import { VocabularyBuilder } from "@/components/teacher/VocabularyBuilder";
 import { VocabularyGroupReport } from "@/components/teacher/VocabularyGroupReport";
 import { VocabBattleHost } from "@/components/vocabulary/VocabBattleHost";
 import { VocabBattlePlayer } from "@/components/vocabulary/VocabBattlePlayer";
-import { Gamepad2, Zap } from "lucide-react";
 
 export interface VocabularySetSummary {
   id: string;
   title: string;
   description?: string;
   level: string;
+  examTrack?: string;
   groupId?: string | null;
   groupName?: string | null;
   createdById?: string;
@@ -45,20 +47,61 @@ export interface VocabularySetSummary {
   userBestPercentage?: number | null;
 }
 
+export interface SrsWordPreview {
+  id: string;
+  english: string;
+  uzbek: string;
+  mistakeCount?: number;
+  isMastered?: boolean;
+}
+
 export interface SrsStats {
   totalWeakWords: number;
   totalMasteredWords: number;
-  weakWords: any[];
+  personalSetId?: string | null;
+  canPlayRunner?: boolean;
+  weakWords: SrsWordPreview[];
+}
+
+export interface AssignedVocabHomeworkItem {
+  id: string;
+  title: string;
+  cohort_name: string;
+  vocabulary_set_id?: string | null;
+  vocabulary_activity?: string | null;
+  deadline: string;
+  status: string;
+  score_percent: number | null;
+  is_submitted: boolean;
 }
 
 const ALL_LEVELS = "ALL";
-const LEVELS = [ALL_LEVELS, "A1", "A2", "B1", "B2", "C1", "C2", "IELTS", "MULTILEVEL"];
+const LEVELS = [ALL_LEVELS, "A1", "A2", "B1", "B2", "C1", "C2", "ACADEMIC", "IELTS", "MULTILEVEL", "SAT"];
+
+export type CatalogTrackTab = "all" | "ielts" | "multilevel" | "sat" | "saved";
+
+const TRACK_TABS: ReadonlyArray<{ id: CatalogTrackTab; labelKey: string }> = [
+  { id: "all", labelKey: "trackAll" },
+  { id: "ielts", labelKey: "trackIelts" },
+  { id: "multilevel", labelKey: "trackMultilevel" },
+  { id: "sat", labelKey: "trackSat" },
+  { id: "saved", labelKey: "trackSaved" },
+];
+
+export function matchesExamTrack(setItem: Pick<VocabularySetSummary, "examTrack" | "level">, tab: CatalogTrackTab): boolean {
+  if (tab === "all" || tab === "saved") return true;
+  const track = (setItem.examTrack ?? "").toLowerCase();
+  const level = (setItem.level ?? "").toLowerCase();
+  return track === tab || level === tab;
+}
 
 export function VocabularyCatalogView({ userRole = "student" }: { userRole?: string }) {
   const t = useTranslations("vocabulary");
   const tc = useTranslations("vocabulary.catalog");
   const [sets, setSets] = React.useState<VocabularySetSummary[]>([]);
   const [srsStats, setSrsStats] = React.useState<SrsStats | null>(null);
+  const [assignedVocab, setAssignedVocab] = React.useState<AssignedVocabHomeworkItem[]>([]);
+  const [selectedTrack, setSelectedTrack] = React.useState<CatalogTrackTab>("all");
   const [selectedLevel, setSelectedLevel] = React.useState(ALL_LEVELS);
   const [searchQuery, setSearchQuery] = React.useState("");
   const [isLoading, setIsLoading] = React.useState(true);
@@ -84,10 +127,18 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const [setsRes, statsRes] = await Promise.allSettled([
+      const requests: [
+        Promise<VocabularySetSummary[]>,
+        Promise<SrsStats>,
+        Promise<AssignedVocabHomeworkItem[]>,
+      ] = [
         api.get<VocabularySetSummary[]>("/v1/vocabulary/sets"),
         api.get<SrsStats>("/v1/vocabulary/srs/stats"),
-      ]);
+        userRole === "student"
+          ? api.get<AssignedVocabHomeworkItem[]>("/student/my-assignments")
+          : Promise.resolve([]),
+      ];
+      const [setsRes, statsRes, assignRes] = await Promise.allSettled(requests);
 
       if (setsRes.status === "fulfilled") {
         setSets(setsRes.value || []);
@@ -98,12 +149,15 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
       if (statsRes.status === "fulfilled") {
         setSrsStats(statsRes.value || null);
       }
+      if (assignRes.status === "fulfilled" && Array.isArray(assignRes.value)) {
+        setAssignedVocab(assignRes.value.filter((item) => Boolean(item && item.vocabulary_set_id)));
+      }
     } catch {
       setErrorMsg(tc("loadFailed"));
     } finally {
       setIsLoading(false);
     }
-  }, [tc]);
+  }, [tc, userRole]);
 
   React.useEffect(() => {
     fetchData();
@@ -111,14 +165,15 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
 
   const filteredSets = React.useMemo(() => {
     return sets.filter((s) => {
+      const matchesTrack = matchesExamTrack(s, selectedTrack);
       const matchesLevel = selectedLevel === ALL_LEVELS || s.level === selectedLevel;
       const matchesSearch =
         !searchQuery.trim() ||
         s.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (s.description && s.description.toLowerCase().includes(searchQuery.toLowerCase()));
-      return matchesLevel && matchesSearch;
+      return matchesTrack && matchesLevel && matchesSearch;
     });
-  }, [sets, selectedLevel, searchQuery]);
+  }, [sets, selectedTrack, selectedLevel, searchQuery]);
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12 sm:pb-6">
@@ -222,39 +277,132 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
         </Link>
       </section>
 
-      {/* Filters and Search Bar */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-        {/* Level Pills */}
-        <div role="group" aria-label={tc("levelFilter")} className="flex w-full flex-wrap items-center gap-1.5">
-          {LEVELS.map((lvl) => (
-            <button
-              key={lvl}
-              type="button"
-              aria-pressed={selectedLevel === lvl}
-              onClick={() => setSelectedLevel(lvl)}
-              className={`min-h-11 rounded-control px-3.5 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-brand ${
-                selectedLevel === lvl
-                  ? "bg-brand text-brand-fg"
-                  : "bg-bg-subtle text-fg-muted hover:bg-bg-subtle/80 hover:text-fg"
-              }`}
-            >
-              {lvl === ALL_LEVELS ? tc("levelAll") : lvl}
-            </button>
-          ))}
+      {/* Assigned Vocabulary Homework Cards (for Students) */}
+      {userRole === "student" && assignedVocab.length > 0 && (
+        <section aria-label={tc("assignedTitle")} className="space-y-3" data-testid="vocab-assigned-section">
+          <h2 className="flex items-center gap-2 text-base font-bold text-fg">
+            <ClipboardCheck className="h-4 w-4 text-brand" />
+            <span>{tc("assignedTitle")}</span>
+            <Badge variant="neutral" className="text-xs tabular-nums">{assignedVocab.length}</Badge>
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {assignedVocab.slice(0, 6).map((a) => (
+              <div
+                key={a.id}
+                className="flex flex-col justify-between gap-3 rounded-card border border-brand/25 bg-surface p-4"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge variant="neutral" className="text-[11px]">{a.cohort_name}</Badge>
+                    {a.vocabulary_activity === "runner" && (
+                      <Badge className="bg-brand/15 text-brand border border-brand/30 text-[10px]">
+                        {tc("assignedRunnerBadge")}
+                      </Badge>
+                    )}
+                    {a.vocabulary_activity === "quiz" && (
+                      <Badge variant="neutral" className="text-[10px]">{tc("assignedQuizBadge")}</Badge>
+                    )}
+                    {a.vocabulary_activity === "srs" && (
+                      <Badge variant="neutral" className="text-[10px]">{tc("assignedSrsBadge")}</Badge>
+                    )}
+                  </div>
+                  <h3 className="text-sm font-bold text-fg line-clamp-1">{a.title}</h3>
+                  <p className="text-xs text-fg-muted">
+                    {tc("assignedDue", { date: new Date(a.deadline).toLocaleDateString() })}
+                    {a.score_percent != null ? ` · ${a.score_percent}%` : ""}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link href={`/vocabulary/runner?assignmentId=${encodeURIComponent(a.id)}`} className="flex-1">
+                    <Button
+                      size="sm"
+                      variant={a.vocabulary_activity === "runner" ? "primary" : "outline"}
+                      className="w-full"
+                      data-testid={`assigned-play-runner-${a.id}`}
+                    >
+                      <Gamepad2 className="mr-1.5 h-3.5 w-3.5" />
+                      {tc("playRunner")}
+                    </Button>
+                  </Link>
+                  <Link href={`/vocabulary/assignment/${encodeURIComponent(a.id)}`}>
+                    <Button size="sm" variant={a.vocabulary_activity === "runner" ? "outline" : "primary"}>
+                      {tc("assignedOpen")}
+                    </Button>
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Exam Track Tabs: All / IELTS / Multilevel / SAT / My Saved Words */}
+      <div className="space-y-4">
+        <div role="tablist" aria-label={tc("trackFilterLabel")} className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
+          {TRACK_TABS.map((tab) => {
+            const active = selectedTrack === tab.id;
+            const savedCount = tab.id === "saved" ? (srsStats?.totalWeakWords ?? 0) : 0;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`vocab-track-tab-${tab.id}`}
+                onClick={() => setSelectedTrack(tab.id)}
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-control px-4 text-sm font-semibold transition-colors ${
+                  active
+                    ? "bg-brand text-brand-fg shadow-xs"
+                    : "bg-bg-subtle text-fg-muted hover:text-fg"
+                }`}
+              >
+                <span>{tc(tab.labelKey)}</span>
+                {tab.id === "saved" && savedCount > 0 && (
+                  <span className="rounded-full bg-surface/25 px-1.5 py-0.2 text-xs tabular-nums">
+                    {savedCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Search */}
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-fg-muted" aria-hidden />
-          <Input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={tc("searchPlaceholder")}
-            aria-label={tc("searchLabel")}
-            type="search"
-            className="min-h-11 pl-9 text-sm bg-surface"
-          />
-        </div>
+        {/* Filters and Search Bar (hidden when viewing My Saved Words tab) */}
+        {selectedTrack !== "saved" && (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            {/* Level Pills */}
+            <div role="group" aria-label={tc("levelFilter")} className="flex w-full flex-wrap items-center gap-1.5">
+              {LEVELS.map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  aria-pressed={selectedLevel === lvl}
+                  onClick={() => setSelectedLevel(lvl)}
+                  className={`min-h-11 rounded-control px-3.5 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-brand ${
+                    selectedLevel === lvl
+                      ? "bg-brand text-brand-fg"
+                      : "bg-bg-subtle text-fg-muted hover:bg-bg-subtle/80 hover:text-fg"
+                  }`}
+                >
+                  {lvl === ALL_LEVELS ? tc("levelAll") : lvl}
+                </button>
+              ))}
+            </div>
+
+            {/* Search */}
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-fg-muted" aria-hidden />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={tc("searchPlaceholder")}
+                aria-label={tc("searchLabel")}
+                type="search"
+                className="min-h-11 pl-9 text-sm bg-surface"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Loading & Error States */}
@@ -271,8 +419,54 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
         </div>
       )}
 
+      {/* My Saved Words Panel */}
+      {!isLoading && !errorMsg && selectedTrack === "saved" && (
+        <section className="rounded-card border border-border bg-surface p-6 space-y-5" data-testid="vocab-saved-words-panel">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
+            <div>
+              <h2 className="text-lg font-bold text-fg">{tc("savedWordsTitle")}</h2>
+              <p className="text-sm text-fg-muted mt-0.5">{tc("savedWordsDesc")}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href="/vocabulary/runner?mode=missed">
+                <Button disabled={!srsStats || (srsStats.weakWords?.length ?? 0) === 0} data-testid="saved-play-runner-btn">
+                  <Gamepad2 className="mr-2 h-4 w-4" />
+                  {tc("playMissedRunner")}
+                </Button>
+              </Link>
+              <Link href="/vocabulary/srs">
+                <Button variant="outline">
+                  <Sparkles className="mr-2 h-4 w-4" />
+                  {tc("practiceInSrs")}
+                </Button>
+              </Link>
+            </div>
+          </div>
+
+          {!srsStats || srsStats.weakWords.length === 0 ? (
+            <p className="py-8 text-center text-sm text-fg-muted">{tc("savedWordsEmpty")}</p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {srsStats.weakWords.slice(0, 30).map((w) => (
+                <div key={w.id} className="flex items-center justify-between gap-2 rounded-xl border border-border bg-bg-subtle/40 px-3.5 py-2.5 text-sm">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-fg truncate">{w.english}</p>
+                    <p className="text-xs text-fg-muted truncate">{w.uzbek}</p>
+                  </div>
+                  {w.isMastered ? (
+                    <Badge variant="success" className="shrink-0 text-[10px]">{t("srs.mastered")}</Badge>
+                  ) : (
+                    <Badge variant="warning" className="shrink-0 text-[10px]">{t("srs.learning")}</Badge>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Sets Grid */}
-      {!isLoading && !errorMsg && (
+      {!isLoading && !errorMsg && selectedTrack !== "saved" && (
         <>
           {filteredSets.length === 0 ? (
             <div className="space-y-3 rounded-card border border-dashed border-border p-12 text-center text-fg-muted">
@@ -286,6 +480,15 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {filteredSets.map((s) => {
                 const hasScore = s.userBestPercentage !== null && s.userBestPercentage !== undefined;
+                const trackKey = (s.examTrack ?? "").toLowerCase();
+                const trackBadge =
+                  trackKey === "ielts"
+                    ? tc("examTrackBadgeIelts")
+                    : trackKey === "multilevel"
+                      ? tc("examTrackBadgeMultilevel")
+                      : trackKey === "sat"
+                        ? tc("examTrackBadgeSat")
+                        : null;
                 return (
                   <div
                     key={s.id}
@@ -293,9 +496,16 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
                   >
                     <div className="space-y-3">
                       <div className="flex items-center justify-between gap-2">
-                        <Badge className="bg-brand/10 text-brand-subtle-fg border border-brand/20 font-mono text-xs">
-                          {s.level}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge className="bg-brand/10 text-brand-subtle-fg border border-brand/20 font-mono text-xs">
+                            {s.level}
+                          </Badge>
+                          {trackBadge && (
+                            <Badge variant="neutral" className="text-[11px] font-semibold">
+                              {trackBadge}
+                            </Badge>
+                          )}
+                        </div>
                         <span className="text-xs text-fg-muted font-mono">
                           {t("words", { count: s.wordCount })}
                         </span>
@@ -335,10 +545,22 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
                       )}
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <Link href={`/vocabulary/${s.id}`} className="min-w-[140px] flex-1">
+                        <Link href={`/vocabulary/${s.id}`} className="min-w-[120px] flex-1">
                           <Button className="min-h-10 w-full bg-brand text-brand-fg font-medium hover:bg-brand-hover">
                             <Play className="mr-1.5 h-4 w-4 shrink-0" />
                             <span className="truncate">{tc("startPractice")}</span>
+                          </Button>
+                        </Link>
+
+                        <Link href={`/vocabulary/runner?setId=${encodeURIComponent(s.id)}`}>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="min-h-10 border-border text-fg hover:border-brand/40"
+                            data-testid={`set-play-runner-${s.id}`}
+                          >
+                            <Gamepad2 className="mr-1.5 h-4 w-4 text-brand" />
+                            <span>{tc("playRunner")}</span>
                           </Button>
                         </Link>
 

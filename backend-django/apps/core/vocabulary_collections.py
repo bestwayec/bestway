@@ -6,7 +6,7 @@ from django.db import transaction
 from common.api.exceptions import ContractAPIException
 
 from .domain_contracts import invalid
-from .models import HomeworkAssignment, VocabularyLevel, VocabularySet, VocabularyWord
+from .models import HomeworkAssignment, VocabularyExamTrack, VocabularyLevel, VocabularySet, VocabularyWord
 
 
 MAX_WORDS = 500
@@ -35,6 +35,7 @@ def snapshot(vocab_set):
         "revision": vocab_set.revision,
         "title": vocab_set.title,
         "level": vocab_set.level,
+        "examTrack": getattr(vocab_set, "exam_track", VocabularyExamTrack.GENERAL),
         "words": [word_payload(row) for row in vocab_set.words.filter(is_archived=False)],
     }
 
@@ -121,6 +122,12 @@ def edit_collection(vocab_set, data):
             invalid("Invalid collection level")
         locked.level = data["level"]
         fields.append("level")
+    if "examTrack" in data:
+        track = str(data["examTrack"] or "").strip().lower()
+        if track not in VocabularyExamTrack.values:
+            invalid("Invalid exam track")
+        locked.exam_track = track
+        fields.append("exam_track")
     if "isPublic" in data:
         if type(data["isPublic"]) is not bool:
             invalid("isPublic must be boolean")

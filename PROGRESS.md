@@ -7,6 +7,35 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 67-BLOK: Phase 4 — Set-Based Subway Vocab Runner, Group Assignments & Exam Vocabulary (branch `feat/vocab-runner-groups-and-exam-vocab`)
+- **Backend Models & Additive Pure Django Migration (`apps/core/models.py`, `migrations/0037_vocab_runner_groups_and_exam_tracks.py`, `test_migration_graph.py`)**:
+  - `VocabularySet.exam_track` (`general` / `ielts` / `multilevel` / `sat`) hamda kengaytirilgan daraja belgilari (`C2`, `ACADEMIC`, `MULTILEVEL`, `SAT`), `HomeworkAssignment.vocabulary_activity` (`any` / `quiz` / `runner` / `srs`) va `RunnerGameSession` modeli faqat qo'shimcha (additive, non-destructive) Django migratsiyasi orqali qo'shildi (`makemigrations --check --dry-run` 0 ta o'zgarish).
+- **Set-Based, Assignment-Scoped, Exam-Track & Missed-Words Runner (`runner_game_service.py`, `runner_game_views.py`)**:
+  - `GET /v1/games/runner/questions` endi `setId`/`collectionId`, `assignmentId`, `track` (`ielts` / `multilevel` / `sat`), `mode=missed` (SRS va mock imtihondan Click-to-Vocab orqali saqlangan/xato so'zlar) hamda aniq `wordIds` (bir bosishda xato so'zlarni qayta mashq qilish) parametrlarini qo'llab-quvvatlaydi.
+  - To'plam so'zlaridan boy va anti-spoiler savol turlari (`translation`, `synonym`, `fill_blank`, `audio`) hosil qilinadi (`fill_blank` da audio/TTS hech qachon yuborilmaydi).
+  - Yakunlangan yugurishlar `RunnerGameSession` ga `vocabulary_set_id` va `assignment_id` bilan saqlanadi, vazifaga ulangan yugurishlarda `HomeworkSubmission` (`source="vocabulary_runner"`) avtomatik yangilanadi, xato so'zlar `UserWeakWord` ga yoziladi va guruh/vazifa kesimida `GET /v1/games/runner/leaderboard` taqdim etiladi.
+- **Teacher Group Vocab & Runner Assignments + Analytics (`vocabulary_views.py`, `vocabulary_service.py`, `vocabulary_homework.py`, `teacher_views.py`, `teacher_workspace.py`, `urls.py`)**:
+  - `POST /v1/teacher/vocabulary/assign`, `POST /teacher/workspace/groups/<id>/homework`, `POST /groups/<id>/assignments` va `POST /teacher/assignments` orqali ustoz bitta yoki bir nechta o'z faol guruhlariga lug'at to'plamini `runner` / `quiz` / `srs` / `any` faoliyat formatida qat'iy RBAC nazorati bilan biriktira oladi.
+  - `GET /v1/vocabulary/sets/<id>/report`, `GET /groups/<id>/assignments/<aid>/vocabulary-results` va `GET /teacher/workspace/homework/vocabulary/<aid>/results` javoblarida talaba kesimida Runner bajarilishi, eng yuqori ball, aniqlik, seriya, yetakchilar jadvali va guruhda eng ko'p xato qilingan so'zlar jamlanadi.
+- **Frontend Runner, Teacher Group Flow & Vocabulary Catalog (`VocabRunnerGame.tsx`, `VocabularyCatalogView.tsx`, `VocabularyBuilder.tsx`, `CreateAssignmentModal.tsx`, `VocabularyGroupReport.tsx`, `VocabularyAssignment.tsx`, `assign-homework.tsx`, `classroom-assignments.tsx`, `homework-results.tsx`, `en.json`, `uz.json`)**:
+  - `/vocabulary/runner` URL parametrlarini (`?setId=`, `?assignmentId=`, `?mode=missed`, `?track=ielts|multilevel|sat`), 4 ta boshlang'ich rejim tabini (**Quick Mix**, **Assigned Homework**, **Exam Sets**, **My Saved / Missed**), anti-spoiler audio tugmasini va yakuniy ekranda **"Retry Missed Words"** + **"Back to Assignment / Set"** amallarini qo'llab-quvvatlaydi.
+  - `VocabularyBuilder`, `CreateAssignmentModal`, `AssignHomework` va `ClassroomAssignments` da imtihon yo'nalishi (`IELTS`/`Multilevel`/`SAT`) hamda guruhlarga **Subway Vocab Runner** (yoki Quiz/SRS) formatida biriktirish oqimi qo'shildi; `VocabularyGroupReport` to'liq `uz`/`en` i18n ga o'tkazilib Runner natijalari va xato so'zlar tahlili qo'shildi.
+  - `/vocabulary` katalogiga **All / IELTS / Multilevel / SAT / My Saved Words** tablari, biriktirilgan lug'at vazifalari kartalari hamda har bir to'plam/vazifa kartasida to'g'ridan-to'g'ri **"Play Runner"** tugmasi qo'shildi.
+- **Testlar va Tekshiruvlar**:
+  - Backend: `tests/test_vocab_runner_groups.py` + `test_runner_game.py` + `test_milestone5_runner_vocab_sets.py` + `test_vocabulary_*.py` + `test_migration_graph.py` + `test_migration_safety.py` + `test_teacher_workspace.py` (**93 passed, 15 subtests passed**).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**174/174** test files, **1,170/1,170** tests passed, jumladan `VocabRunnerGame.spec.ts`, `VocabularyPhase4.spec.ts`, `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts` va `design-system.spec.ts`).
+
+## Jarayonda
+- `feat/vocab-runner-groups-and-exam-vocab` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini yakunlash va squash-merge qilish.
+
+## Keyingi qadamlar
+- CI barcha tekshiruvlari yashil bo'lgach PR ni `main` ga birlashtirish va lokal `main` ni yangilash.
+- Production serverga deploy qilinganda `manage.py migrate --noinput` orqali `core.0037_vocab_runner_groups_and_exam_tracks` qo'llanilishini tasdiqlash.
+
+## Muhim qarorlar
+- `RunnerGameSession` va `VocabularySet.exam_track` / `HomeworkAssignment.vocabulary_activity` faqat qo'shimcha (additive) Django migratsiyasi orqali kiritildi, legacy jadvallarga destruktiv DDL ishlatilmadi.
+- Runner `fill_blank` savollarida audio/TTS/talaffuz yuborilmaydi (qat'iy anti-spoiler); `replay_score` 3-qiymatli qaytarish shartnomasi saqlanib qolindi.
+
 ### 66-BLOK: Digital SAT Exam Track, Section Builder, Importer & 400–1600 Scoring (branch `feat/digital-sat-track`)
 - **Backend Digital SAT Schema, Authoring & Scoring (`apps/legacy_schema/models.py`, `0002_digital_sat_enums.py`, `sat_scoring.py`, `mock_authoring.py`, `mock_scoring.py`, `mock_rules.py`, `exam_programs.py`, `exam_timing.py`, `exam_blueprint.py`)**:
   - `ExamProgram.SAT`, `MockExamType.SAT`, `MockSkill` (`rw_module_1`, `rw_module_2`, `math_module_1`, `math_module_2`) va `MockQuestionType.MATH_SPR` faqat qo'shimcha (additive, non-destructive) `ALTER TYPE ... ADD VALUE IF NOT EXISTS` migratsiyasi bilan qo'shildi (`makemigrations --check --dry-run` 0 ta o'zgarish).

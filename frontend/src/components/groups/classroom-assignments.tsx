@@ -37,6 +37,7 @@ export function ClassroomAssignments({ groupId, userId }: { groupId: string; use
   });
   const [examId, setExamId] = useState("");
   const [setId, setSetId] = useState("");
+  const [vocabActivity, setVocabActivity] = useState<"any" | "runner" | "quiz" | "srs">("any");
   const [minimum, setMinimum] = useState("80");
   const [report, setReport] = useState("");
   const [page, setPage] = useState(1);
@@ -52,13 +53,15 @@ export function ClassroomAssignments({ groupId, userId }: { groupId: string; use
   const [timing, setTiming] = useState<"individual" | "fixed_close">("individual");
 
   const create = useMutation({
-    mutationFn: (input: ClassroomAssignmentInput) => api.post<ClassroomAssignment>(path, input),
+    mutationFn: (input: ClassroomAssignmentInput & { vocabulary_activity?: "any" | "runner" | "quiz" | "srs" }) =>
+      api.post<ClassroomAssignment>(path, input),
     onSuccess: async () => {
       setTitle("");
       setDeadline("");
       setOpensAt("");
       setTiming("individual");
       setSetId("");
+      setVocabActivity("any");
       setExamId("");
       await queryClient.invalidateQueries({ queryKey });
     },
@@ -71,7 +74,7 @@ export function ClassroomAssignments({ groupId, userId }: { groupId: string; use
     create.mutate({
       title: title.trim(),
       ...(deadline ? { deadline: tashkentInputToIso(deadline) } : {}),
-      ...(setId ? { vocabulary_set_id: setId, min_pass_percent: Number(minimum) } : {}),
+      ...(setId ? { vocabulary_set_id: setId, vocabulary_activity: vocabActivity, min_pass_percent: Number(minimum) } : {}),
       ...(examId ? { exam_id: examId, min_pass_percent: Number(minimum), timing_policy: timing,
         ...(opensAt ? { opens_at: tashkentInputToIso(opensAt) } : {}) } : {}),
     });
@@ -97,6 +100,15 @@ export function ClassroomAssignments({ groupId, userId }: { groupId: string; use
               {collections.data?.map(set => <option key={set.id} value={set.id}>{set.title} ({set.wordCount})</option>)}
             </select>
           </label>
+          {setId && <label className="grid gap-1 text-sm">
+            {t("activityMode")}
+            <select className="rounded-md border border-border bg-surface p-2" value={vocabActivity} onChange={event => setVocabActivity(event.target.value as "any" | "runner" | "quiz" | "srs")}>
+              <option value="any">{t("activityAny")}</option>
+              <option value="runner">{t("activityRunner")}</option>
+              <option value="quiz">{t("activityQuiz")}</option>
+              <option value="srs">{t("activitySrs")}</option>
+            </select>
+          </label>}
           <label className="grid gap-1 text-sm">
             {t("exam")}
             <select className="rounded-md border border-border bg-surface p-2" value={examId} onChange={event => { setExamId(event.target.value); if (event.target.value) setSetId(""); }}>

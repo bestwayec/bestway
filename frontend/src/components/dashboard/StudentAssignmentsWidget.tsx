@@ -41,6 +41,7 @@ export interface StudentAssignmentItem {
   can_launch_exam?: boolean;
   exam_attempt_id?: string | null;
   vocabulary_set_id?: string | null;
+  vocabulary_activity?: "any" | "runner" | "quiz" | "srs" | null;
   deadline: string;
   min_pass_percent: number;
   is_submitted: boolean;
@@ -283,7 +284,10 @@ export function StudentAssignmentsWidget({ groupName, cohortFilterId }: StudentA
 
             let actionUrl = "/videos";
             if (a.vocabulary_set_id) {
-              actionUrl = `/vocabulary/assignment/${encodeURIComponent(a.id)}`;
+              actionUrl =
+                a.vocabulary_activity === "runner"
+                  ? `/vocabulary/runner?assignmentId=${encodeURIComponent(a.id)}`
+                  : `/vocabulary/assignment/${encodeURIComponent(a.id)}`;
             } else if (a.lesson_order) {
               actionUrl = `/videos?lesson=lesson-grammar-${a.lesson_order}`;
             } else if (a.exam_attempt_id) {

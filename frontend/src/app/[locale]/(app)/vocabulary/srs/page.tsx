@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Flame,
+  Gamepad2,
   Play,
   RefreshCw,
   Sparkles,
@@ -119,6 +120,19 @@ export default function VocabularySrsPage() {
               <RefreshCw className={`mr-2 h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
               {t("refresh")}
             </Button>
+
+            <Link href="/vocabulary/runner?mode=missed">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!stats || stats.weakWords.length === 0}
+                className="border-brand/40 text-fg hover:border-brand"
+                data-testid="srs-play-runner-btn"
+              >
+                <Gamepad2 className="mr-2 h-4 w-4 text-brand" />
+                {ts("playRunner")}
+              </Button>
+            </Link>
 
             <Button
               type="button"

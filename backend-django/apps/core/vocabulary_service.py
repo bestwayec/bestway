@@ -21,8 +21,10 @@ logger = logging.getLogger(__name__)
 
 from .models import (
     QuizMode,
+    RunnerGameSession,
     UserWeakWord,
     VocabularyAttempt,
+    VocabularyExamTrack,
     VocabularyLevel,
     VocabularyPracticeSession,
     VocabularySet,
@@ -106,6 +108,20 @@ def parse_raw_vocabulary_text(raw_text: str) -> list[dict[str, str]]:
     return results
 
 
+def infer_exam_track(level: str, explicit_track: str | None = None) -> str:
+    raw = (explicit_track or "").strip().lower()
+    if raw in VocabularyExamTrack.values:
+        return raw
+    lvl = (level or "").strip().upper()
+    if lvl == "IELTS":
+        return VocabularyExamTrack.IELTS
+    if lvl == "MULTILEVEL":
+        return VocabularyExamTrack.MULTILEVEL
+    if lvl == "SAT":
+        return VocabularyExamTrack.SAT
+    return VocabularyExamTrack.GENERAL
+
+
 def create_vocabulary_set(
     actor: User,
     title: str,
@@ -114,6 +130,7 @@ def create_vocabulary_set(
     group_id: str | None = None,
     description: str | None = None,
     is_public: bool = True,
+    exam_track: str | None = None,
 ) -> VocabularySet:
     from .vocabulary_collections import clean_words, text
 
@@ -121,6 +138,7 @@ def create_vocabulary_set(
     description = text(description if description is not None else "", "description", 4000)
     if level not in VocabularyLevel.values:
         level = VocabularyLevel.B1
+    resolved_track = infer_exam_track(level, exam_track)
     aliases = {"context_sentence": "contextSentence", "part_of_speech": "partOfSpeech", "audio_url": "audioUrl"}
     if isinstance(words, list):
         words = [{aliases.get(key, key): value for key, value in row.items()} if isinstance(row, dict) else row for row in words]
@@ -135,6 +153,7 @@ def create_vocabulary_set(
             group_id=group_id if group_id else None,
             created_by_id=actor.id,
             level=level,
+            exam_track=resolved_track,
             is_public=is_public,
         )
 
@@ -655,6 +674,64 @@ def get_vocabulary_set_report(set_id: str) -> dict[str, Any]:
             "wrongCount": len(a.wrong_answers or []),
         })
 
+    # Aggregate Subway Vocab Runner runs for this vocabulary set
+    runner_sessions = list(
+        RunnerGameSession.objects.filter(vocabulary_set_id=set_id)
+        .select_related("student")
+        .order_by("-score", "-created_at")
+    )
+    runner_by_student: dict[str, dict[str, Any]] = {}
+    runner_missed_counter: dict[str, int] = {}
+    for rs in runner_sessions:
+        for mw in (rs.missed_words or []):
+            if not isinstance(mw, dict):
+                continue
+            label = str(mw.get("english") or mw.get("prompt") or "").strip()
+            if label:
+                runner_missed_counter[label] = runner_missed_counter.get(label, 0) + 1
+                hardest_words_counter[label] = hardest_words_counter.get(label, 0) + 1
+
+        sid = rs.student_id
+        entry = runner_by_student.get(sid)
+        if entry is None:
+            runner_by_student[sid] = {
+                "studentId": sid,
+                "studentName": getattr(rs.student, "name", "Noma'lum") or "Noma'lum",
+                "phone": getattr(rs.student, "phone", "") or "-",
+                "bestScore": rs.score,
+                "accuracyPercent": round(rs.accuracy_percent, 1),
+                "bestStreak": rs.best_streak,
+                "runsCount": 1,
+                "xpEarned": rs.xp_earned,
+                "missedCount": len(rs.missed_words or []),
+                "completed": True,
+                "lastPlayedAt": rs.created_at.isoformat() if rs.created_at else "",
+            }
+        else:
+            entry["runsCount"] += 1
+            entry["xpEarned"] += rs.xp_earned
+            entry["missedCount"] += len(rs.missed_words or [])
+            if rs.score > entry["bestScore"]:
+                entry["bestScore"] = rs.score
+            if rs.accuracy_percent > entry["accuracyPercent"]:
+                entry["accuracyPercent"] = round(rs.accuracy_percent, 1)
+            if rs.best_streak > entry["bestStreak"]:
+                entry["bestStreak"] = rs.best_streak
+            if rs.created_at and rs.created_at.isoformat() > entry["lastPlayedAt"]:
+                entry["lastPlayedAt"] = rs.created_at.isoformat()
+
+    runner_roster = sorted(
+        runner_by_student.values(),
+        key=lambda r: (-r["bestScore"], -r["accuracyPercent"], r["studentName"]),
+    )
+    runner_summary = {
+        "totalRuns": len(runner_sessions),
+        "uniquePlayers": len(runner_roster),
+        "averageScore": round(sum(r["bestScore"] for r in runner_roster) / len(runner_roster), 1) if runner_roster else 0.0,
+        "averageAccuracy": round(sum(r["accuracyPercent"] for r in runner_roster) / len(runner_roster), 1) if runner_roster else 0.0,
+        "bestScore": runner_roster[0]["bestScore"] if runner_roster else 0,
+    }
+
     total_words = vocab_set.words.filter(is_archived=False).count()
     total_attempts = len(student_roster)
     average_percentage = (
@@ -679,11 +756,17 @@ def get_vocabulary_set_report(set_id: str) -> dict[str, Any]:
                 "errors": cnt,
             })
 
+    runner_missed_words = [
+        {"english": word, "mistakeCount": cnt}
+        for word, cnt in sorted(runner_missed_counter.items(), key=lambda x: (-x[1], x[0]))[:8]
+    ]
+
     return {
         "setId": vocab_set.id,
         "title": vocab_set.title,
         "setTitle": vocab_set.title,
         "level": vocab_set.level,
+        "examTrack": vocab_set.exam_track,
         "totalWords": total_words,
         "total_words": total_words,
         "totalAttempts": total_attempts,
@@ -697,6 +780,9 @@ def get_vocabulary_set_report(set_id: str) -> dict[str, Any]:
         "roster": student_roster,
         "hardestWords": hardest_words_list,
         "hardest_words": hardest_words_list,
+        "runnerSummary": runner_summary,
+        "runnerRoster": runner_roster,
+        "runnerMissedWords": runner_missed_words,
     }
 
 
@@ -922,19 +1008,29 @@ def lookup_word(word: str) -> dict[str, Any]:
 
 
 @transaction.atomic
-def add_word_to_user_srs(student_id: str, english: str, uzbek: str = "") -> dict[str, Any]:
+def add_word_to_user_srs(
+    student_id: str,
+    english: str,
+    uzbek: str = "",
+    context_sentence: str = "",
+) -> dict[str, Any]:
     """Add or upsert a word into student's personal SRS Weak Words bank."""
     cleaned_en = english.strip()
     if not cleaned_en:
         raise ContractAPIException("ENGLISH_WORD_REQUIRED", "So'z kiritilmadi", 400)
 
     # Resolve uzbek if not provided
+    lookup_pos = "noun"
     if not uzbek or uzbek.startswith("'"):
         lookup_res = lookup_word(cleaned_en)
         uzbek = lookup_res.get("uzbek") or cleaned_en
+        lookup_pos = lookup_res.get("partOfSpeech") or "noun"
+        if not context_sentence:
+            context_sentence = lookup_res.get("contextSentence") or ""
 
     if len(cleaned_en) > 255 or len(uzbek) > 255:
         raise ContractAPIException("VALIDATION_ERROR", "So‘z va tarjima 255 belgidan oshmasligi kerak", 400)
+    cleaned_context = (context_sentence or "").strip()[:2000]
 
     # Add and look up words only in this account's personal collection.
     User.objects.select_for_update().only("id").get(id=student_id)
@@ -946,6 +1042,7 @@ def add_word_to_user_srs(student_id: str, english: str, uzbek: str = "") -> dict
             title="Shaxsiy Lug'at Banki (Personal)",
             description="Matndan tanlab qo'shilgan so'zlar",
             level="B1",
+            exam_track=VocabularyExamTrack.GENERAL,
             is_public=False,
             created_by_id=student_id,
         )
@@ -955,8 +1052,12 @@ def add_word_to_user_srs(student_id: str, english: str, uzbek: str = "") -> dict
             set=default_set,
             english=cleaned_en,
             uzbek=uzbek,
-            part_of_speech="noun",
+            part_of_speech=lookup_pos,
+            context_sentence=cleaned_context or None,
         )
+    elif cleaned_context and not word_obj.context_sentence:
+        word_obj.context_sentence = cleaned_context
+        word_obj.save(update_fields=["context_sentence"])
 
     # Upsert UserWeakWord
     _, created = UserWeakWord.objects.get_or_create(
@@ -971,6 +1072,7 @@ def add_word_to_user_srs(student_id: str, english: str, uzbek: str = "") -> dict
     return {
         "success": True,
         "wordId": word_obj.id,
+        "setId": default_set.id,
         "english": word_obj.english,
         "uzbek": word_obj.uzbek,
         "isCreated": created,

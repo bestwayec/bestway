@@ -1,10 +1,14 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import {
   ArrowLeft,
   BookOpen,
+  ClipboardCheck,
   Flame,
+  GraduationCap,
   Heart,
   Pause,
   Play,
@@ -18,6 +22,7 @@ import {
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { Link } from "@/i18n/navigation";
+import { getPronunciationEngine } from "@/lib/pronunciation/engine";
 import {
   DIFFICULTY_CONFIG,
   RUNNER_MAX_LIVES,
@@ -44,13 +49,32 @@ interface VocabSetOption {
   id: string;
   title: string;
   level?: string;
+  examTrack?: string;
   wordCount?: number;
 }
 
-type RunnerDeckSource =
+interface VocabAssignmentOption {
+  id: string;
+  title: string;
+  cohort_name: string;
+  vocabulary_set_id?: string | null;
+  vocabulary_activity?: string | null;
+  deadline: string;
+  min_pass_percent: number;
+  status: string;
+  is_submitted: boolean;
+}
+
+type ExamTrackId = "ielts" | "multilevel" | "sat";
+type StartTabId = "quick_mix" | "assigned" | "exam_tracks" | "missed";
+
+export type RunnerDeckSource =
   | { kind: "all" }
   | { kind: "category"; category: string }
-  | { kind: "vocab_set"; setId: string; title: string };
+  | { kind: "vocab_set"; setId: string; title: string; wordIds?: string[] }
+  | { kind: "assignment"; assignmentId: string; title: string; groupName?: string; minPassPercent?: number; wordIds?: string[] }
+  | { kind: "exam_track"; track: ExamTrackId; title: string }
+  | { kind: "missed"; wordIds?: string[] };
 
 interface Particle {
   x: number;
@@ -206,11 +230,17 @@ const FALLBACK_QUESTIONS: RunnerQuestion[] = [
 ];
 
 const BUILTIN_CATEGORIES = [
-  { id: "all", label: "All Topics" },
-  { id: "Irregular Verbs", label: "Irregular Verbs" },
-  { id: "Collocations", label: "Collocations" },
-  { id: "Prepositions", label: "Prepositions" },
+  { id: "all", msgKey: "allTopics" },
+  { id: "Irregular Verbs", msgKey: "catIrregularVerbs" },
+  { id: "Collocations", msgKey: "catCollocations" },
+  { id: "Prepositions", msgKey: "catPrepositions" },
 ] as const;
+
+const EXAM_TRACK_CARDS: ReadonlyArray<{ id: ExamTrackId; titleKey: string; descKey: string }> = [
+  { id: "ielts", titleKey: "trackIelts", descKey: "trackIeltsDesc" },
+  { id: "multilevel", titleKey: "trackMultilevel", descKey: "trackMultilevelDesc" },
+  { id: "sat", titleKey: "trackSat", descKey: "trackSatDesc" },
+];
 
 /** Render text neatly inside a perspective gate box, wrapping up to 2 lines and shrinking if needed. */
 function drawFittedGateLabel(
@@ -259,13 +289,64 @@ function drawFittedGateLabel(
 // Main VocabRunnerGame Component
 // ---------------------------------------------------------------------------
 export function VocabRunnerGame() {
+  const t = useTranslations("vocabRunner");
+  const searchParams = useSearchParams();
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const viewportRef = React.useRef<HTMLDivElement | null>(null);
 
+  const initialSetId = searchParams?.get("setId") ?? searchParams?.get("collectionId") ?? "";
+  const initialAssignmentId = searchParams?.get("assignmentId") ?? "";
+  const initialMode = (searchParams?.get("mode") ?? "").toLowerCase();
+  const initialTrack = (searchParams?.get("track") ?? "").toLowerCase();
+  const initialWordIds = (searchParams?.get("wordIds") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const [startTab, setStartTab] = React.useState<StartTabId>(() => {
+    if (initialAssignmentId) return "assigned";
+    if (initialMode === "missed" || initialMode === "weak" || initialMode === "saved") return "missed";
+    if (initialTrack === "ielts" || initialTrack === "multilevel" || initialTrack === "sat") return "exam_tracks";
+    return "quick_mix";
+  });
+
   // Game Mode & Deck Selection
-  const [deckSource, setDeckSource] = React.useState<RunnerDeckSource>({ kind: "all" });
+  const [deckSource, setDeckSource] = React.useState<RunnerDeckSource>(() => {
+    if (initialAssignmentId) {
+      return {
+        kind: "assignment",
+        assignmentId: initialAssignmentId,
+        title: "Assignment",
+        wordIds: initialWordIds.length > 0 ? initialWordIds : undefined,
+      };
+    }
+    if (initialMode === "missed" || initialMode === "weak" || initialMode === "saved") {
+      return { kind: "missed", wordIds: initialWordIds.length > 0 ? initialWordIds : undefined };
+    }
+    if (initialSetId) {
+      return {
+        kind: "vocab_set",
+        setId: initialSetId,
+        title: "Vocabulary Set",
+        wordIds: initialWordIds.length > 0 ? initialWordIds : undefined,
+      };
+    }
+    if (initialTrack === "ielts" || initialTrack === "multilevel" || initialTrack === "sat") {
+      return {
+        kind: "exam_track",
+        track: initialTrack,
+        title: initialTrack === "ielts" ? "IELTS Academic" : initialTrack === "sat" ? "Digital SAT" : "Multilevel CEFR",
+      };
+    }
+    return { kind: "all" };
+  });
   const [difficulty, setDifficulty] = React.useState<RunnerDifficulty>("standard");
   const [vocabSets, setVocabSets] = React.useState<VocabSetOption[]>([]);
+  const [vocabAssignments, setVocabAssignments] = React.useState<VocabAssignmentOption[]>([]);
+  const [missedWordsCount, setMissedWordsCount] = React.useState<number>(0);
+  const [emptyDeckWarning, setEmptyDeckWarning] = React.useState<string | null>(null);
+  const [assignmentPassed, setAssignmentPassed] = React.useState<boolean | null>(null);
+  const [assignmentCompleted, setAssignmentCompleted] = React.useState(false);
 
   // Lifecycle State
   const [isPlaying, setIsPlaying] = React.useState(false);
@@ -354,7 +435,7 @@ export function VocabRunnerGame() {
     sounds.enabled = soundEnabled;
   }, [soundEnabled]);
 
-  // Load user/teacher vocabulary sets on mount
+  // Load user/teacher vocabulary sets, student vocabulary assignments, and saved/missed word stats on mount
   React.useEffect(() => {
     let active = true;
     apiClient
@@ -362,11 +443,58 @@ export function VocabRunnerGame() {
       .then((res) => {
         if (!active || !res) return;
         const list = Array.isArray(res) ? res : (res.items ?? res.sets ?? []);
-        const valid = list.filter((s) => s && s.id && s.title && (s.wordCount == null || s.wordCount >= 3));
+        const valid = list.filter((s) => s && s.id && s.title && (s.wordCount == null || s.wordCount >= 1));
         setVocabSets(valid);
+        if (initialSetId) {
+          const found = valid.find((s) => s.id === initialSetId);
+          if (found) {
+            setDeckSource((prev) =>
+              prev.kind === "vocab_set" && prev.setId === initialSetId
+                ? { ...prev, title: found.title }
+                : prev,
+            );
+          }
+        }
       })
       .catch(() => {
         /* unauthenticated or offline: built-in categories still work */
+      });
+
+    apiClient
+      .get<VocabAssignmentOption[]>("/student/my-assignments")
+      .then((res) => {
+        if (!active || !Array.isArray(res)) return;
+        const vocabOnly = res.filter((a) => Boolean(a && a.vocabulary_set_id));
+        setVocabAssignments(vocabOnly);
+        if (initialAssignmentId) {
+          const found = vocabOnly.find((a) => a.id === initialAssignmentId);
+          if (found) {
+            setDeckSource((prev) =>
+              prev.kind === "assignment" && prev.assignmentId === initialAssignmentId
+                ? {
+                    ...prev,
+                    title: found.title,
+                    groupName: found.cohort_name,
+                    minPassPercent: found.min_pass_percent,
+                  }
+                : prev,
+            );
+          }
+        }
+      })
+      .catch(() => {
+        /* guest or teacher: ignore */
+      });
+
+    apiClient
+      .get<{ totalWeakWords?: number; weakWords?: unknown[] }>("/v1/vocabulary/srs/stats")
+      .then((res) => {
+        if (!active || !res) return;
+        const count = Number(res.totalWeakWords ?? (Array.isArray(res.weakWords) ? res.weakWords.length : 0));
+        setMissedWordsCount(Number.isFinite(count) ? count : 0);
+      })
+      .catch(() => {
+        /* guest: ignore */
       });
 
     return () => {
@@ -375,28 +503,83 @@ export function VocabRunnerGame() {
         window.clearTimeout(wrongFlashTimeoutRef.current);
       }
     };
-  }, []);
+  }, [initialAssignmentId, initialSetId]);
 
-  // Fetch runner questions for the chosen deck (All / Category / Vocabulary Set)
+  // Auto-play audio prompt for audio questions (anti-spoiler: English prompt, Uzbek options)
+  React.useEffect(() => {
+    if (!isPlaying || isPaused || isGameOver || !soundEnabled || !currentQuestion) return;
+    if (currentQuestion.questionType === "audio" && (currentQuestion.speak || currentQuestion.audioUrl)) {
+      void getPronunciationEngine().play({
+        text: currentQuestion.speak || "",
+        audioUrl: currentQuestion.audioUrl ?? undefined,
+        repeat: 1,
+        owner: "vocab-runner",
+      });
+    }
+  }, [isPlaying, isPaused, isGameOver, soundEnabled, currentQuestion]);
+
+  // Fetch runner questions for the chosen deck (All / Category / Set / Assignment / Exam Track / Missed)
   const fetchQuestions = React.useCallback(async (source: RunnerDeckSource) => {
+    setEmptyDeckWarning(null);
     try {
       const params = new URLSearchParams({ limit: "40", session: "1" });
       if (source.kind === "category") {
         params.set("category", source.category);
       } else if (source.kind === "vocab_set") {
         params.set("setId", source.setId);
+        if (source.wordIds && source.wordIds.length > 0) {
+          params.set("wordIds", source.wordIds.join(","));
+        }
+      } else if (source.kind === "assignment") {
+        params.set("assignmentId", source.assignmentId);
+        if (source.wordIds && source.wordIds.length > 0) {
+          params.set("wordIds", source.wordIds.join(","));
+        }
+      } else if (source.kind === "exam_track") {
+        params.set("track", source.track);
+      } else if (source.kind === "missed") {
+        params.set("mode", "missed");
+        if (source.wordIds && source.wordIds.length > 0) {
+          params.set("wordIds", source.wordIds.join(","));
+        }
       }
-      const res = await apiClient.get<{ sessionId: string | null; questions: RunnerQuestion[] }>(
-        `/v1/games/runner/questions?${params.toString()}`,
-      );
+      const res = await apiClient.get<{
+        sessionId: string | null;
+        questions: RunnerQuestion[];
+        meta?: {
+          emptyReason?: string;
+          assignmentTitle?: string;
+          groupName?: string;
+          minPassPercent?: number;
+        };
+      }>(`/v1/games/runner/questions?${params.toString()}`);
       if (res && Array.isArray(res.questions) && res.questions.length > 0) {
         sessionIdRef.current = res.sessionId;
         questionsRef.current = res.questions;
         setQuestions(res.questions);
+        if (source.kind === "assignment" && res.meta?.assignmentTitle) {
+          setDeckSource((prev) =>
+            prev.kind === "assignment"
+              ? {
+                  ...prev,
+                  title: res.meta?.assignmentTitle || prev.title,
+                  groupName: res.meta?.groupName || prev.groupName,
+                  minPassPercent: res.meta?.minPassPercent ?? prev.minPassPercent,
+                }
+              : prev,
+          );
+        }
         return res.questions;
       }
+      if (source.kind === "missed") {
+        setEmptyDeckWarning(t("missedEmpty"));
+        return [];
+      }
     } catch {
-      /* fallback */
+      if (source.kind === "missed") {
+        setEmptyDeckWarning(t("missedEmpty"));
+        return [];
+      }
     }
     sessionIdRef.current = null;
     const filteredFallback =
@@ -407,7 +590,7 @@ export function VocabRunnerGame() {
     questionsRef.current = list;
     setQuestions(list);
     return list;
-  }, []);
+  }, [t]);
 
   const spawnParticles = React.useCallback((x: number, y: number, color: string, count = 20) => {
     for (let i = 0; i < count; i++) {
@@ -478,6 +661,8 @@ export function VocabRunnerGame() {
           xp_earned: number;
           total_xp: number | null;
           saved: boolean;
+          assignmentCompleted?: boolean;
+          assignmentPassed?: boolean | null;
           message?: string;
         }>("/v1/games/runner/submit-score", {
           sessionId: sessionIdRef.current,
@@ -492,19 +677,19 @@ export function VocabRunnerGame() {
           setXpEarned(res.saved ? res.xp_earned : 0);
           if (res.total_xp != null) setTotalXp(res.total_xp);
           setSaveMessage(res.message ?? null);
+          setAssignmentCompleted(Boolean(res.assignmentCompleted));
+          setAssignmentPassed(res.assignmentPassed ?? null);
         }
       } catch (err) {
         setXpEarned(0);
         setSaveMessage(
-          err instanceof Error && err.message
-            ? err.message
-            : "Could not sync points right now. Practice results kept locally.",
+          err instanceof Error && err.message ? err.message : t("syncErrorFallback"),
         );
       } finally {
         setIsSaving(false);
       }
     },
-    [],
+    [t],
   );
 
   const highScoreRef = React.useRef(highScore);
@@ -536,8 +721,12 @@ export function VocabRunnerGame() {
     [submitScore],
   );
 
-  const startGame = React.useCallback(async () => {
-    await fetchQuestions(deckSource);
+  const startGame = React.useCallback(async (overrideSource?: RunnerDeckSource) => {
+    const activeSource = overrideSource ?? deckSource;
+    const loaded = await fetchQuestions(activeSource);
+    if (!loaded || loaded.length === 0) {
+      return;
+    }
     const baseSpeed = DIFFICULTY_CONFIG[difficultyRef.current].baseSpeed;
 
     simRef.current = {
@@ -573,6 +762,8 @@ export function VocabRunnerGame() {
     setMistakes([]);
     setXpEarned(0);
     setSaveMessage(null);
+    setAssignmentCompleted(false);
+    setAssignmentPassed(null);
     setWrongFlashBanner(null);
     setIsNewHighScore(false);
     setCurrentQIndex(0);
@@ -586,6 +777,24 @@ export function VocabRunnerGame() {
     startTimeRef.current = Date.now();
     lastTimeRef.current = performance.now();
   }, [deckSource, fetchQuestions]);
+
+  const handleRetryMissedWords = React.useCallback(() => {
+    const missedIds = mistakes
+      .map((m) => m.wordId || m.questionId)
+      .filter((id): id is string => Boolean(id));
+    let retrySource: RunnerDeckSource;
+    if (deckSource.kind === "assignment" && missedIds.length > 0) {
+      retrySource = { ...deckSource, wordIds: missedIds };
+    } else if (deckSource.kind === "vocab_set" && missedIds.length > 0) {
+      retrySource = { ...deckSource, wordIds: missedIds };
+    } else if (missedIds.length > 0) {
+      retrySource = { kind: "missed", wordIds: missedIds };
+    } else {
+      retrySource = { kind: "missed" };
+    }
+    setDeckSource(retrySource);
+    void startGame(retrySource);
+  }, [deckSource, mistakes, startGame]);
 
   // Keyboard Controls: ArrowLeft/Right, A/D, 1/2/3 direct lane jump, Esc/Space/P pause/resume
   React.useEffect(() => {
@@ -776,7 +985,7 @@ export function VocabRunnerGame() {
                 screenShakeRef.current = 12;
                 spawnParticles(hitX, geom.playerY - 30, "#EF4444", 20);
                 spawnPopup(hitX, geom.playerY - 75, "WRONG", "#F87171", `✓ ${q.correct}`);
-                setWrongFlashBanner(`Correct answer: ${q.correct}`);
+                setWrongFlashBanner(t("wrongBanner", { answer: q.correct }));
                 if (wrongFlashTimeoutRef.current !== null) {
                   window.clearTimeout(wrongFlashTimeoutRef.current);
                 }
@@ -1085,10 +1294,44 @@ export function VocabRunnerGame() {
   const accuracy = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
   const activeDeckLabel =
     deckSource.kind === "all"
-      ? "All Topics"
+      ? t("allTopics")
       : deckSource.kind === "category"
         ? deckSource.category
-        : deckSource.title;
+        : deckSource.kind === "missed"
+          ? t("missedTitle")
+          : deckSource.title;
+
+  const canSpeakPrompt = Boolean(
+    currentQuestion &&
+    currentQuestion.questionType !== "fill_blank" &&
+    (currentQuestion.speak || currentQuestion.audioUrl),
+  );
+
+  const handlePlayPromptAudio = () => {
+    if (!currentQuestion || !canSpeakPrompt) return;
+    void getPronunciationEngine().play({
+      text: currentQuestion.speak || "",
+      audioUrl: currentQuestion.audioUrl ?? undefined,
+      repeat: 1,
+      owner: "vocab-runner",
+    });
+  };
+
+  const difficultyLabel = (level: RunnerDifficulty) =>
+    level === "relaxed" ? t("diffRelaxed") : level === "turbo" ? t("diffTurbo") : t("diffStandard");
+
+  const backHref =
+    deckSource.kind === "assignment"
+      ? `/vocabulary/assignment/${encodeURIComponent(deckSource.assignmentId)}`
+      : deckSource.kind === "vocab_set"
+        ? `/vocabulary/${encodeURIComponent(deckSource.setId)}`
+        : "/vocabulary";
+  const backLabel =
+    deckSource.kind === "assignment"
+      ? t("backToAssignment")
+      : deckSource.kind === "vocab_set"
+        ? t("backToSet")
+        : t("backToVocab");
 
   return (
     <div className="relative mx-auto flex w-full max-w-5xl flex-col items-center select-none" data-testid="vocab-runner-game">
@@ -1096,11 +1339,11 @@ export function VocabRunnerGame() {
       <div className="mb-2.5 flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface/95 px-3 py-2 sm:px-4 shadow-md backdrop-blur-md">
         <div className="flex items-center gap-2.5 sm:gap-3">
           <Link
-            href="/vocabulary"
+            href={backHref}
             className="inline-flex items-center gap-1 text-xs font-semibold text-fg-muted hover:text-fg transition whitespace-nowrap"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">Vocabulary</span>
+            <span className="hidden sm:inline">{backLabel}</span>
           </Link>
 
           {/* Hearts (Lives) */}
@@ -1133,13 +1376,13 @@ export function VocabRunnerGame() {
         {/* Progress, Score & Controls */}
         <div className="flex items-center gap-2.5 sm:gap-4">
           <div className="text-right">
-            <span className="hidden sm:block text-[10px] uppercase font-bold tracking-wider text-fg-muted">Progress</span>
+            <span className="hidden sm:block text-[10px] uppercase font-bold tracking-wider text-fg-muted">{t("progress")}</span>
             <p className="font-mono text-xs sm:text-sm font-bold text-fg tabular-nums" data-testid="runner-progress">
               {Math.min(currentQIndex + 1, questions.length)}/{questions.length}
             </p>
           </div>
           <div className="text-right">
-            <span className="hidden sm:block text-[10px] uppercase font-bold tracking-wider text-fg-muted">Score</span>
+            <span className="hidden sm:block text-[10px] uppercase font-bold tracking-wider text-fg-muted">{t("score")}</span>
             <p className="font-mono text-base sm:text-lg font-black text-success tabular-nums" data-testid="runner-score">
               {score}
             </p>
@@ -1149,10 +1392,10 @@ export function VocabRunnerGame() {
             <button
               type="button"
               onClick={togglePause}
-              aria-label={isPaused ? "Resume game" : "Pause game"}
+              aria-label={isPaused ? t("resumeLabel") : t("pauseLabel")}
               data-testid="runner-pause-btn"
               className="rounded-xl border border-border bg-bg-subtle p-1.5 sm:p-2 text-fg-muted hover:text-fg hover:border-border-strong transition"
-              title="Pause / Resume (Esc or Space)"
+              title={t("pausedHint")}
             >
               {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
             </button>
@@ -1161,17 +1404,16 @@ export function VocabRunnerGame() {
           <button
             type="button"
             onClick={() => setSoundEnabled((v) => !v)}
-            aria-label={soundEnabled ? "Mute sound" : "Enable sound"}
+            aria-label={soundEnabled ? t("muteLabel") : t("unmuteLabel")}
             data-testid="runner-mute-btn"
             className="rounded-xl border border-border bg-bg-subtle p-1.5 sm:p-2 text-fg-muted hover:text-fg hover:border-border-strong transition"
-            title="Toggle sound"
           >
             {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
           </button>
         </div>
       </div>
 
-      {/* Prompt Card (High-contrast & Compact) */}
+      {/* Prompt Card (High-contrast, Compact & Anti-Spoiler Audio) */}
       {isPlaying && !isGameOver && currentQuestion && (
         <div
           className="mb-2.5 w-full rounded-2xl border border-sky-500/35 bg-surface/95 px-4 py-2.5 text-center shadow-md backdrop-blur-md"
@@ -1182,12 +1424,29 @@ export function VocabRunnerGame() {
               {currentQuestion.category}
             </span>
             <span className="text-[10px] font-semibold uppercase text-fg-muted">
-              {DIFFICULTY_CONFIG[difficulty].label}
+              {difficultyLabel(difficulty)}
             </span>
+            {currentQuestion.pronunciation && (
+              <span className="text-[10px] font-mono text-fg-muted">{currentQuestion.pronunciation}</span>
+            )}
           </div>
-          <h2 className="text-base sm:text-xl font-black text-fg tracking-tight truncate max-w-2xl mx-auto">
-            {currentQuestion.prompt}
-          </h2>
+          <div className="flex items-center justify-center gap-2">
+            <h2 className="text-base sm:text-xl font-black text-fg tracking-tight truncate max-w-2xl">
+              {currentQuestion.questionType === "audio" ? t("listenPrompt") : currentQuestion.prompt}
+            </h2>
+            {canSpeakPrompt && (
+              <button
+                type="button"
+                onClick={handlePlayPromptAudio}
+                data-testid="runner-prompt-audio-btn"
+                aria-label={t("listenWord")}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-400 hover:bg-sky-500/25 transition"
+              >
+                <Volume2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t("listenWord")}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1223,97 +1482,241 @@ export function VocabRunnerGame() {
         {isPlaying && !isPaused && !isGameOver && (
           <div className="pointer-events-none absolute inset-x-0 bottom-2.5 flex justify-center px-4">
             <div className="inline-flex items-center gap-2.5 rounded-full bg-slate-950/75 px-3.5 py-1 text-[10px] sm:text-xs font-medium text-slate-300 border border-white/10 backdrop-blur-md">
-              <span>← / → or A / D</span>
-              <span className="text-white/25">·</span>
-              <span>1 / 2 / 3 Lane</span>
-              <span className="text-white/25">·</span>
-              <span>Click / Swipe</span>
-              <span className="text-white/25">·</span>
-              <span>Space / Esc Pause</span>
+              <span>{t("controlsHint")}</span>
             </div>
           </div>
         )}
 
-        {/* Start Screen Overlay with Deck + Vocabulary Set Selector & Difficulty */}
+        {/* Start Screen Overlay with Mode Tabs (Quick Mix / Assigned Homework / Exam Sets / My Saved & Missed) */}
         {!isPlaying && !isGameOver && (
           <div
             onClick={(e) => e.stopPropagation()}
             className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/88 backdrop-blur-md p-4 sm:p-6 text-center overflow-y-auto cursor-default"
             data-testid="runner-start-screen"
           >
-            <div className="w-full max-w-xl space-y-4">
-              <div className="space-y-1.5">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white shadow-lg">
-                  <Zap className="h-6 w-6 fill-current" />
+            <div className="w-full max-w-2xl space-y-3.5">
+              <div className="space-y-1">
+                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white shadow-lg">
+                  <Zap className="h-5 w-5 fill-current" />
                 </div>
-                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-                  SUBWAY VOCAB RUNNER
+                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">
+                  {t("title")}
                 </h1>
-                <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto">
-                  Pick the right lane before impact. Build streaks for x2 &amp; x3 combo multipliers!
+                <p className="text-xs text-slate-300 max-w-md mx-auto">
+                  {t("subtitle")}
                 </p>
               </div>
 
-              {/* Deck / Category Pills */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-center gap-1.5">
-                  {BUILTIN_CATEGORIES.map((cat) => {
-                    const selected =
-                      (cat.id === "all" && deckSource.kind === "all") ||
-                      (deckSource.kind === "category" && deckSource.category === cat.id);
+              {/* Mode Tabs */}
+              <div className="flex flex-wrap items-center justify-center gap-1.5" role="tablist">
+                {(
+                  [
+                    { id: "quick_mix", label: t("tabQuickMix"), icon: Zap },
+                    { id: "assigned", label: t("tabAssigned"), icon: ClipboardCheck, count: vocabAssignments.length },
+                    { id: "exam_tracks", label: t("tabExamTracks"), icon: GraduationCap },
+                    { id: "missed", label: t("tabMissed"), icon: Sparkles, count: missedWordsCount },
+                  ] as Array<{ id: StartTabId; label: string; icon: React.ElementType; count?: number }>
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = startTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={`runner-tab-${tab.id}`}
+                      onClick={() => {
+                        setStartTab(tab.id);
+                        setEmptyDeckWarning(null);
+                        if (tab.id === "missed") {
+                          setDeckSource({ kind: "missed" });
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                        active
+                          ? "border-emerald-400 bg-emerald-500/20 text-white"
+                          : "border-white/15 bg-white/5 text-slate-300 hover:bg-white/10"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{tab.label}</span>
+                      {typeof tab.count === "number" && tab.count > 0 && (
+                        <span className="rounded-full bg-emerald-500/30 px-1.5 py-0.2 text-[10px] text-emerald-200 tabular-nums">
+                          {tab.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Tab Panel: Quick Mix + Vocab Set Picker */}
+              {startTab === "quick_mix" && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {BUILTIN_CATEGORIES.map((cat) => {
+                      const selected =
+                        (cat.id === "all" && deckSource.kind === "all") ||
+                        (deckSource.kind === "category" && deckSource.category === cat.id);
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() =>
+                            setDeckSource(cat.id === "all" ? { kind: "all" } : { kind: "category", category: cat.id })
+                          }
+                          data-testid={`runner-deck-${cat.id.toLowerCase().replace(/\s+/g, "-")}`}
+                          className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                            selected
+                              ? "border-sky-400 bg-sky-500/25 text-white"
+                              : "border-white/15 bg-white/5 text-slate-300 hover:bg-white/10"
+                          }`}
+                        >
+                          {t(cat.msgKey)}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {vocabSets.length > 0 && (
+                    <div className="mx-auto flex max-w-sm items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5">
+                      <BookOpen className="h-4 w-4 shrink-0 text-emerald-400" />
+                      <select
+                        aria-label={t("chooseSetLabel")}
+                        data-testid="runner-vocab-set-select"
+                        value={deckSource.kind === "vocab_set" ? deckSource.setId : ""}
+                        onChange={(e) => {
+                          const chosen = vocabSets.find((s) => s.id === e.target.value);
+                          if (chosen) {
+                            setDeckSource({ kind: "vocab_set", setId: chosen.id, title: chosen.title });
+                          } else {
+                            setDeckSource({ kind: "all" });
+                          }
+                        }}
+                        className="w-full bg-transparent text-xs font-medium text-white focus:outline-none"
+                      >
+                        <option value="" className="bg-slate-900 text-slate-200">
+                          {t("chooseSetPlaceholder")}
+                        </option>
+                        {vocabSets.map((s) => (
+                          <option key={s.id} value={s.id} className="bg-slate-900 text-white">
+                            {s.title}{s.wordCount ? ` (${t("wordsCount", { count: s.wordCount })})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tab Panel: Assigned Vocabulary Homework */}
+              {startTab === "assigned" && (
+                <div className="mx-auto max-w-lg space-y-2" data-testid="runner-assigned-list">
+                  {vocabAssignments.length === 0 && deckSource.kind !== "assignment" ? (
+                    <p className="rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-slate-300">
+                      {t("noAssignments")}
+                    </p>
+                  ) : (
+                    <div className="grid max-h-36 gap-1.5 overflow-y-auto text-left">
+                      {vocabAssignments.map((a) => {
+                        const selected = deckSource.kind === "assignment" && deckSource.assignmentId === a.id;
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            data-testid={`runner-assignment-${a.id}`}
+                            onClick={() =>
+                              setDeckSource({
+                                kind: "assignment",
+                                assignmentId: a.id,
+                                title: a.title,
+                                groupName: a.cohort_name,
+                                minPassPercent: a.min_pass_percent,
+                              })
+                            }
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
+                              selected
+                                ? "border-emerald-400 bg-emerald-500/20 text-white"
+                                : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold truncate">{a.title}</p>
+                              <p className="text-[11px] text-slate-300">
+                                {t("assignmentBanner", { group: a.cohort_name, percent: a.min_pass_percent })}
+                              </p>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px] uppercase font-bold">
+                              {a.status}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {deckSource.kind === "assignment" &&
+                        !vocabAssignments.some((a) => a.id === deckSource.assignmentId) && (
+                          <div className="rounded-xl border border-emerald-400 bg-emerald-500/20 px-3 py-2 text-xs text-white">
+                            <p className="font-bold">{deckSource.title}</p>
+                            {deckSource.groupName && (
+                              <p className="text-[11px] text-slate-200">
+                                {t("assignmentBanner", {
+                                  group: deckSource.groupName,
+                                  percent: deckSource.minPassPercent ?? 70,
+                                })}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tab Panel: Exam Tracks (IELTS / Multilevel / Digital SAT) */}
+              {startTab === "exam_tracks" && (
+                <div className="mx-auto grid max-w-xl grid-cols-1 sm:grid-cols-3 gap-2" data-testid="runner-exam-tracks">
+                  {EXAM_TRACK_CARDS.map((card) => {
+                    const selected = deckSource.kind === "exam_track" && deckSource.track === card.id;
                     return (
                       <button
-                        key={cat.id}
+                        key={card.id}
                         type="button"
+                        data-testid={`runner-track-${card.id}`}
                         onClick={() =>
-                          setDeckSource(cat.id === "all" ? { kind: "all" } : { kind: "category", category: cat.id })
+                          setDeckSource({ kind: "exam_track", track: card.id, title: t(card.titleKey) })
                         }
-                        data-testid={`runner-deck-${cat.id.toLowerCase().replace(/\s+/g, "-")}`}
-                        className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                        className={`rounded-xl border p-3 text-left transition ${
                           selected
                             ? "border-sky-400 bg-sky-500/25 text-white"
-                            : "border-white/15 bg-white/5 text-slate-300 hover:bg-white/10"
+                            : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
                         }`}
                       >
-                        {cat.label}
+                        <p className="text-xs font-black">{t(card.titleKey)}</p>
+                        <p className="mt-1 text-[11px] text-slate-300 leading-snug">{t(card.descKey)}</p>
                       </button>
                     );
                   })}
                 </div>
+              )}
 
-                {/* Vocabulary Set Selector (User / Teacher Sets) */}
-                {vocabSets.length > 0 && (
-                  <div className="mx-auto flex max-w-sm items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5">
-                    <BookOpen className="h-4 w-4 shrink-0 text-emerald-400" />
-                    <select
-                      aria-label="Choose a Vocabulary Set"
-                      data-testid="runner-vocab-set-select"
-                      value={deckSource.kind === "vocab_set" ? deckSource.setId : ""}
-                      onChange={(e) => {
-                        const chosen = vocabSets.find((s) => s.id === e.target.value);
-                        if (chosen) {
-                          setDeckSource({ kind: "vocab_set", setId: chosen.id, title: chosen.title });
-                        } else {
-                          setDeckSource({ kind: "all" });
-                        }
-                      }}
-                      className="w-full bg-transparent text-xs font-medium text-white focus:outline-none"
-                    >
-                      <option value="" className="bg-slate-900 text-slate-200">
-                        Or play a Vocabulary Set…
-                      </option>
-                      {vocabSets.map((s) => (
-                        <option key={s.id} value={s.id} className="bg-slate-900 text-white">
-                          {s.title}{s.wordCount ? ` (${s.wordCount} words)` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
+              {/* Tab Panel: My Saved / Missed Words */}
+              {startTab === "missed" && (
+                <div className="mx-auto max-w-md rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-slate-200" data-testid="runner-missed-panel">
+                  <p className="font-bold text-white">{t("missedTitle")}</p>
+                  <p className="mt-1 text-[11px] text-slate-300">
+                    {missedWordsCount > 0 ? t("missedReady", { count: missedWordsCount }) : t("missedEmpty")}
+                  </p>
+                </div>
+              )}
+
+              {emptyDeckWarning && (
+                <p role="alert" className="mx-auto max-w-md rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs text-amber-200">
+                  {emptyDeckWarning}
+                </p>
+              )}
 
               {/* Difficulty Selector */}
-              <div className="inline-flex rounded-xl border border-white/15 bg-white/5 p-1" role="group" aria-label="Difficulty">
+              <div className="inline-flex rounded-xl border border-white/15 bg-white/5 p-1" role="group" aria-label={t("difficulty")}>
                 {(["relaxed", "standard", "turbo"] as RunnerDifficulty[]).map((level) => (
                   <button
                     key={level}
@@ -1326,7 +1729,7 @@ export function VocabRunnerGame() {
                         : "text-slate-300 hover:text-white"
                     }`}
                   >
-                    {DIFFICULTY_CONFIG[level].label}
+                    {difficultyLabel(level)}
                   </button>
                 ))}
               </div>
@@ -1336,10 +1739,10 @@ export function VocabRunnerGame() {
                   type="button"
                   onClick={() => void startGame()}
                   data-testid="runner-start-btn"
-                  className="inline-flex items-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 font-black px-8 py-3.5 text-sm sm:text-base shadow-xl transition cursor-pointer hover:scale-[1.02] active:scale-95"
+                  className="inline-flex items-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 font-black px-8 py-3 text-sm sm:text-base shadow-xl transition cursor-pointer hover:scale-[1.02] active:scale-95"
                 >
                   <Play className="h-5 w-5 fill-current" />
-                  <span>Start Run · {activeDeckLabel}</span>
+                  <span>{t("startRun", { deck: activeDeckLabel })}</span>
                 </button>
               </div>
             </div>
@@ -1353,8 +1756,8 @@ export function VocabRunnerGame() {
             className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/80 backdrop-blur-sm p-6 text-center cursor-default"
             data-testid="runner-pause-overlay"
           >
-            <h2 className="text-2xl font-black text-white mb-2">PAUSED</h2>
-            <p className="text-xs text-slate-300 mb-5">Press Space or Esc to resume</p>
+            <h2 className="text-2xl font-black text-white mb-2">{t("paused")}</h2>
+            <p className="text-xs text-slate-300 mb-5">{t("pausedHint")}</p>
             <div className="flex items-center gap-3">
               <button
                 type="button"
@@ -1362,7 +1765,7 @@ export function VocabRunnerGame() {
                 className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-6 py-2.5 text-sm shadow-lg transition"
               >
                 <Play className="h-4 w-4 fill-current" />
-                Resume
+                {t("resume")}
               </button>
               <button
                 type="button"
@@ -1374,7 +1777,7 @@ export function VocabRunnerGame() {
                 }}
                 className="rounded-xl border border-white/20 bg-white/10 hover:bg-white/15 text-white font-semibold px-5 py-2.5 text-sm transition"
               >
-                Change Deck
+                {t("changeDeck")}
               </button>
             </div>
           </div>
@@ -1392,58 +1795,74 @@ export function VocabRunnerGame() {
                 <Trophy className="h-6 w-6 text-amber-500" />
               </div>
 
-              <h2 className="text-xl sm:text-2xl font-black text-fg">RUN COMPLETE!</h2>
+              <h2 className="text-xl sm:text-2xl font-black text-fg">{t("runComplete")}</h2>
 
               {isNewHighScore && (
                 <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-500/40 px-3 py-0.5 text-xs font-black text-amber-500">
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>NEW HIGH SCORE!</span>
+                  <span>{t("newHighScore")}</span>
                 </div>
               )}
 
               {/* Stats Grid: Score, Accuracy, Best Streak, Distance */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 my-4">
                 <div className="rounded-xl bg-bg-subtle border border-border p-2.5">
-                  <span className="text-[10px] uppercase font-bold text-fg-muted">Score</span>
+                  <span className="text-[10px] uppercase font-bold text-fg-muted">{t("score")}</span>
                   <p className="font-mono text-lg font-black text-success tabular-nums">{score}</p>
                 </div>
                 <div className="rounded-xl bg-bg-subtle border border-border p-2.5">
-                  <span className="text-[10px] uppercase font-bold text-fg-muted">Accuracy</span>
+                  <span className="text-[10px] uppercase font-bold text-fg-muted">{t("accuracy")}</span>
                   <p className="font-mono text-lg font-black text-fg tabular-nums">{accuracy}%</p>
                 </div>
                 <div className="rounded-xl bg-bg-subtle border border-border p-2.5">
-                  <span className="text-[10px] uppercase font-bold text-fg-muted">Best Streak</span>
+                  <span className="text-[10px] uppercase font-bold text-fg-muted">{t("bestStreak")}</span>
                   <p className="font-mono text-lg font-black text-amber-500 tabular-nums">{bestStreak}</p>
                 </div>
                 <div className="rounded-xl bg-bg-subtle border border-border p-2.5">
-                  <span className="text-[10px] uppercase font-bold text-fg-muted">Distance</span>
+                  <span className="text-[10px] uppercase font-bold text-fg-muted">{t("distance")}</span>
                   <p className="font-mono text-lg font-black text-brand tabular-nums">{distance}m</p>
                 </div>
               </div>
+
+              {/* Assignment completion status */}
+              {deckSource.kind === "assignment" && assignmentCompleted && (
+                <div
+                  data-testid="runner-assignment-status"
+                  className={`mb-3 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+                    assignmentPassed
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
+                      : "border-amber-500/40 bg-amber-500/10 text-amber-500"
+                  }`}
+                >
+                  {assignmentPassed
+                    ? t("assignmentPassed")
+                    : t("assignmentRecorded", { percent: deckSource.minPassPercent ?? 70 })}
+                </div>
+              )}
 
               {/* XP Sync Banner */}
               <div className="mb-4 flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
                 <div className="flex items-center gap-2 font-bold text-emerald-500">
                   <Zap className="h-4 w-4 fill-current" />
-                  <span>{isSaving ? "Syncing XP…" : saveMessage ?? `+${xpEarned} XP`}</span>
+                  <span>{isSaving ? t("syncingXp") : saveMessage ?? `+${xpEarned} XP`}</span>
                 </div>
                 {totalXp !== null && (
-                  <span className="font-mono font-bold text-fg">Total: {totalXp} XP</span>
+                  <span className="font-mono font-bold text-fg">{t("totalXp", { xp: totalXp })}</span>
                 )}
               </div>
 
-              {/* Missed Words Review */}
+              {/* Missed Words Review + One-Click Retry Missed Words */}
               {mistakes.length > 0 && (
                 <div className="mb-4 max-h-32 overflow-y-auto rounded-xl bg-bg-subtle border border-border p-3 text-left" data-testid="runner-missed-words">
                   <span className="text-[10px] uppercase font-bold text-fg-muted block mb-1.5">
-                    Missed words ({mistakes.length}):
+                    {t("missedWordsCount", { count: mistakes.length })}
                   </span>
                   <div className="space-y-1.5">
                     {mistakes.map((m, idx) => (
                       <div key={idx} className="flex items-start justify-between gap-2 border-b border-border/60 pb-1 last:border-0 text-xs">
                         <div className="min-w-0">
                           <p className="font-semibold text-fg truncate">{m.prompt}</p>
-                          <p className="text-[11px] text-danger">You: {m.chosen}</p>
+                          <p className="text-[11px] text-danger">{t("yourChoice", { chosen: m.chosen })}</p>
                         </div>
                         <div className="text-right shrink-0">
                           <p className="font-bold text-success">✓ {m.correct}</p>
@@ -1456,25 +1875,48 @@ export function VocabRunnerGame() {
 
               {/* Actions */}
               <div className="flex flex-wrap items-center gap-2">
+                {mistakes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleRetryMissedWords}
+                    data-testid="runner-retry-missed-btn"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 font-bold py-2.5 px-4 text-sm transition cursor-pointer"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>{t("retryMissed")}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => void startGame()}
                   className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-brand hover:bg-brand-hover text-brand-fg font-bold py-2.5 px-4 text-sm shadow-md transition cursor-pointer"
                 >
                   <RotateCcw className="h-4 w-4" />
-                  <span>Play Again</span>
+                  <span>{t("playAgain")}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    isGameOverRef.current = false;
-                    setIsGameOver(false);
-                  }}
-                  className="rounded-xl border border-border-strong bg-bg-subtle hover:bg-surface-hover text-fg font-semibold py-2.5 px-4 text-sm transition cursor-pointer"
-                >
-                  Change Deck
-                </button>
+                {(deckSource.kind === "assignment" || deckSource.kind === "vocab_set") ? (
+                  <Link
+                    href={backHref}
+                    data-testid="runner-back-source-link"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-bg-subtle hover:bg-surface-hover text-fg font-semibold py-2.5 px-4 text-sm transition"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    <span>{backLabel}</span>
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      isGameOverRef.current = false;
+                      setIsGameOver(false);
+                    }}
+                    className="rounded-xl border border-border-strong bg-bg-subtle hover:bg-surface-hover text-fg font-semibold py-2.5 px-4 text-sm transition cursor-pointer"
+                  >
+                    {t("changeDeck")}
+                  </button>
+                )}
 
                 <a
                   href={`https://t.me/share/url?url=${encodeURIComponent("https://bestwayec.uz/en/vocabulary/runner")}&text=${encodeURIComponent(
