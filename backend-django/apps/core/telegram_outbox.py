@@ -144,6 +144,15 @@ def _finish(row, status, error='', retry_in=None, now=None):
     )
 
 
+def _safe_retry_seconds(detail, attempts: int) -> int:
+    default_backoff = BACKOFF[min(max(attempts - 1, 0), len(BACKOFF) - 1)]
+    try:
+        hint = int(detail) if detail is not None else 0
+    except (TypeError, ValueError):
+        hint = 0
+    return max(hint, default_backoff)
+
+
 def _send_group(row, now):
     from .telegram_classroom_service import verify_current_binding
 
@@ -160,6 +169,9 @@ def _send_group(row, now):
         if error.status_code >= 500:
             return 'retry', None
         return 'skipped', 'group_authority_revoked'
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('Group binding verification failed (%s)', type(exc).__name__)
+        return 'retry', None
 
     with transaction.atomic():
         # Disconnect and rebind take the same lock. Recheck the verified revision and lease.
@@ -181,83 +193,100 @@ def deliver_due(now=None, *, sleep=time.sleep, limit=MAX_PER_TICK) -> dict:
     chats_used = set()
     claimed = _claim(now, limit)
     for position, row in enumerate(claimed):
-        if not _renew_lease(row, now):                                       # our lease expired and another worker owns it now
-            stats['lost'] = stats.get('lost', 0) + 1
-            continue
-        if row.group_id or row.chat_id_override:
-            chat = str(row.chat_id_override)
-        else:
-            if row.dedupe_key.startswith('guard_alert:'):
-                from .live_exam_guard import private_teacher_access
-                from .models import ExamIntegrityIncident
+        try:
+            if not _renew_lease(row, now):                                       # our lease expired and another worker owns it now
+                stats['lost'] = stats.get('lost', 0) + 1
+                continue
+            if row.group_id or row.chat_id_override:
+                chat = str(row.chat_id_override)
+            else:
+                if row.dedupe_key.startswith('guard_alert:'):
+                    from .live_exam_guard import private_teacher_access
+                    from .models import ExamIntegrityIncident
 
-                incident = ExamIntegrityIncident.objects.select_related('attempt').filter(
-                    pk=row.dedupe_key.split(':', 2)[1],
-                ).first()
-                if not incident or not private_teacher_access(row.recipient_id, incident):
-                    _finish(row, 'skipped', 'supervisor_permission_revoked', now=now)
+                    incident = ExamIntegrityIncident.objects.select_related('attempt').filter(
+                        pk=row.dedupe_key.split(':', 2)[1],
+                    ).first()
+                    if not incident or not private_teacher_access(row.recipient_id, incident):
+                        _finish(row, 'skipped', 'supervisor_permission_revoked', now=now)
+                        stats['skipped'] += 1
+                        continue
+                user = User.objects.filter(id=row.recipient_id, is_active=True).values('telegram_chat_id').first()
+                chat = (user or {}).get('telegram_chat_id')
+                if not chat or not str(chat).isdigit() or int(chat) <= 0:
+                    _finish(row, 'skipped', 'no_chat', now=now)
                     stats['skipped'] += 1
                     continue
-            user = User.objects.filter(id=row.recipient_id, is_active=True).values('telegram_chat_id').first()
-            chat = (user or {}).get('telegram_chat_id')
-            if not chat or not str(chat).isdigit() or int(chat) <= 0:
-                _finish(row, 'skipped', 'no_chat', now=now)
-                stats['skipped'] += 1
-                continue
-            if not allowed(row.recipient_id, row.kind):                     # opted out after it was queued
-                _finish(row, 'skipped', 'opted_out', now=now)
-                stats['skipped'] += 1
-                continue
-            pref = state.get_preference(row.recipient_id)
-            until = quiet_until(pref, now)
-            if until is not None:                                           # quiet hours began after it was queued
-                row.status, row.locked_until, row.send_after, row.next_attempt_at = 'pending', None, until, until
-                row.save(update_fields=['status', 'locked_until', 'send_after', 'next_attempt_at'])
+                if not allowed(row.recipient_id, row.kind):                     # opted out after it was queued
+                    _finish(row, 'skipped', 'opted_out', now=now)
+                    stats['skipped'] += 1
+                    continue
+                pref = state.get_preference(row.recipient_id)
+                until = quiet_until(pref, now)
+                if until is not None:                                           # quiet hours began after it was queued
+                    row.status, row.locked_until, row.send_after, row.next_attempt_at = 'pending', None, until, until
+                    row.save(update_fields=['status', 'locked_until', 'send_after', 'next_attempt_at'])
+                    stats['deferred'] += 1
+                    continue
+            if chat in chats_used:                                          # at most one message per chat per tick
+                _finish(row, 'pending', retry_in=2, now=now)
                 stats['deferred'] += 1
                 continue
-        if chat in chats_used:                                          # at most one message per chat per tick
-            _finish(row, 'pending', retry_in=2, now=now)
-            stats['deferred'] += 1
-            continue
-        chats_used.add(chat)
-        row.attempts += 1
-        if row.group_id or row.chat_id_override:
-            outcome, detail = _send_group(row, now)
-        else:
-            outcome, detail = api.send_detailed(chat, row.text, dict(inline_keyboard=row.keyboard) if row.keyboard else None)
-        if outcome == 'skipped':
-            row.attempts -= 1
-            _finish(row, 'skipped', detail, now=now)
-            stats['skipped'] += 1
-        elif outcome == 'lost':
-            stats['lost'] = stats.get('lost', 0) + 1
-        elif outcome == 'sent':
-            _finish(row, 'sent', now=now)
-            stats['sent'] += 1
-        elif outcome == 'permanent' and detail == 'not_configured':     # worker without a bot token: keep everything queued
-            row.attempts -= 1
-            for rest in claimed[position:]:
-                TelegramOutbox.objects.filter(
-                    pk=rest.pk, status='sending', locked_until=rest.locked_until,
-                ).update(status='pending', locked_until=None, attempts=rest.attempts)
-            logger.error('TELEGRAM_BOT_TOKEN is not configured: notifications stay queued')
-            break
-        elif outcome == 'permanent':
-            _finish(row, 'failed', str(detail), now=now)
-            stats['failed'] += 1
-        elif row.attempts >= MAX_ATTEMPTS:
-            _finish(row, 'dead', 'retries_exhausted', now=now)
-            stats['dead'] += 1
-        else:
-            _finish(row, 'pending', 'retry', retry_in=max(int(detail or 0), BACKOFF[min(row.attempts - 1, len(BACKOFF) - 1)]), now=now)
-            stats['retried'] += 1
-            if detail:                                                  # Telegram flood control (429): stop this pass
-                for rest in claimed[position + 1:]:                     # hand the untouched claims back immediately
+            chats_used.add(chat)
+            row.attempts += 1
+            if row.group_id or row.chat_id_override:
+                outcome, detail = _send_group(row, now)
+            else:
+                outcome, detail = api.send_detailed(chat, row.text, dict(inline_keyboard=row.keyboard) if row.keyboard else None)
+            if outcome == 'skipped':
+                row.attempts -= 1
+                _finish(row, 'skipped', str(detail or ''), now=now)
+                stats['skipped'] += 1
+            elif outcome == 'lost':
+                stats['lost'] = stats.get('lost', 0) + 1
+            elif outcome == 'sent':
+                _finish(row, 'sent', now=now)
+                stats['sent'] += 1
+            elif outcome == 'permanent' and detail == 'not_configured':     # worker without a bot token: keep everything queued
+                row.attempts -= 1
+                for rest in claimed[position:]:
                     TelegramOutbox.objects.filter(
                         pk=rest.pk, status='sending', locked_until=rest.locked_until,
-                    ).update(status='pending', locked_until=None)
+                    ).update(status='pending', locked_until=None, attempts=rest.attempts)
+                logger.error('TELEGRAM_BOT_TOKEN is not configured: notifications stay queued')
                 break
-        sleep(PER_MESSAGE_PAUSE)
+            elif outcome == 'permanent':
+                _finish(row, 'failed', str(detail), now=now)
+                stats['failed'] += 1
+            elif row.attempts >= MAX_ATTEMPTS:
+                _finish(row, 'dead', 'retries_exhausted', now=now)
+                stats['dead'] += 1
+            else:
+                retry_seconds = _safe_retry_seconds(detail, row.attempts)
+                _finish(row, 'pending', 'retry', retry_in=retry_seconds, now=now)
+                stats['retried'] += 1
+                if detail:                                                  # Telegram flood control (429): stop this pass
+                    try:
+                        pause_seconds = max(int(detail), 1)
+                    except (TypeError, ValueError):
+                        pause_seconds = 30
+                    retry_at = now + timedelta(seconds=pause_seconds)
+                    for rest in claimed[position + 1:]:                     # hand the untouched claims back with backoff
+                        TelegramOutbox.objects.filter(
+                            pk=rest.pk, status='sending', locked_until=rest.locked_until,
+                        ).update(status='pending', locked_until=None, next_attempt_at=retry_at)
+                    break
+            sleep(PER_MESSAGE_PAUSE)
+        except Exception as exc:  # noqa: BLE001 - one bad row must never abort the rest of the batch
+            logger.warning('Telegram outbox row %s failed unexpectedly (%s)', row.pk, type(exc).__name__)
+            if row.attempts < MAX_ATTEMPTS:
+                row.attempts += 1
+            if row.attempts >= MAX_ATTEMPTS:
+                _finish(row, 'dead', 'unexpected_error', now=now)
+                stats['dead'] += 1
+            else:
+                _finish(row, 'pending', 'unexpected_error', retry_in=_safe_retry_seconds(None, row.attempts), now=now)
+                stats['retried'] += 1
     return stats
 
 

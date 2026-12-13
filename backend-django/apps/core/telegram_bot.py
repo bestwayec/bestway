@@ -235,6 +235,8 @@ def _handle_writing_image(chat_id, msg, user=None):
 
 
 def handle(update):
+    if not isinstance(update, dict):
+        return
     from . import telegram_state
     if not telegram_state.claim_update(update):
         return  # duplicate delivery / replay of an already accepted update_id
@@ -353,9 +355,10 @@ def handle(update):
         except Exception as error:logging.getLogger(__name__).warning('Telegram callback processing failed: %r',error)
         return
     msg=update.get('message')
-    if not msg:return
-    chat_id=msg['chat']['id']
-    from_user=msg.get('from',{})
+    if not isinstance(msg, dict):return
+    chat_id=(msg.get('chat') or {}).get('id')
+    if chat_id is None:return
+    from_user=msg.get('from') or {}
     try:
         user_pre = menu.ensure_superadmin_user(chat_id, from_user=from_user) if menu.is_superadmin(chat_id=chat_id) else None
         text = (msg.get('text') or '').strip()
@@ -602,16 +605,50 @@ def initialize():
     api.call('deleteWebhook',dict(drop_pending_updates=False));return 'polling'
 
 
+POLL_ERROR_BACKOFF = (2, 4, 8, 16, 30, 60)
+
+
+def _poll_wait_seconds(consecutive_errors: int, retry_after=None) -> float:
+    base = POLL_ERROR_BACKOFF[min(max(consecutive_errors - 1, 0), len(POLL_ERROR_BACKOFF) - 1)]
+    try:
+        hint = int(retry_after) if retry_after is not None else 0
+    except (TypeError, ValueError):
+        hint = 0
+    return max(base, hint)
+
+
 def run(stop,once=False):
-    mode=initialize();offset=0
+    mode=initialize();offset=0;consecutive_errors=0
     if mode!='polling':return
+    logger=logging.getLogger(__name__)
     try:
         while not stop.is_set():
             try:
-                updates=api.call('getUpdates',dict(offset=offset,timeout=30,allowed_updates=['message','callback_query'])) or []
+                updates=api.call('getUpdates',dict(offset=offset,timeout=30,allowed_updates=['message','callback_query']))
+                if updates is None or not isinstance(updates, list):
+                    consecutive_errors += 1
+                    outcome, detail = api.last_call_error()
+                    wait_s = _poll_wait_seconds(consecutive_errors, detail if outcome == 'retry' else None)
+                    logger.warning('Telegram polling failed (attempt=%d, backoff=%ss)', consecutive_errors, wait_s)
+                    if once:
+                        return
+                    stop.wait(wait_s)
+                    continue
+                consecutive_errors = 0
                 for update in updates:
-                    offset=update['update_id']+1;close_old_connections();handle(update)
-            except Exception:
-                logging.getLogger(__name__).warning('Telegram polling failed');stop.wait(3)
+                    if isinstance(update, dict) and isinstance(update.get('update_id'), int):
+                        offset = max(offset, update['update_id'] + 1)
+                    try:
+                        close_old_connections()
+                        handle(update)
+                    except Exception as exc:
+                        logger.warning('Telegram update dispatch failed (%s)', type(exc).__name__)
+            except Exception as exc:
+                consecutive_errors += 1
+                wait_s = _poll_wait_seconds(consecutive_errors)
+                logger.warning('Telegram polling loop error (%s, backoff=%ss)', type(exc).__name__, wait_s)
+                if once:
+                    return
+                stop.wait(wait_s)
             if once:return
     finally:close_old_connections()
