@@ -2,8 +2,8 @@
 
 > Everything about creating tests, taking exams, grading, mock exams, audio,
 > certificates, anti-cheat, and the desktop runner. Base API URL is `/v1`
-> (`backend/src/main.ts:36`), so e.g. controller prefix `tests` =
-> `http://localhost:3001/v1/tests/*`.
+> (`backend-django/config/urls.py` + `backend-django/apps/core/urls.py`), so e.g.
+> `tests` = `http://localhost:3001/v1/tests/*`.
 
 Two parallel systems exist — do not mix them up:
 
@@ -14,9 +14,11 @@ Two parallel systems exist — do not mix them up:
 
 ---
 
-## 1. Data model (Prisma)
+## 1. Data model (Django ORM)
 
-### 1.1 Test enums — `backend/prisma/schema.prisma:40-63`
+All models live in `backend-django/apps/core/models.py` and are managed via pure-Django migrations (`backend-django/apps/core/migrations/`).
+
+### 1.1 Test enums — `backend-django/apps/core/models.py`
 
 | Enum | Values |
 |---|---|
@@ -26,36 +28,36 @@ Two parallel systems exist — do not mix them up:
 | `AttemptStatus` | `in_progress`, `grading`, `completed` |
 
 Manual (teacher-graded) sections: `writing`, `speaking`
-(`backend/src/tests/tests.service.ts:13`). `listening`/`reading` are auto-graded.
+(`backend-django/apps/core/legacy_tests.py`). `listening`/`reading` are auto-graded.
 
 ### 1.2 Test models
 
-**`Test`** (`schema.prisma:289-302`): `id`, `type`, `title`,
+**`Test`** (`models.py`): `id`, `type`, `title`,
 `level?` (`B2`, `Academic`), `isDemo=false` (guest-visible),
 `isActive=true` (students only see active), `durationMinutes?`,
 `sectionQuestionCounts?` (e.g. `{"listening":10}` — random-pick counts),
 relations `questions[]`, `attempts[]`.
 
-**`Question`** (`schema.prisma:304-325`): `id`, `testId` (cascade delete),
+**`Question`** (`models.py`): `id`, `testId` (cascade delete),
 `section`, `type`, `prompt`, `options?` (`string[]` for `multiple_choice`),
 `correctAnswer?` (auto-graded; `|`-separated alternatives),
 `maxScore=1`, `audioUrl?` (storage key, e.g. `tests/<uuid>.mp3`),
 `passageText?` (long reading text), `instructions?` (e.g. `Listen and answer…`).
 
-**`TestAttempt`** (`schema.prisma:327-347`): `id`, `studentId`, `testId`,
+**`TestAttempt`** (`models.py`): `id`, `studentId`, `testId`,
 `status=in_progress`, `questionOrder` (`string[]` — this attempt's shuffled order),
 `autoScore?`, `manualScore?`, `totalScore?`, `antiCheatCount=0`,
 `startedAt`, `finishedAt?`.
 
-**`Answer`** (`schema.prisma:360-375`): `id`, `attemptId` + `questionId`
+**`Answer`** (`models.py`): `id`, `attemptId` + `questionId`
 (cascade, unique together — one row per question per attempt),
 `answer` (raw text; MC stores the chosen option string), `score?`,
 `isGraded=false`, `gradedById?`, `comment?`.
 
-**`AntiCheatEvent`** (`schema.prisma:349-358`): `id`, `attemptId` (cascade),
+**`AntiCheatEvent`** (`models.py`): `id`, `attemptId` (cascade),
 `event` (e.g. `tab_switch`), `createdAt`.
 
-### 1.3 Mock enums — `schema.prisma:522-565`
+### 1.3 Mock enums — `backend-django/apps/core/models.py`
 
 | Enum | Values |
 |---|---|
@@ -67,32 +69,32 @@ relations `questions[]`, `attempts[]`.
 
 ### 1.4 Mock models
 
-**`MockExam`** (`schema.prisma:568-588`): `type`, `title`, `description?`,
+**`MockExam`** (`models.py`): `type`, `title`, `description?`,
 `level?`, `isPublished=false`, `isDemo=false`, `price=0` (0 = free),
 `isFreeForApproved=true`, `createdById?`. Relations: `sections[]`,
 `attempts[]`, `purchases[]`.
 
-**`MockPurchase`** (`schema.prisma:591-607`): `userId` + `examId` (unique),
+**`MockPurchase`** (`models.py`): `userId` + `examId` (unique),
 `status=pending_confirmation` (`pending_confirmation` → `purchased`),
 `method=manual` (cash, like videos), `amount`, `confirmedById?`.
 
-**`MockSection`** (`schema.prisma:610-624`): one row per skill per exam
+**`MockSection`** (`models.py`): one row per skill per exam
 (unique `[examId,skill]`), `title?`, `sortOrder`, `durationMinutes?`
 (reading/writing ≈ R60/W60; listening stores it only as legacy reference —
 timing is audio-derived, see §4.4), `instructions?`.
 
-**`MockQuestionGroup`** (`schema.prisma:628-647`): a block sharing material —
+**`MockQuestionGroup`** (`models.py`): a block sharing material —
 e.g. *Questions 1–5: Complete the notes*. `title?`, `instructions?`,
 `passageText?`, `audioKey?`, `imageKey?` (maps/diagrams), `partNumber?`
 (Listening 1–4), `audioPlayLimit=1`, `audioDurationSec?`.
 
-**`MockQuestion`** (`schema.prisma:649-667`): `groupId` (cascade), `number`
+**`MockQuestion`** (`models.py`): `groupId` (cascade), `number`
 (1–40 in exam), `sortOrder`, `type`, `prompt`, `options?`, `correctAnswers?`
 (`string[]`), `points=1` (IELTS writing/speaking forced to 9 = band),
 `wordLimit?` (*NO MORE THAN X WORDS*), `acceptedVariants?`
 (e.g. `colour/color`).
 
-**`MockAttempt`** (`schema.prisma:669-701`): `examId`, `studentId`,
+**`MockAttempt`** (`models.py`): `examId`, `studentId`,
 `status`, `startedAt`, `submittedAt?`, `finishedAt?`,
 `rawScores?` (`{listening:{score:32,max:40}}`), `sectionBands?`
 (`{listening:7}`), `overallBand?` (0–9), `cefrLevel?` (A1–C1),
@@ -102,21 +104,23 @@ e.g. *Questions 1–5: Complete the notes*. `title?`, `instructions?`,
 `audioPlays?` (`{groupId:count}` — once-only audio),
 `submittedSections?`.
 
-**`MockAnswer`** (`schema.prisma:703-722`): `attemptId` + `questionId`
+**`MockAnswer`** (`models.py`): `attemptId` + `questionId`
 (unique), `response` (text), `audioKey?` (speaking upload), `isCorrect?`,
 `score?`, `isGraded=false`, `gradedById?`, `feedback?`,
 `rubricScores?` (writing `{TA,CC,LR,GRA}` / speaking
 `{fluency,lexical,grammar,pronunciation}`, 0–9).
 
-**`MockCheatEvent`** (`schema.prisma:724-733`): `attemptId` (cascade),
+**`MockCheatEvent`** (`models.py`): `attemptId` (cascade),
 `event`, `createdAt`.
 
 ---
 
 ## 2. Tests backend API (`/v1/tests/*`)
 
-Controller: `backend/src/tests/tests.controller.ts:41`. DTOs:
-`backend/src/tests/dto/tests.dto.ts`.
+Views & services: `backend-django/apps/core/legacy_test_views.py`,
+`backend-django/apps/core/legacy_authoring_views.py`,
+`backend-django/apps/core/legacy_tests.py`,
+`backend-django/apps/core/legacy_authoring.py`.
 
 | # | Method + Path | Who | Body / Query |
 |---|---|---|---|
@@ -143,43 +147,42 @@ Controller: `backend/src/tests/tests.controller.ts:41`. DTOs:
 | 21 | `POST /tests/:id/questions` | admin, super_admin | `CreateQuestionDto` (see §3) |
 
 > Route order matters: `attempts/…`, `questions/…`, `demo/…` are declared
-> before `:id` so they aren't shadowed (`tests.controller.ts:39`).
+> before `<id>` in `backend-django/apps/core/urls.py` so they aren't shadowed.
 
 ### 2.1 Attempt lifecycle
 
-**Start** (`POST :id/start`, `tests.service.ts:435-496`):
+**Start** (`POST :id/start`, `legacy_tests.py`):
 must have student profile (`403 NOT_A_STUDENT`), test active, else resume
 existing `in_progress` (`resumed:true` + `savedAnswers`); otherwise random
-per-section select + Fisher-Yates shuffle (`crypto.randomInt`), honoring
-`sectionQuestionCounts`; empty pool → `400 TEST_EMPTY`. Response
-`{attemptId, resumed, durationMinutes, startedAt, questions}` — questions are
-sanitized (no `correctAnswer`; audio as endpoint URL).
+per-section select + shuffle, honoring `sectionQuestionCounts`; empty pool →
+`400 TEST_EMPTY`. Response `{attemptId, resumed, durationMinutes, startedAt, questions}` —
+questions are sanitized (no `correctAnswer`; audio as endpoint URL).
 
-**Answer** (`tests.service.ts:499-515`): owner-only, must be `in_progress`
+**Answer** (`legacy_tests.py`): owner-only, must be `in_progress`
 (`ATTEMPT_FINISHED`), deadline enforced (`TEST_TIME_UP`), question must be in
 `questionOrder` (`QUESTION_NOT_IN_ATTEMPT`); upsert on
 `[attemptId,questionId]`.
 
-**Submit** (`grading.service.ts:41-105`): auto-scores listening/reading
+**Submit** (`legacy_tests.py`): auto-scores listening/reading
 (`maxScore` or 0 each); any non-empty writing/speaking answer flips status to
 `grading`, else `completed`; `completed` notifies student + parents,
 `grading` notifies the group teacher.
 
-**Grade** (`grading.service.ts:111-159`): submitted only, teacher scoped to own
+**Grade** (`legacy_tests.py`): submitted only, teacher scoped to own
 group, manual sections only (`NOT_MANUAL_QUESTION`), `score ≤ maxScore`;
 when all manual answers graded → `completed` with
 `totalScore = autoScore + manualScore`, notifications sent.
 
 ### 2.2 Auto-grading rule (tests)
 
-```ts
-normalize = lower + trim + collapse spaces
-correct if correctAnswer.split('|').some(v => normalize(v) === normalize(answer))
-// empty answer is never correct; all-or-nothing per question
+```python
+# normalize = lower + trim + collapse spaces
+# correct if any(normalize(v) == normalize(answer) for v in correctAnswer.split('|'))
+# empty answer is never correct; all-or-nothing per question
 ```
 
-`correctAnswer` example: `1987|nineteen eighty seven`. Used identically in
-`grading.service.ts:25-34` and demo scoring `tests.service.ts:560-569`.
+`correctAnswer` example: `1987|nineteen eighty seven`. Used identically for
+submitted attempts and demo scoring in `backend-django/apps/core/legacy_tests.py`.
 
 ### 2.3 Audio
 
@@ -189,22 +192,22 @@ Upload `POST questions/:id/audio` stores `STORAGE_DIR/tests/<uuid>.<ext>`
 
 ### 2.4 Certificates
 
-`GET attempts/:attemptId/certificate` (completed only) → pdfkit A4 PDF:
+`GET attempts/:attemptId/certificate` (completed only) → A4 PDF:
 center name, `NATIJA SERTIFIKATI`, student, per-section table, total, date,
-certificate ID = attemptId (`certificate.service.ts`, `grading.service.ts:320-352`).
+certificate ID = attemptId (`backend-django/apps/core/legacy_test_certificate.py`).
 
 ### 2.5 Anti-cheat
 
 `POST attempts/:attemptId/flag-cheat {event:"tab_switch"}` — student role,
 30/min throttle, capped at 50 events per attempt (warn-only),
 `antiCheatCount` incremented and shown in every attempt summary; full event
-list is staff-only (`tests.service.ts:518-530`).
+list is staff-only (`legacy_tests.py`).
 
 ---
 
 ## 3. Adding test questions (fields & rules)
 
-`CreateQuestionDto` (`dto/tests.dto.ts:98-144`):
+Payload fields validated in `backend-django/apps/core/legacy_authoring.py`:
 
 | Field | Rule |
 |---|---|
@@ -225,11 +228,12 @@ writing/speaking = manual.
 
 ## 4. Mock backend API (`/v1/mock/*`)
 
-Controller `backend/src/mock/mock.controller.ts:56` (44 routes). Services:
-`mock-attempt`, `mock-grading`, `mock-authoring`, `mock-access`,
-`mock-certificate` + pure helpers `mock-answer.ts` (matching),
-`mock-scoring.ts` (bands/CEFR), `mock-shape.ts` (sanitizing),
-`mock-parse.ts` (paste import), `mock-storage.ts` (media).
+Views & services in `backend-django/apps/core/`:
+`mock_attempt_views.py`, `mock_support_views.py`, `exam_builder_views.py`,
+`mock_attempts.py`, `mock_grading.py`, `mock_authoring.py`, `mock_catalog.py`,
+`mock_certificate.py`, `mock_scoring.py` (matching + bands/CEFR),
+`mock_rules.py` / `exam_timing.py` (timing & sanitizing),
+`mock_parse.py` (paste import), `mock_media.py` (media).
 
 ### 4.1 Exams & authoring
 
@@ -286,8 +290,7 @@ matching, matching_headings`) need ≥2 options; auto-skill questions need
 ### 4.4 Modes & flows
 
 * `practice` (default): no deadline, unlimited audio replays, native audio controls.
-* `timed`: skill-specific deadlines (IELTS rules, `computeSkillTiming` in
-  `mock-shape.ts`): **listening** = Σ `audioDurationSec` + 120s review
+* `timed`: skill-specific deadlines (IELTS rules in `exam_timing.py` / `mock_deadline.py`): **listening** = Σ `audioDurationSec` + 120s review
   (no audio → 30min fallback; `durationMinutes` never used);
   **reading/writing** = `durationMinutes` (missing → 60min default), strict
   countdown; **speaking** = no deadline at all (`deadlineAt` stays null —
@@ -305,12 +308,12 @@ matching, matching_headings`) need ≥2 options; auto-skill questions need
 * Matching is Unicode-aware: case/punctuation-insensitive, hyphens kept,
   articles optional, number↔word (`3↔three`), `acceptedVariants`,
   strict `wordLimit`, exact-set match for `multi_select`
-  (`mock-answer.ts`).
+  (`mock_scoring.py`).
 * Raw `/40` → band via IELTS tables (Listening ≈ Academic Reading; General
-  Reading separate table), 0.5 rounding (`mock-scoring.ts`). Zero raw with at
+  Reading separate table), 0.5 rounding (`mock_scoring.py`). Zero raw with at
   least one non-blank answer maps to the table's zero row (standard tables:
   band 2); a section with no answers at all maps to band 0 (`attempted` flag
-  in `bandFromRaw`, counted in `mock-grading.service.ts`) — so "attempted,
+  in `band_from_raw`, counted in `mock_grading.py`) — so "attempted,
   scored 0" is distinguishable from "did not attempt".
 * `overallBand` = mean of 4 skills (full_test always divides by 4);
   Writing = `(Task1 + 2×Task2)/3`; multilevel has no bands —
@@ -338,10 +341,8 @@ matching, matching_headings`) need ≥2 options; auto-skill questions need
 | Keys visibility | staff-only, always | students see keys after `completed` |
 | Extras | — | force-submit/extend/reopen, flows, purchases, replay limits, annotations |
 
-> `backend/api-contract.md` §A.7b endi kod bilan sinxron (authoring rollari,
-> clone/readiness/preview, purchase confirm/reject, force-submit/extend/reopen,
-> band nol-qatori, audio-based duration) — farq topsangiz shu faylni yangilang,
-> kod manba hisoblanadi.
+> `backend-django/apps/core/` kodlari asosiy manba hisoblanadi — endpoint yoki
+> grading qoidalarida farq topsangiz shu hujjatni yangilang.
 
 ---
 

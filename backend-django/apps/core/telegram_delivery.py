@@ -3,21 +3,59 @@ import json
 import logging
 import os
 from pathlib import Path
+import threading
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+_THREAD_STATE = threading.local()
+
+
+def _parse_retry_after(body, default: int = 30) -> int:
+    params = body.get('parameters') if isinstance(body, dict) else None
+    raw = params.get('retry_after') if isinstance(params, dict) else None
+    try:
+        parsed = int(raw)
+        return parsed if parsed > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _classify_api_error(status_code: int | None, body: dict | None = None) -> tuple[str, int | str | None]:
+    if status_code == 429:
+        return 'retry', _parse_retry_after(body or {}, 30)
+    if status_code in (400, 401, 403, 404):
+        return 'permanent', f'http_{status_code}'
+    return 'retry', None
+
+
+def last_call_error() -> tuple[str | None, int | str | None]:
+    """Last classified error from `call()` on this thread: (outcome, detail) or (None, None)."""
+    return getattr(_THREAD_STATE, 'last_error', (None, None))
+
 
 def call(method, payload=None):
+    _THREAD_STATE.last_error = (None, None)
     token=os.environ.get('TELEGRAM_BOT_TOKEN','')
-    if not token:return None
+    if not token:
+        _THREAD_STATE.last_error = ('permanent', 'not_configured')
+        return None
     try:
         request=Request(f'https://api.telegram.org/bot{token}/{method}',data=json.dumps(payload or {}).encode(),headers={'Content-Type':'application/json'},method='POST')
         with urlopen(request,timeout=40) as response: data=json.loads(response.read())
         if data.get('ok'):return data.get('result')
-    except Exception:
+        _THREAD_STATE.last_error = _classify_api_error(data.get('error_code'), data)
+        logging.getLogger(__name__).warning('Telegram API returned ok=false for %s (code=%s)', method, data.get('error_code'))
+    except HTTPError as error:
+        try: body = json.loads(error.read() or b'{}')
+        except Exception: body = {}
+        _THREAD_STATE.last_error = _classify_api_error(error.code, body)
         # Never log token-bearing URLs or private notification content.
-        logging.getLogger(__name__).warning('Telegram delivery failed for %s',method)
+        logging.getLogger(__name__).warning('Telegram delivery failed for %s (http_%s)', method, error.code)
+    except Exception as exc:
+        _THREAD_STATE.last_error = ('retry', None)
+        # Never log token-bearing URLs or private notification content.
+        logging.getLogger(__name__).warning('Telegram delivery failed for %s (%s)', method, type(exc).__name__)
     return None
 
 
@@ -122,15 +160,17 @@ def send_detailed(chat_id,text,reply_markup=None):
     try:
         request=Request(f'https://api.telegram.org/bot{token}/sendMessage',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'},method='POST')
         with urlopen(request,timeout=20) as response: data=json.loads(response.read())
-        return ('sent',None) if data.get('ok') else ('retry',60)
+        if data.get('ok'):
+            return 'sent', None
+        return _classify_api_error(data.get('error_code'), data)
     except HTTPError as error:
         try:body=json.loads(error.read() or b'{}')
         except Exception:body={}
-        if error.code==429:return 'retry',int((body.get('parameters') or {}).get('retry_after') or 30)
-        if error.code in (400,403,404):return 'permanent',f'http_{error.code}'
-        return 'retry',None
-    except Exception:
-        logging.getLogger(__name__).warning('Telegram delivery failed for sendMessage')
+        outcome, detail = _classify_api_error(error.code, body)
+        logging.getLogger(__name__).warning('Telegram sendMessage failed (http_%s -> %s)', error.code, outcome)
+        return outcome, detail
+    except Exception as exc:
+        logging.getLogger(__name__).warning('Telegram delivery failed for sendMessage (%s)', type(exc).__name__)
         return 'retry',None
 
 
