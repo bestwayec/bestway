@@ -95,6 +95,7 @@ def vocabulary_sets_view(request):
 
         group_id = request.query_params.get("group_id") or request.query_params.get("groupId")
         level = request.query_params.get("level")
+        exam_track = (request.query_params.get("examTrack") or request.query_params.get("track") or "").strip().lower()
 
         if group_id:
             qs = qs.filter(group_id=group_id)
@@ -103,6 +104,8 @@ def vocabulary_sets_view(request):
             qs = qs.filter(created_by_id=request.user.id)
         if level:
             qs = qs.filter(level=level)
+        if exam_track and exam_track != "all":
+            qs = qs.filter(Q(exam_track=exam_track) | Q(level__iexact=exam_track))
 
         # For students: include their last attempt and best score
         user_id = request.user.id
@@ -119,6 +122,7 @@ def vocabulary_sets_view(request):
                 "title": s.title,
                 "description": s.description,
                 "level": s.level,
+                "examTrack": s.exam_track,
                 "groupId": s.group_id,
                 "groupName": s.group.name if s.group else None,
                 "createdById": s.created_by_id,
@@ -126,6 +130,7 @@ def vocabulary_sets_view(request):
                 "canEdit": can_manage_set(request.user, s),
                 "wordCount": s.words.filter(is_archived=False).count(),
                 "createdAt": s.created_at.isoformat(),
+                "userBestPercentage": round(att.percentage, 1) if att else None,
                 "myAttempt": {
                     "score": att.score,
                     "totalWords": att.total_words,
@@ -142,6 +147,7 @@ def vocabulary_sets_view(request):
     title = payload.get("title", "")
     description = payload.get("description", "")
     level = payload.get("level", "B1")
+    exam_track = payload.get("examTrack") or payload.get("exam_track")
     group_id = payload.get("groupId") or payload.get("group_id")
     is_public = payload.get("isPublic", True)
     if not isinstance(is_public, bool):
@@ -168,11 +174,13 @@ def vocabulary_sets_view(request):
         group_id=group_id,
         description=description,
         is_public=is_public,
+        exam_track=exam_track,
     )
     return success({
         "id": vocab_set.id,
         "title": vocab_set.title,
         "level": vocab_set.level,
+        "examTrack": getattr(vocab_set, "exam_track", "general"),
         "wordCount": vocab_set.words.count(),
         "createdAt": vocab_set.created_at.isoformat(),
     }, status=201)
@@ -198,7 +206,7 @@ def vocabulary_set_detail_view(request, set_id):
         from .domain_contracts import payload
 
         editable = managed_set(request, set_id)
-        fields = payload(request, {"title", "description", "level", "isPublic", "revision", "words"})
+        fields = payload(request, {"title", "description", "level", "examTrack", "isPublic", "revision", "words"})
         updated = vocabulary_collections.edit_collection(editable, fields)
         view = vocabulary_collections.snapshot(updated)
         return success({"id": updated.id, **view, "description": updated.description, "isPublic": updated.is_public})
@@ -236,6 +244,7 @@ def vocabulary_set_detail_view(request, set_id):
         "canEdit": can_manage_set(request.user, vocab_set),
         "description": vocab_set.description,
         "level": vocab_set.level,
+        "examTrack": getattr(vocab_set, "exam_track", "general"),
         "groupId": vocab_set.group_id,
         "groupName": vocab_set.group.name if vocab_set.group else None,
         "words": words,
@@ -402,6 +411,20 @@ def srs_stats_view(request):
         for r in weak_records[:50]
     ]
 
+    personal_set_id = None
+    try:
+        personal_set_id = (
+            VocabularySet.objects.filter(
+                created_by_id=request.user.id,
+                title="Shaxsiy Lug'at Banki (Personal)",
+                is_public=False,
+            )
+            .values_list("id", flat=True)
+            .first()
+        )
+    except Exception:
+        personal_set_id = None
+
     return success({
         "totalWeakWords": total_unmastered,
         "totalDueWords": sum(
@@ -409,6 +432,8 @@ def srs_stats_view(request):
             for r in weak_records
         ),
         "totalMasteredWords": total_mastered,
+        "personalSetId": personal_set_id,
+        "canPlayRunner": len(weak_records) > 0,
         "weakWords": words,
     })
 
@@ -451,9 +476,72 @@ def add_user_word_view(request):
     data = request.data or {}
     english = (data.get("english") or data.get("word") or "").strip()
     uzbek = (data.get("uzbek") or "").strip()
+    context_sentence = (data.get("contextSentence") or data.get("context_sentence") or "").strip()
     if not english:
         raise ContractAPIException("WORD_REQUIRED", "Inglizcha so'z kiritilmadi", 400)
 
     from apps.core.vocabulary_service import add_word_to_user_srs
-    result = add_word_to_user_srs(user.id, english=english, uzbek=uzbek)
+    result = add_word_to_user_srs(user.id, english=english, uzbek=uzbek, context_sentence=context_sentence)
     return success(result, status=201)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@transaction.atomic
+def assign_vocabulary_to_groups_view(request):
+    """Assign a Vocabulary Set to one or more teacher-owned active groups with activity mode."""
+    actor = require_authenticated(request)
+    require_role(request, "teacher", "admin", "super_admin")
+
+    from . import teacher_workspace as tw
+    from .models import VocabularyActivityMode
+
+    data = request.data if isinstance(request.data, dict) else {}
+    set_id = data.get("vocabularySetId") or data.get("setId")
+    group_ids = data.get("groupIds") or []
+    if not isinstance(set_id, str) or not set_id.strip():
+        raise ContractAPIException("VALIDATION_ERROR", "Lug'at to'plamini tanlang", 400)
+    if not isinstance(group_ids, list) or not group_ids or len(group_ids) > 50:
+        raise ContractAPIException("VALIDATION_ERROR", "Kamida bitta guruh tanlang", 400)
+    unique_group_ids: list[str] = []
+    for gid in group_ids:
+        if not isinstance(gid, str) or not gid.strip():
+            raise ContractAPIException("VALIDATION_ERROR", "Guruh identifikatori yaroqsiz", 400)
+        if gid not in unique_group_ids:
+            unique_group_ids.append(gid)
+
+    activity = (data.get("activityMode") or data.get("vocabularyActivity") or VocabularyActivityMode.ANY).strip().lower()
+    if activity not in VocabularyActivityMode.values:
+        raise ContractAPIException("VALIDATION_ERROR", "Faoliyat turi yaroqsiz (runner, quiz, srs, any)", 400)
+
+    deadline = data.get("deadline")
+    if not deadline:
+        deadline = (timezone.now() + timezone.timedelta(days=3)).isoformat()
+
+    min_pass = data.get("minPassPercent", 70)
+    if isinstance(min_pass, bool) or not isinstance(min_pass, int) or not 0 <= min_pass <= 100:
+        raise ContractAPIException("VALIDATION_ERROR", "O'tish bali 0–100 oralig'ida bo'lsin", 400)
+
+    # Validate set access up-front
+    managed_set(request, set_id)
+
+    created_assignments = []
+    for gid in unique_group_ids:
+        payload_for_group = {
+            "type": "vocabulary",
+            "vocabularySetId": set_id,
+            "vocabularyActivity": activity,
+            "deadline": deadline,
+            "minPassPercent": min_pass,
+        }
+        if data.get("title"):
+            payload_for_group["title"] = data["title"]
+        if data.get("vocabularyMode"):
+            payload_for_group["vocabularyMode"] = data["vocabularyMode"]
+        created_assignments.append(tw.assign_homework(actor, gid, payload_for_group))
+
+    return success({
+        "assignments": created_assignments,
+        "count": len(created_assignments),
+        "activityMode": activity,
+    }, status=201)

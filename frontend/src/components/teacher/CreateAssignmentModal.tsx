@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { BookOpen, Target } from "lucide-react";
+import { BookA, BookOpen, Target } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -56,14 +56,26 @@ interface CreateAssignmentModalProps {
   onCreated: () => void;
 }
 
+interface VocabSetChoice {
+  id: string;
+  title: string;
+  level?: string;
+  wordCount?: number;
+}
+
+type VocabActivityChoice = "runner" | "quiz" | "srs" | "any";
+
 export function CreateAssignmentModal({ open, onOpenChange, cohortId, cohortName, onCreated }: CreateAssignmentModalProps) {
   const t = useTranslations("teacherWorkspace");
   const tc = useTranslations("common");
-  const [type, setType] = React.useState<"lesson" | "exam">("lesson");
+  const [type, setType] = React.useState<"lesson" | "exam" | "vocabulary">("lesson");
   const [title, setTitle] = React.useState("");
   const [titleError, setTitleError] = React.useState<string | undefined>();
   const [selectedLessonOrder, setSelectedLessonOrder] = React.useState<number>(1);
   const [selectedExamId, setSelectedExamId] = React.useState(ASSIGNABLE_EXAMS[0].id);
+  const [vocabSets, setVocabSets] = React.useState<VocabSetChoice[]>([]);
+  const [selectedVocabSetId, setSelectedVocabSetId] = React.useState("");
+  const [vocabActivity, setVocabActivity] = React.useState<VocabActivityChoice>("runner");
   const [deadline, setDeadline] = React.useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 3);
@@ -73,20 +85,48 @@ export function CreateAssignmentModal({ open, onOpenChange, cohortId, cohortName
   const [minPassPercent, setMinPassPercent] = React.useState(80);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
-  // A default title for the chosen lesson or exam; the teacher can change it.
+  React.useEffect(() => {
+    if (!open || type !== "vocabulary" || vocabSets.length > 0) return;
+    let active = true;
+    apiClient
+      .get<VocabSetChoice[]>("/v1/vocabulary/sets?owned=true")
+      .then((res) => {
+        if (!active || !Array.isArray(res)) return;
+        const valid = res.filter((s) => s && s.id && (s.wordCount == null || s.wordCount > 0));
+        setVocabSets(valid);
+        if (valid.length > 0 && !selectedVocabSetId) {
+          setSelectedVocabSetId(valid[0].id);
+        }
+      })
+      .catch(() => {
+        /* ignore */
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, type, vocabSets.length, selectedVocabSetId]);
+
+  // A default title for the chosen lesson, exam, or vocabulary set; the teacher can change it.
   React.useEffect(() => {
     if (type === "lesson") {
       const lesson = GRAMMAR_29_LESSONS.find((l) => l.order === selectedLessonOrder);
       if (lesson) setTitle(t("lessonTaskTitle", { n: lesson.order, title: lesson.title }));
-    } else {
+    } else if (type === "exam") {
       setTitle(ASSIGNABLE_EXAMS.find((e) => e.id === selectedExamId)?.title ?? "");
+    } else {
+      const vset = vocabSets.find((v) => v.id === selectedVocabSetId);
+      if (vset) setTitle(vset.title);
     }
-  }, [type, selectedLessonOrder, selectedExamId, t]);
+  }, [type, selectedLessonOrder, selectedExamId, selectedVocabSetId, vocabSets, t]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim()) {
       setTitleError(t("assignmentTitleRequired"));
+      return;
+    }
+    if (type === "vocabulary" && !selectedVocabSetId) {
+      setTitleError(t("noVocabSets"));
       return;
     }
     setTitleError(undefined);
@@ -99,7 +139,11 @@ export function CreateAssignmentModal({ open, onOpenChange, cohortId, cohortName
         min_pass_percent: minPassPercent,
       };
       if (type === "lesson") payload.lesson_id = `lesson-grammar-${selectedLessonOrder}`;
-      else payload.exam_id = selectedExamId;
+      else if (type === "exam") payload.exam_id = selectedExamId;
+      else {
+        payload.vocabulary_set_id = selectedVocabSetId;
+        payload.vocabulary_activity = vocabActivity;
+      }
       await apiClient.post("/teacher/assignments", payload);
       toast.success(t("assignmentCreated"));
       onCreated();
@@ -112,10 +156,11 @@ export function CreateAssignmentModal({ open, onOpenChange, cohortId, cohortName
   }
 
   const select = "h-11 w-full rounded-control border border-input-border bg-surface px-3 text-base text-fg sm:text-sm focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/25";
-  const typeButton = (value: "lesson" | "exam", Icon: typeof BookOpen, label: string) => (
+  const typeButton = (value: "lesson" | "exam" | "vocabulary", Icon: typeof BookOpen, label: string) => (
     <button
       type="button"
       aria-pressed={type === value}
+      data-testid={`assign-type-${value}`}
       onClick={() => setType(value)}
       className={cn(
         "flex min-h-10 items-center justify-center gap-2 rounded-field text-sm font-semibold transition-colors duration-fast",
@@ -136,9 +181,10 @@ export function CreateAssignmentModal({ open, onOpenChange, cohortId, cohortName
             <DialogDescription>{t("forGroup", { name: cohortName })}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 px-5 py-2">
-            <div className="grid grid-cols-2 gap-1 rounded-control border border-border bg-bg-subtle p-1" role="group" aria-label={t("assignmentType")}>
+            <div className="grid grid-cols-3 gap-1 rounded-control border border-border bg-bg-subtle p-1" role="group" aria-label={t("assignmentType")}>
               {typeButton("lesson", BookOpen, t("typeLesson"))}
               {typeButton("exam", Target, t("typeExam"))}
+              {typeButton("vocabulary", BookA, t("typeVocabulary"))}
             </div>
 
             {type === "lesson" ? (
@@ -149,12 +195,48 @@ export function CreateAssignmentModal({ open, onOpenChange, cohortId, cohortName
                   ))}
                 </select>
               </Field>
-            ) : (
+            ) : type === "exam" ? (
               <Field label={t("chooseExam")} htmlFor="assignment-exam">
                 <select id="assignment-exam" value={selectedExamId} onChange={(e) => setSelectedExamId(e.target.value)} className={select}>
                   {ASSIGNABLE_EXAMS.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}
                 </select>
               </Field>
+            ) : (
+              <div className="space-y-3">
+                <Field label={t("chooseVocabSet")} htmlFor="assignment-vocab-set">
+                  {vocabSets.length === 0 ? (
+                    <p className="text-xs text-fg-muted">{t("noVocabSets")}</p>
+                  ) : (
+                    <select
+                      id="assignment-vocab-set"
+                      data-testid="assignment-vocab-set"
+                      value={selectedVocabSetId}
+                      onChange={(e) => setSelectedVocabSetId(e.target.value)}
+                      className={select}
+                    >
+                      {vocabSets.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.title}{v.wordCount ? ` (${v.wordCount})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </Field>
+                <Field label={t("chooseActivityMode")} htmlFor="assignment-vocab-activity">
+                  <select
+                    id="assignment-vocab-activity"
+                    data-testid="assignment-vocab-activity"
+                    value={vocabActivity}
+                    onChange={(e) => setVocabActivity(e.target.value as VocabActivityChoice)}
+                    className={select}
+                  >
+                    <option value="runner">{t("activityRunner")}</option>
+                    <option value="quiz">{t("activityQuiz")}</option>
+                    <option value="srs">{t("activitySrs")}</option>
+                    <option value="any">{t("activityAny")}</option>
+                  </select>
+                </Field>
+              </div>
             )}
 
             <Field label={t("assignmentTitle")} htmlFor="assignment-title" error={titleError}>

@@ -21,6 +21,8 @@ const FILES = [
   "src/components/mock/mock-result-view.tsx",
   "src/components/vocabulary/VocabularyQuizRunner.tsx",
   "src/components/vocabulary/VocabularyCatalogView.tsx",
+  "src/components/vocabulary/runner/VocabRunnerGame.tsx",
+  "src/components/teacher/VocabularyGroupReport.tsx",
   "src/app/[locale]/(app)/vocabulary/[id]/page.tsx",
   "src/app/[locale]/(app)/vocabulary/srs/page.tsx",
   "src/components/mock/submit-confirm-modal.tsx",

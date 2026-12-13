@@ -15,7 +15,25 @@ class VocabularyLevel(models.TextChoices):
     B1 = "B1", "B1"
     B2 = "B2", "B2"
     C1 = "C1", "C1"
+    C2 = "C2", "C2"
+    ACADEMIC = "ACADEMIC", "Academic"
     IELTS = "IELTS", "IELTS"
+    MULTILEVEL = "MULTILEVEL", "Multilevel"
+    SAT = "SAT", "SAT"
+
+
+class VocabularyExamTrack(models.TextChoices):
+    GENERAL = "general", "General"
+    IELTS = "ielts", "IELTS"
+    MULTILEVEL = "multilevel", "Multilevel"
+    SAT = "sat", "Digital SAT"
+
+
+class VocabularyActivityMode(models.TextChoices):
+    ANY = "any", "Any Mode"
+    QUIZ = "quiz", "Vocabulary Quiz"
+    RUNNER = "runner", "Subway Vocab Runner"
+    SRS = "srs", "Flashcards / SRS"
 
 
 class QuizMode(models.TextChoices):
@@ -53,6 +71,12 @@ class VocabularySet(models.Model):
         max_length=20,
         choices=VocabularyLevel.choices,
         default=VocabularyLevel.B1,
+    )
+    exam_track = models.CharField(
+        max_length=20,
+        choices=VocabularyExamTrack.choices,
+        default=VocabularyExamTrack.GENERAL,
+        db_index=True,
     )
     is_public = models.BooleanField(default=True)
     revision = models.PositiveIntegerField(default=1)
@@ -530,6 +554,12 @@ class HomeworkAssignment(models.Model):
     vocabulary_revision = models.JSONField(null=True, blank=True)
     # Question type the teacher chose for vocabulary homework (None = the learner picks).
     vocabulary_mode = models.CharField(max_length=20, choices=QuizMode.choices, null=True, blank=True)
+    # Activity format the teacher chose for vocabulary homework (runner / quiz / srs / any).
+    vocabulary_activity = models.CharField(
+        max_length=20,
+        choices=VocabularyActivityMode.choices,
+        default=VocabularyActivityMode.ANY,
+    )
     participant_ids = models.JSONField(null=True, blank=True)
     deadline = models.DateTimeField()
     # Exam timing policy (BESTWAY 5.1). "individual": each student receives the exam's own
@@ -1481,4 +1511,55 @@ class ProctorEvent(models.Model):
             models.Index(fields=["attempt", "created_at"], name="proctor_event_attempt_idx"),
             models.Index(fields=["severity", "-created_at"], name="proctor_event_severity_idx"),
         ]
+
+
+class RunnerGameSession(models.Model):
+    """Persisted Subway Vocab Runner run linked to a vocabulary set, assignment, or exam track."""
+
+    id = models.CharField(primary_key=True, max_length=255, default=uuid4_str)
+    student = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        db_constraint=False,
+        related_name="runner_sessions",
+    )
+    vocabulary_set = models.ForeignKey(
+        VocabularySet,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="runner_sessions",
+    )
+    assignment = models.ForeignKey(
+        HomeworkAssignment,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="runner_sessions",
+    )
+    source_mode = models.CharField(max_length=32, default="mix")
+    exam_track = models.CharField(max_length=20, blank=True, default="")
+    score = models.IntegerField(default=0)
+    correct_count = models.IntegerField(default=0)
+    total_answered = models.IntegerField(default=0)
+    accuracy_percent = models.FloatField(default=0.0)
+    best_streak = models.IntegerField(default=0)
+    distance_meters = models.FloatField(default=0.0)
+    duration_seconds = models.FloatField(default=0.0)
+    xp_earned = models.IntegerField(default=0)
+    missed_words = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "RunnerGameSession"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["vocabulary_set", "-created_at"], name="runner_sess_set_idx"),
+            models.Index(fields=["assignment", "student", "-score"], name="runner_sess_assign_idx"),
+            models.Index(fields=["student", "-created_at"], name="runner_sess_student_idx"),
+        ]
+
+    def __str__(self):
+        return f"Runner {self.student_id} - {self.score} pts ({self.accuracy_percent}%)"
+
 

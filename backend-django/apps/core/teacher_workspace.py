@@ -29,7 +29,7 @@ from .classroom_roster import active_enrollments, member_profiles
 from . import class_quiz as cq
 from . import classrooms, groups
 from .models import (ClassQuiz, ClassQuizAppeal, ClassQuizAssignment, ClassQuizAttempt, ClassroomArchive, ClassroomEnrollment,
-                     HomeworkAssignment, HomeworkSubmission, Lesson, VocabularySet)
+                     HomeworkAssignment, HomeworkSubmission, Lesson, RunnerGameSession, VocabularyActivityMode, VocabularySet)
 
 STAFF = ('teacher', 'admin', 'super_admin')
 KINDS = ('quiz', 'vocabulary', 'exam', 'lesson')
@@ -294,8 +294,12 @@ def _validate(actor, group, data: dict) -> dict:
                 fail('VALIDATION_ERROR', "Savol turi yaroqsiz")
             if question_type_counts(vocab).get(mode, words) == 0:
                 fail('VALIDATION_ERROR', "Bu to'plamdagi so'zlarda ushbu savol turi uchun ma'lumot yo'q")
+        activity = data.get('vocabularyActivity') or VocabularyActivityMode.ANY
+        if not isinstance(activity, str) or activity.strip().lower() not in VocabularyActivityMode.values:
+            fail('VALIDATION_ERROR', "Faoliyat turi yaroqsiz (runner, quiz, srs, any)")
+        activity = activity.strip().lower()
         plan.update(vocabularySetId=vocab.id, title=_title(data.get('title') or vocab.title), questionCount=words,
-                    vocabularyMode=mode)
+                    vocabularyMode=mode, vocabularyActivity=activity)
     elif kind == 'exam':
         exam = assignable_exams().filter(id=data.get('examId')).first() if isinstance(data.get('examId'), str) else None
         if exam is None:
@@ -363,7 +367,8 @@ def assign_homework(actor, group_id, data: dict) -> dict:
         vocab = VocabularySet.objects.select_for_update().get(id=plan['vocabularySetId']) if plan.get('vocabularySetId') else None
         made = create_assignment(cohort, dict(lesson_id=plan.get('lessonId'), exam_id=plan.get('examId'), deadline=plan['deadline'].isoformat(),
                                               min_pass_percent=plan['minPassPercent']), plan['title'], vocabulary_set=vocab,
-                                  vocabulary_mode=plan.get('vocabularyMode'))
+                                  vocabulary_mode=plan.get('vocabularyMode'),
+                                  vocabulary_activity=plan.get('vocabularyActivity') or VocabularyActivityMode.ANY)
         assignment_id = made['id']
         return dict(created=True, kind=plan['type'], id=assignment_id, title=plan['title'], groupId=group.id)
 
@@ -383,7 +388,7 @@ def assign_options(actor, group_id) -> dict:
         group=dict(id=group.id, name=group.name, studentCount=member_profiles(group.id).count()),
         quizzes=[dict(id=q.id, title=q.title, category=q.category, questionCount=q.n, status=q.status, timeLimitMinutes=q.time_limit_minutes,
                       maxAttempts=q.max_attempts) for q in quizzes.order_by('-updated_at')[:50]],
-        vocabularySets=[dict(id=s.id, title=s.title, wordCount=s.n) for s in sets.order_by('title', 'id')[:100]],
+        vocabularySets=[dict(id=s.id, title=s.title, level=s.level, examTrack=s.exam_track, wordCount=s.n) for s in sets.order_by('title', 'id')[:100]],
         exams=list(assignable_exams().order_by('title', 'id').values('id', 'title', 'type')[:100]),
         lessons=list(Lesson.objects.order_by('order_index', 'title').values('id', 'title')[:200]),
     )
@@ -435,21 +440,53 @@ def homework_results(actor, kind, assignment_id) -> dict:
             if sub is None or sub.status != 'graded' or sub.source == 'exam_attempt':
                 scoring.sync_from_exam(a, student_id)
     subs = {s.student_id: s for s in HomeworkSubmission.objects.filter(assignment=a)}
-    former = _former(group_id, [s for s in subs if s not in roster])
+    runner_by_student: dict[str, dict] = {}
+    missed_counter: dict[str, int] = {}
+    if a.vocabulary_set_id:
+        for rs in RunnerGameSession.objects.filter(assignment=a).order_by('-score', '-accuracy_percent'):
+            sid = rs.student_id
+            for mw in (rs.missed_words or []):
+                if isinstance(mw, dict):
+                    word_label = str(mw.get('english') or mw.get('prompt') or '').strip()
+                    if word_label:
+                        missed_counter[word_label] = missed_counter.get(word_label, 0) + 1
+            cur = runner_by_student.get(sid)
+            if cur is None:
+                runner_by_student[sid] = dict(
+                    bestScore=rs.score,
+                    accuracyPercent=round(rs.accuracy_percent, 1),
+                    bestStreak=rs.best_streak,
+                    runsCount=1,
+                    missedCount=len(rs.missed_words or []),
+                )
+            else:
+                cur['runsCount'] += 1
+                cur['missedCount'] += len(rs.missed_words or [])
+                if rs.best_streak > cur['bestStreak']:
+                    cur['bestStreak'] = rs.best_streak
+                if rs.accuracy_percent > cur['accuracyPercent']:
+                    cur['accuracyPercent'] = round(rs.accuracy_percent, 1)
+    former = _former(group_id, [s for s in set(subs) | set(runner_by_student) if s not in roster])
     rows = []
     for student_id, name in list(roster.items()) + list(former.items()):
         sub = subs.get(student_id)
+        rstat = runner_by_student.get(student_id)
         status = _hw_status(sub, a.deadline, now)
         graded = status == GRADED
         rows.append(dict(studentId=student_id, name=name, removed=student_id not in roster, status=status,
                          percent=sub.score_percent if graded else None, passed=bool(sub and graded and sub.is_passed),
                          submittedAt=sub.completed_at if sub else None, submissionId=sub.id if sub else None,
                          attemptId=sub.attempt_id if sub and sub.source == 'exam_attempt' else None,
+                         runnerStats=rstat,
                          canGrade=kind == 'lesson' and status == AWAITING_REVIEW and student_id in roster))
     head = dict(kind=homework_kind(a), id=a.id, title=a.title, groupId=group_id, groupName=classrooms.name(a.cohort), deadline=a.deadline,
-                minPassPercent=a.min_pass_percent, examId=a.exam_id, vocabularySetId=a.vocabulary_set_id, vocabularyMode=a.vocabulary_mode, lessonTitle=a.lesson.title if a.lesson else None,
+                minPassPercent=a.min_pass_percent, examId=a.exam_id, vocabularySetId=a.vocabulary_set_id, vocabularyMode=a.vocabulary_mode,
+                vocabularyActivity=a.vocabulary_activity, lessonTitle=a.lesson.title if a.lesson else None,
                 createdAt=a.created_at, closed=a.deadline < now)
-    return _with_counts(head, rows)
+    res = _with_counts(head, rows)
+    if a.vocabulary_set_id:
+        res['missedWords'] = [{'english': w, 'count': c} for w, c in sorted(missed_counter.items(), key=lambda x: (-x[1], x[0]))[:12]]
+    return res
 
 
 def _quiz_results(actor, assignment_id, now):
@@ -568,8 +605,9 @@ def student_homework(actor) -> list[dict]:
         status = (GRADED if sub_status in ('passed', 'failed') else AWAITING_REVIEW if sub_status == 'awaiting_review'
                   else SUBMITTED if sub_status == 'awaiting_result' else OVERDUE if sub_status == 'overdue' else NOT_STARTED)
         kind = 'vocabulary' if row['vocabulary_set_id'] else 'exam' if row['exam_id'] else 'lesson'
+        vocab_activity = row.get('vocabulary_activity') or 'any'
         if kind == 'vocabulary':
-            href = f'/vocabulary/assignment/{row["id"]}'
+            href = f'/vocabulary/runner?assignmentId={row["id"]}' if vocab_activity == 'runner' else f'/vocabulary/assignment/{row["id"]}'
         elif kind == 'exam':
             href = f'/mock/attempt/{row["exam_attempt_id"]}' if row['exam_attempt_id'] else None
         else:
@@ -577,7 +615,10 @@ def student_homework(actor) -> list[dict]:
         items.append(dict(kind=kind, id=row['id'], title=row['title'], type=kind, groupName=row['cohort_name'], teacherName=row['teacher_name'],
                           deadline=row['deadline'], status=status, percent=row['score_percent'], passed=row['is_passed'],
                           minPassPercent=row['min_pass_percent'], canStart=status == NOT_STARTED and kind != 'exam' or bool(row['can_launch_exam']),
-                          canSubmit=kind == 'lesson' and status == NOT_STARTED, examId=row['exam_id'], href=href, completedAt=row['completed_at']))
+                          canSubmit=kind == 'lesson' and status == NOT_STARTED, examId=row['exam_id'],
+                          vocabularySetId=row['vocabulary_set_id'], vocabularyActivity=vocab_activity if kind == 'vocabulary' else None,
+                          runnerStats=row.get('runner_stats'),
+                          href=href, completedAt=row['completed_at']))
     rank = {IN_PROGRESS: 0, NOT_STARTED: 1, AWAITING_REVIEW: 2, SUBMITTED: 3, GRADED: 4, OVERDUE: 5}
     items.sort(key=lambda i: (rank[i['status']], str(i['deadline'])))
     return items

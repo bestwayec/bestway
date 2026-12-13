@@ -61,10 +61,12 @@ export interface AttendanceSaveResult {
   date: string;
 }
 
+export type VocabularyActivityMode = "any" | "runner" | "quiz" | "srs";
+
 export interface HomeworkOptions {
   group: { id: string; name: string; studentCount: number };
   quizzes: { id: string; title: string; category: string; questionCount: number; status: string; timeLimitMinutes: number | null; maxAttempts: number }[];
-  vocabularySets: { id: string; title: string; wordCount: number }[];
+  vocabularySets: { id: string; title: string; level?: string; examTrack?: string; wordCount: number }[];
   exams: { id: string; title: string; type: string }[];
   lessons: { id: string; title: string }[];
 }
@@ -80,6 +82,8 @@ export interface HomeworkDraft {
   vocabularySetId?: string;
   /** Question type the teacher fixes for vocabulary homework; omitted = the learner picks. */
   vocabularyMode?: string;
+  /** Activity format (runner / quiz / srs / any). */
+  vocabularyActivity?: VocabularyActivityMode;
   examId?: string;
   lessonId?: string;
   minPassPercent?: number;
@@ -107,6 +111,15 @@ export interface AssignResult {
   groupId: string;
 }
 
+export interface RunnerStudentStats {
+  bestScore: number;
+  accuracyPercent?: number;
+  accuracy?: number;
+  bestStreak: number;
+  runsCount: number;
+  missedCount?: number;
+}
+
 export interface ResultRow {
   studentId: string;
   name: string;
@@ -119,6 +132,7 @@ export interface ResultRow {
   submittedAt: string | null;
   attemptId?: string | null;
   submissionId?: string | null;
+  runnerStats?: RunnerStudentStats | null;
   canGrade: boolean;
 }
 
@@ -132,12 +146,16 @@ export interface HomeworkResults {
     deadline: string;
     questionCount?: number;
     minPassPercent?: number;
+    vocabularySetId?: string | null;
+    vocabularyMode?: string | null;
+    vocabularyActivity?: VocabularyActivityMode;
     closed: boolean;
     createdAt: string;
   };
   counts: { assigned: number; submitted: number; pending: number; overdue: number; awaitingReview: number; graded: number };
   averagePercent: number | null;
   students: ResultRow[];
+  missedWords?: { english: string; count: number }[];
   refreshedAt: string;
 }
 
@@ -160,6 +178,9 @@ export interface StudentHomeworkItem {
   canStart: boolean;
   canSubmit?: boolean;
   examId?: string | null;
+  vocabularySetId?: string | null;
+  vocabularyActivity?: VocabularyActivityMode | null;
+  runnerStats?: RunnerStudentStats | null;
   href: string | null;
   activeAttemptId?: string | null;
   lastAttemptId?: string | null;

@@ -256,6 +256,11 @@ function HomeworkResultsView({ kind, id }: { kind: HomeworkKind; id: string }) {
                 <td className="p-3 tabular-nums text-fg">
                   {r.percent != null ? `${r.percent}%` : "—"}
                   {r.correct != null && r.total != null && <span className="ml-1 text-xs text-fg-muted">({r.correct}/{r.total})</span>}
+                  {r.runnerStats && (
+                    <div className="mt-0.5 text-[11px] text-fg-muted">
+                      {t("res.runnerBestScore")}: <strong className="text-brand">{r.runnerStats.bestScore}</strong> · {t("res.runnerStreak")}: {r.runnerStats.bestStreak} · {t("res.runnerRuns")}: {r.runnerStats.runsCount}
+                    </div>
+                  )}
                 </td>
                 <td className="p-3 text-fg-muted">{when(r.submittedAt)}</td>
                 <td className="p-3 text-right">
@@ -272,6 +277,18 @@ function HomeworkResultsView({ kind, id }: { kind: HomeworkKind; id: string }) {
           </tbody>
         </table>
       </div>
+      {data.missedWords && data.missedWords.length > 0 && (
+        <Card className="p-4">
+          <h2 className="text-sm font-semibold text-fg">{t("res.mostMissedWords")}</h2>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {data.missedWords.map((mw) => (
+              <Badge key={mw.english} variant="warning" className="text-xs">
+                {mw.english} · {mw.count}
+              </Badge>
+            ))}
+          </div>
+        </Card>
+      )}
       {inspect?.attemptId && <AttemptDialog attemptId={inspect.attemptId} name={inspect.name} onClose={() => setInspect(null)} />}
     </div>
   );

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { Metadata } from "next";
 import { setRequestLocale } from "next-intl/server";
 import { VocabRunnerGame } from "@/components/vocabulary/runner/VocabRunnerGame";
@@ -17,7 +18,9 @@ export default async function VocabRunnerPage({
 
   return (
     <div className="w-full max-w-6xl mx-auto px-1 sm:px-4 py-2 sm:py-6">
-      <VocabRunnerGame />
+      <Suspense fallback={null}>
+        <VocabRunnerGame />
+      </Suspense>
     </div>
   );
 }

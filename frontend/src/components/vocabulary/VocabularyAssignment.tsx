@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
+import { Gamepad2 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import type { VocabularyCard, VocabularyFlashcardChange, VocabularyFlashcards } from "@/lib/group-contract.generated";
 import type { VocabularyQuizRunnerProps } from "@/components/vocabulary/VocabularyQuizRunner";
@@ -50,9 +51,17 @@ export function VocabularyAssignment({ assignmentId }: { assignmentId: string })
   const settings = useQuery({
     queryKey: ["vocabulary-assignment-settings", me?.user.id, assignmentId],
     enabled,
-    queryFn: () => api.get<{ mode: RunnerMode | null; startedMode: RunnerMode | null }>(path + "/settings"),
+    queryFn: () =>
+      api.get<{
+        mode: RunnerMode | null;
+        startedMode: RunnerMode | null;
+        activityMode?: "any" | "runner" | "quiz" | "srs";
+        minPassPercent?: number;
+        runnerStats?: { bestScore: number; accuracyPercent: number; bestStreak: number } | null;
+      }>(path + "/settings"),
   });
   const fixedMode = settings.data?.mode ?? null;
+  const activityMode = settings.data?.activityMode ?? "any";
   const order = progress.data?.order.length ? progress.data.order : cards.data?.map(card => card.id) ?? [];
   const index = Math.max(0, order.indexOf(progress.data?.lastWordId ?? ""));
   const card = cards.data?.find(item => item.id === order[index]);
@@ -80,7 +89,27 @@ export function VocabularyAssignment({ assignmentId }: { assignmentId: string })
   return (
     <section className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-2xl font-bold">{t("heading")}</h1>
+      {activityMode === "runner" && (
+        <p className="rounded-xl border border-brand/30 bg-brand/10 px-4 py-3 text-sm text-fg" data-testid="assignment-runner-banner">
+          {t("activityRunnerHint", { percent: settings.data?.minPassPercent ?? 70 })}
+        </p>
+      )}
+      {settings.data?.runnerStats && (
+        <p className="text-xs font-medium text-fg-muted">
+          {t("runnerBest", {
+            score: settings.data.runnerStats.bestScore,
+            accuracy: settings.data.runnerStats.accuracyPercent,
+            streak: settings.data.runnerStats.bestStreak,
+          })}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
+        <Button asChild variant={activityMode === "runner" ? "primary" : "outline"} data-testid="assignment-play-runner">
+          <Link href={`/vocabulary/runner?assignmentId=${encodeURIComponent(assignmentId)}`}>
+            <Gamepad2 className="mr-1.5 h-4 w-4" />
+            {t("playRunner")}
+          </Link>
+        </Button>
         {fixedMode ? (
           <>
             <p className="w-full text-sm text-fg-muted" data-testid="teacher-mode">{t("teacherMode", { mode: tm(MODE_LABEL[fixedMode] ?? "mixed") })}</p>

@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
-import { ArrowLeft, Sparkles } from "lucide-react";
+import { ArrowLeft, Gamepad2, Sparkles } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +18,7 @@ type NewType = "listen_choose" | "listen_type" | "fill_blank" | "context_meaning
 
 export default function VocabularyDetailPage() {
   const t = useTranslations("vocabulary");
+  const tc = useTranslations("vocabulary.catalog");
   const tm = useTranslations("vocabulary.mode");
   const tq = useTranslations("vocabQuiz");
   const params = useParams();
@@ -144,14 +145,22 @@ export default function VocabularyDetailPage() {
           })}
         </div>
 
-        {/* Start CTA */}
-        <Button
-          type="button"
-          onClick={() => setIsQuizStarted(true)}
-          className="w-full bg-brand hover:bg-brand-hover text-brand-fg h-12 text-base font-semibold shadow-lg"
-        >
-          {tm("start")}
-        </Button>
+        {/* Start CTA + Direct Subway Vocab Runner CTA */}
+        <div className="flex flex-col sm:flex-row gap-3">
+          <Button
+            type="button"
+            onClick={() => setIsQuizStarted(true)}
+            className="flex-1 bg-brand hover:bg-brand-hover text-brand-fg h-12 text-base font-semibold shadow-lg"
+          >
+            {tm("start")}
+          </Button>
+          <Link href={`/vocabulary/runner?setId=${encodeURIComponent(setId)}`} className="sm:w-auto">
+            <Button type="button" variant="outline" className="w-full h-12 text-sm font-semibold">
+              <Gamepad2 className="mr-2 h-4 w-4 text-brand" />
+              {tc("detailPlayRunner")}
+            </Button>
+          </Link>
+        </div>
       </div>
     </div>
   );

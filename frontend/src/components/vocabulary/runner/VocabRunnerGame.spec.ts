@@ -18,18 +18,50 @@ import {
   type RunnerQuestionItem,
 } from "./runner-engine";
 
+import enMessages from "../../../../messages/en.json";
+
 const apiClientMock = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
+}));
+
+const searchParamsMock = vi.hoisted(() => ({
+  current: new URLSearchParams(),
 }));
 
 vi.mock("@/lib/api-client", () => ({
   apiClient: apiClientMock,
 }));
 
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => searchParamsMock.current,
+}));
+
+vi.mock("next-intl", () => ({
+  useTranslations: (ns: string) => {
+    const dict = (enMessages as unknown as Record<string, Record<string, string>>)[ns] ?? {};
+    return (key: string, values?: Record<string, unknown>) => {
+      let msg = dict[key] ?? key;
+      if (values) {
+        for (const [k, v] of Object.entries(values)) {
+          msg = msg.replace(new RegExp(`\\{${k}\\}`, "g"), String(v));
+        }
+      }
+      return msg;
+    };
+  },
+}));
+
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ children, href, ...props }: React.ComponentProps<"a"> & { href: string }) =>
     React.createElement("a", { href, ...props }, children),
+}));
+
+vi.mock("@/lib/pronunciation/engine", () => ({
+  getPronunciationEngine: () => ({
+    play: vi.fn(),
+    stop: vi.fn(),
+  }),
 }));
 
 import { VocabRunnerGame } from "./VocabRunnerGame";
@@ -146,6 +178,7 @@ describe("Milestone 5: VocabRunnerGame UI & Vocabulary Set selector", () => {
   beforeEach(() => {
     apiClientMock.get.mockReset();
     apiClientMock.post.mockReset();
+    searchParamsMock.current = new URLSearchParams();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -223,5 +256,115 @@ describe("Milestone 5: VocabRunnerGame UI & Vocabulary Set selector", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(container.querySelector('[data-testid="runner-pause-overlay"]')).toBeNull();
+  });
+
+  it("supports URL params (?assignmentId=..., ?track=sat, ?mode=missed) and anti-spoiler audio prompts", async () => {
+    searchParamsMock.current = new URLSearchParams("assignmentId=assign-runner-1");
+    apiClientMock.get.mockImplementation((url: string) => {
+      if (url.startsWith("/v1/vocabulary/sets")) return Promise.resolve([]);
+      if (url.startsWith("/student/my-assignments")) {
+        return Promise.resolve([
+          {
+            id: "assign-runner-1",
+            title: "IELTS Band 8 Sprint",
+            cohort_name: "IELTS Morning",
+            vocabulary_set_id: "vset-ielts",
+            vocabulary_activity: "runner",
+            deadline: "2026-12-20T20:00:00Z",
+            min_pass_percent: 75,
+            status: "pending",
+            is_submitted: false,
+          },
+        ]);
+      }
+      if (url.startsWith("/v1/vocabulary/srs/stats")) {
+        return Promise.resolve({ totalWeakWords: 4, weakWords: [] });
+      }
+      return Promise.resolve({
+        sessionId: "run-assign-sess",
+        questions: [
+          {
+            id: "vset-w-fill",
+            wordId: "w-fill",
+            category: "IELTS Band 8 Sprint",
+            questionType: "fill_blank",
+            prompt: "Solar power is a _____ energy source.",
+            correct: "sustainable",
+            options: ["sustainable", "fragile", "scarce"],
+            speak: null,
+            audioUrl: null,
+          },
+        ],
+        meta: { assignmentId: "assign-runner-1", assignmentTitle: "IELTS Band 8 Sprint" },
+      });
+    });
+
+    await act(async () => {
+      root.render(React.createElement(VocabRunnerGame));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Assigned Homework tab is active and shows the assignment
+    const assignTab = container.querySelector('[data-testid="runner-tab-assigned"]');
+    expect(assignTab?.getAttribute("aria-selected")).toBe("true");
+    expect(container.querySelector('[data-testid="runner-assignment-assign-runner-1"]')).not.toBeNull();
+
+    // Start run -> passes assignmentId to questions endpoint
+    const startBtn = container.querySelector<HTMLButtonElement>('[data-testid="runner-start-btn"]')!;
+    await act(async () => {
+      startBtn.click();
+      await Promise.resolve();
+    });
+
+    expect(apiClientMock.get).toHaveBeenCalledWith(expect.stringContaining("assignmentId=assign-runner-1"));
+    // Anti-spoiler: fill_blank question must NOT render an audio speak button
+    expect(container.querySelector('[data-testid="runner-prompt-audio-btn"]')).toBeNull();
+  });
+
+  it("lets learners pick Exam Tracks (SAT) and My Saved/Missed Words tabs", async () => {
+    apiClientMock.get.mockImplementation((url: string) => {
+      if (url.startsWith("/v1/vocabulary/sets")) return Promise.resolve([]);
+      if (url.startsWith("/student/my-assignments")) return Promise.resolve([]);
+      if (url.startsWith("/v1/vocabulary/srs/stats")) {
+        return Promise.resolve({ totalWeakWords: 5, weakWords: [] });
+      }
+      return Promise.resolve({
+        sessionId: "run-track-1",
+        questions: [
+          {
+            id: "sat-1",
+            category: "Digital SAT",
+            questionType: "synonym",
+            prompt: "Synonym of: PRAGMATIC",
+            correct: "Practical",
+            options: ["Practical", "Idealistic", "Obscure"],
+            speak: "pragmatic",
+          },
+        ],
+      });
+    });
+
+    await act(async () => {
+      root.render(React.createElement(VocabRunnerGame));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Switch to Exam Tracks tab & select Digital SAT
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runner-tab-exam_tracks"]')!.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runner-track-sat"]')!.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runner-start-btn"]')!.click();
+      await Promise.resolve();
+    });
+
+    expect(apiClientMock.get).toHaveBeenCalledWith(expect.stringContaining("track=sat"));
+    // Synonym question with speak="pragmatic" shows Listen button
+    expect(container.querySelector('[data-testid="runner-prompt-audio-btn"]')).not.toBeNull();
   });
 });

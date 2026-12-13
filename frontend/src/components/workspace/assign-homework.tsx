@@ -133,6 +133,7 @@ function HomeworkForm({ groupId, numbered, onAssigned }: { groupId: string; numb
   const [maxAttempts, setMaxAttempts] = React.useState("1");
   const [minPass, setMinPass] = React.useState("60");
   const [vocabMode, setVocabMode] = React.useState<VocabularyHomeworkMode | "">("");
+  const [vocabActivity, setVocabActivity] = React.useState<"any" | "runner" | "quiz" | "srs">("any");
   const [plan, setPlan] = React.useState<HomeworkPreview | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
   const opts = options.data;
@@ -147,10 +148,20 @@ function HomeworkForm({ groupId, numbered, onAssigned }: { groupId: string; numb
       return { ...base, ...extra, newQuiz: { questionsText, answerKey, category: "grammar" } };
     }
     const pass = { minPassPercent: Number(minPass) };
-    if (kind === "vocabulary") return sourceId ? { ...base, ...pass, vocabularySetId: sourceId, ...(vocabMode ? { vocabularyMode: vocabMode } : {}) } : null;
+    if (kind === "vocabulary") {
+      return sourceId
+        ? {
+            ...base,
+            ...pass,
+            vocabularySetId: sourceId,
+            vocabularyActivity: vocabActivity,
+            ...(vocabMode ? { vocabularyMode: vocabMode } : {}),
+          }
+        : null;
+    }
     if (kind === "exam") return sourceId ? { ...base, ...pass, examId: sourceId } : null;
     return { ...base, ...pass, lessonId: sourceId || undefined };
-  }, [kind, quizMode, sourceId, title, questionsText, answerKey, deadline, timeLimit, maxAttempts, minPass, vocabMode]);
+  }, [kind, quizMode, sourceId, title, questionsText, answerKey, deadline, timeLimit, maxAttempts, minPass, vocabMode, vocabActivity]);
 
   // Live preview (validated by the server, nothing saved) — no separate confirmation screen.
   const previewMutate = preview.mutate;
@@ -172,6 +183,7 @@ function HomeworkForm({ groupId, numbered, onAssigned }: { groupId: string; numb
     setSourceId("");
     setTitle("");
     setVocabMode("");
+    setVocabActivity("any");
     if (next === "quiz" && opts?.quizzes.length === 0) setQuizMode("new");
   }
 
@@ -249,13 +261,29 @@ function HomeworkForm({ groupId, numbered, onAssigned }: { groupId: string; numb
               </label>
             )}
             {kind === "vocabulary" && sourceId && (
-              <label className="mt-3 grid gap-1 text-sm font-medium text-fg">{t("hw.questionType")}
-                <select className={field} value={vocabMode} onChange={(e) => setVocabMode(e.target.value as VocabularyHomeworkMode | "")} data-testid="hw-vocab-mode">
-                  <option value="">{t("hw.learnerChooses")}</option>
-                  {VOCABULARY_HOMEWORK_MODES.map((m) => <option key={m} value={m}>{tm(MODE_LABEL[m])}</option>)}
-                </select>
-                <span className="text-xs font-normal text-fg-muted">{t("hw.questionTypeHint")}</span>
-              </label>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-1 text-sm font-medium text-fg">{t("hw.activityMode")}
+                  <select
+                    className={field}
+                    value={vocabActivity}
+                    onChange={(e) => setVocabActivity(e.target.value as "any" | "runner" | "quiz" | "srs")}
+                    data-testid="hw-vocab-activity"
+                  >
+                    <option value="any">{t("hw.activityAny")}</option>
+                    <option value="runner">{t("hw.activityRunner")}</option>
+                    <option value="quiz">{t("hw.activityQuiz")}</option>
+                    <option value="srs">{t("hw.activitySrs")}</option>
+                  </select>
+                  <span className="text-xs font-normal text-fg-muted">{t("hw.activityModeHint")}</span>
+                </label>
+                <label className="grid gap-1 text-sm font-medium text-fg">{t("hw.questionType")}
+                  <select className={field} value={vocabMode} onChange={(e) => setVocabMode(e.target.value as VocabularyHomeworkMode | "")} data-testid="hw-vocab-mode">
+                    <option value="">{t("hw.learnerChooses")}</option>
+                    {VOCABULARY_HOMEWORK_MODES.map((m) => <option key={m} value={m}>{tm(MODE_LABEL[m])}</option>)}
+                  </select>
+                  <span className="text-xs font-normal text-fg-muted">{t("hw.questionTypeHint")}</span>
+                </label>
+              </div>
             )}
           </div>
         )}

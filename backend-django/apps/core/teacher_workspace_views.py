@@ -33,7 +33,7 @@ def group_attendance_history(request, group_id):
 
 
 HOMEWORK_FIELDS = {'type', 'title', 'deadline', 'quizId', 'newQuiz', 'timeLimitMinutes', 'maxAttempts', 'vocabularySetId', 'examId',
-                   'lessonId', 'minPassPercent', 'vocabularyMode'}
+                   'lessonId', 'minPassPercent', 'vocabularyMode', 'vocabularyActivity'}
 
 
 @api_view(['GET', 'POST'])

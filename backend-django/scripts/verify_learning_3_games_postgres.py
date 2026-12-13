@@ -46,7 +46,12 @@ def verify():
     check(HomeworkAssignment.objects.get(id=assignment_id).vocabulary_mode == "fill_blank", "the type is stored on the assignment")
     path = f"/v1/student/assignments/{assignment_id}/vocabulary"
     settings = student.get(path + "/settings").json()["data"]
-    check(settings == {"mode": "fill_blank", "startedMode": None}, "the learner sees the teacher's type before starting")
+    check(
+        settings.get("mode") == "fill_blank"
+        and settings.get("startedMode") is None
+        and settings.get("activityMode") == "any",
+        "the learner sees the teacher's type before starting",
+    )
     session = student.post(path, {"mode": "eng_uzb"}, format="json").json()["data"]
     check(session["mode"] == "fill_blank" and {q["type"] for q in session["questions"]} == {"fill_blank"},
           "the server ignores the learner's request and issues the teacher's type")
