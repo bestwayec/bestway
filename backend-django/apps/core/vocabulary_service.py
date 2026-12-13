@@ -675,11 +675,14 @@ def get_vocabulary_set_report(set_id: str) -> dict[str, Any]:
         })
 
     # Aggregate Subway Vocab Runner runs for this vocabulary set
-    runner_sessions = list(
-        RunnerGameSession.objects.filter(vocabulary_set_id=set_id)
-        .select_related("student")
-        .order_by("-score", "-created_at")
-    )
+    try:
+        runner_sessions = list(
+            RunnerGameSession.objects.filter(vocabulary_set_id=set_id)
+            .select_related("student")
+            .order_by("-score", "-created_at")
+        )
+    except Exception:
+        runner_sessions = []
     runner_by_student: dict[str, dict[str, Any]] = {}
     runner_missed_counter: dict[str, int] = {}
     for rs in runner_sessions:
@@ -766,7 +769,7 @@ def get_vocabulary_set_report(set_id: str) -> dict[str, Any]:
         "title": vocab_set.title,
         "setTitle": vocab_set.title,
         "level": vocab_set.level,
-        "examTrack": vocab_set.exam_track,
+        "examTrack": getattr(vocab_set, "exam_track", "general") if isinstance(getattr(vocab_set, "exam_track", None), str) else "general",
         "totalWords": total_words,
         "total_words": total_words,
         "totalAttempts": total_attempts,
