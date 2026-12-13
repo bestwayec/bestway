@@ -1,5 +1,5 @@
 # Microservices architecture for Education Center System
-# Services: postgres + db-migrator + backend (Django) + frontend (Next.js) + cache + workers
+# Services: postgres + backend (Django) + frontend (Next.js) + cache + workers
 name: bestway-prod
 
 services:
@@ -50,20 +50,6 @@ services:
     networks:
       - education-net
 
-  db-migrator:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: education-db-migrator
-    restart: "no"
-    environment:
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in environment or .env file}@postgres:5432/education_center?schema=public
-    depends_on:
-      postgres:
-        condition: service_healthy
-    networks:
-      - education-net
-
   backend:
     build:
       context: ./backend-django
@@ -84,8 +70,6 @@ services:
         condition: service_healthy
       django-cache:
         condition: service_healthy
-      db-migrator:
-        condition: service_completed_successfully
     env_file:
       - ./backend-django/.env
     environment:

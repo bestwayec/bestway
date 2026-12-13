@@ -47,10 +47,10 @@ class ExceptionEnvelopeTests(SimpleTestCase):
 
 
 class LegacyMappingTests(SimpleTestCase):
-    def test_all_prisma_models_are_present_and_unmanaged(self):
+    def test_all_platform_models_are_present_and_managed(self):
         mapped = [value for _, value in inspect.getmembers(models, inspect.isclass) if issubclass(value, models.LegacyModel) and value is not models.LegacyModel]
         self.assertEqual(len(mapped), 39)
-        self.assertTrue(all(not model._meta.managed for model in mapped))
+        self.assertTrue(all(model._meta.managed for model in mapped))
 
     def test_key_table_and_column_names_are_explicit(self):
         self.assertEqual(models.User._meta.db_table, "User")

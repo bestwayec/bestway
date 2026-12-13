@@ -152,7 +152,7 @@ def _setup_exam_attempt(mode="timed", student=None):
         points=1,
         created_at=timezone.now(),
     )
-    now = timezone.now()
+    now = attempt_signature.truncate_to_millis(timezone.now())
     attempt = MockAttempt.objects.create(
         id=str(uuid4()),
         exam=exam,

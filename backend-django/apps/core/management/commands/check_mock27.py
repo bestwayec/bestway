@@ -65,16 +65,12 @@ class Command(BaseCommand):
         r.row(connection.vendor == 'postgresql', f'database is PostgreSQL ({connection.vendor})')
         applied = {name for app, name in MigrationRecorder.Migration.objects.values_list('app', 'name') if app == 'core'}
         r.row('0018_mock_exam_gate_and_listening_audio' in applied, 'Django migration core.0018 (audio gate tables) is applied')
+        applied_legacy = {name for app, name in MigrationRecorder.Migration.objects.values_list('app', 'name') if app == 'legacy_schema'}
+        r.row('0001_initial' in applied_legacy, 'Django migration legacy_schema.0001_initial (platform tables) is applied')
         with connection.cursor() as cursor:
-            cursor.execute("SELECT to_regclass('public._prisma_migrations') IS NOT NULL")
-            ledger = cursor.fetchone()[0]
-            r.row(ledger, 'Prisma migration ledger exists (database was migrated with prisma migrate deploy)')
-            if ledger:
-                cursor.execute('SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NULL OR rolled_back_at IS NOT NULL')
-                r.row(cursor.fetchone()[0] == 0, 'no unfinished or rolled-back Prisma migrations')
             cursor.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()")
             present = {row[0] for row in cursor.fetchall()}
-        r.row(not [t for t in REQUIRED_TABLES if t not in present], f'required Prisma tables present {[t for t in REQUIRED_TABLES if t not in present] or ""}')
+        r.row(not [t for t in REQUIRED_TABLES if t not in present], f'required platform tables present {[t for t in REQUIRED_TABLES if t not in present] or ""}')
         root = Path(settings.MEDIA_ROOT)
         r.row(root.is_absolute() and root.is_dir(), f'STORAGE_DIR resolves to an existing absolute directory: {root}')
         try:

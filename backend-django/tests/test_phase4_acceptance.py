@@ -166,7 +166,7 @@ def test_full_bestway_5_end_to_end_journey(pg_phase4_tables):
         id=str(uuid4()), section=sec_r, sort_order=1, title="P1", audio_play_limit=1, created_at=now
     )
     question = MockQuestion.objects.create(
-        id=str(uuid4()), group=qgrp, number=1, sort_order=1, type="fill_blank", prompt="Q1", correct_answers=["accept"], points=1, created_at=now
+        id=str(uuid4()), group=qgrp, number=1, sort_order=1, type="short_answer", prompt="Q1", correct_answers=["accept"], points=1, created_at=now
     )
     assignment = HomeworkAssignment.objects.create(
         id=str(uuid4()),
@@ -184,7 +184,7 @@ def test_full_bestway_5_end_to_end_journey(pg_phase4_tables):
         exam=exam,
         student_id=student.id,
         status="in_progress",
-        mode="exam",
+        mode="timed",
         flow_mode="full_test",
         anti_cheat_count=0,
         started_at=now,
