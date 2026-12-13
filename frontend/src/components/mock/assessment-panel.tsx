@@ -269,13 +269,40 @@ export function AssessmentCard({ job, attemptId, isStaff }: { job: AssessmentJob
   // The worker records why speech could not be transcribed; STT_NOT_CONFIGURED is a server setup gap, not a missing answer.
   const scoringUnavailable = job.skill === "speaking" && job.failureCode === "STT_NOT_CONFIGURED";
   const pronunciationUnavailable = job.skill === "speaking" && result?.pronunciationEvidence !== "ACOUSTIC";
+  const topicRelevance = result
+    ? (result.topic_relevance ?? job.topicRelevance ?? null)
+    : null;
+  const offTopicReason = result
+    ? (result.off_topic_reason || job.offTopicReason || "")
+    : "";
+  const isTopicFlagged = Boolean(topicRelevance && topicRelevance !== "on_topic");
+  const topicVariant = topicRelevance === "partially_off_topic" ? "warning" : "danger";
   return (
     <Card className="overflow-hidden">
       <div className="space-y-3 border-b border-border p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <h3 className="font-semibold text-fg">{title}</h3>
-          <Badge variant={variant}>{t(`status.${status}`)}</Badge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isTopicFlagged && topicRelevance && (
+              <Badge variant={topicVariant}>{t(`topicRelevance.${topicRelevance}`)}</Badge>
+            )}
+            <Badge variant={variant}>{t(`status.${status}`)}</Badge>
+          </div>
         </div>
+        {isTopicFlagged && topicRelevance && (
+          <div
+            role="status"
+            className={cn(
+              "rounded-field border p-3 text-sm",
+              topicVariant === "danger"
+                ? "border-danger-border bg-danger-bg text-danger"
+                : "border-warning-border bg-warning-bg text-warning",
+            )}
+          >
+            <p className="font-semibold">{t("topicRelevance.cappedNotice")}</p>
+            {offTopicReason && <p className="mt-1 whitespace-pre-wrap text-xs">{offTopicReason}</p>}
+          </div>
+        )}
         <dl className="grid gap-2 sm:grid-cols-3">
           {(isStaff ? ["aiScore", "teacherScore", "finalScore"] as const : ["teacherScore", "finalScore"] as const).map((key) => {
             const value = job[key];
@@ -303,8 +330,25 @@ export function AssessmentCard({ job, attemptId, isStaff }: { job: AssessmentJob
           return <section key={part.id} className="space-y-3" aria-label={part.task}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="font-semibold text-fg">{part.task}</h4>
-              {job.program === "MULTILEVEL" && partResult && <Badge variant="neutral">{t(reviewed ? "teacherRawPart" : "aiRawPart")}: {partResult.rawScore ?? t("pending")} /{part.max}</Badge>}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {partResult?.topic_relevance && partResult.topic_relevance !== "on_topic" && (
+                  <Badge variant={partResult.topic_relevance === "partially_off_topic" ? "warning" : "danger"} size="sm">
+                    {t(`topicRelevance.${partResult.topic_relevance}`)}
+                  </Badge>
+                )}
+                {job.program === "MULTILEVEL" && partResult && <Badge variant="neutral">{t(reviewed ? "teacherRawPart" : "aiRawPart")}: {partResult.rawScore ?? t("pending")} /{part.max}</Badge>}
+              </div>
             </div>
+            {partResult?.topic_relevance && partResult.topic_relevance !== "on_topic" && partResult.off_topic_reason && (
+              <p className={cn(
+                "rounded-field border px-3 py-2 text-xs",
+                partResult.topic_relevance === "partially_off_topic"
+                  ? "border-warning-border bg-warning-bg text-warning"
+                  : "border-danger-border bg-danger-bg text-danger",
+              )}>
+                {partResult.off_topic_reason}
+              </p>
+            )}
             {part.context && <p className="whitespace-pre-wrap text-sm text-fg-muted">{part.context}</p>}
             {isStaff && part.imageGroupId && (
               // eslint-disable-next-line @next/next/no-img-element

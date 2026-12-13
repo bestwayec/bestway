@@ -102,6 +102,44 @@ describe("assessment feedback presentation", () => {
     expect(html).not.toContain("<audio");
     expect(JSON.stringify(writing)).toBe(before);
   });
+  it("surfaces topic relevance badge and reason to staff and to students only once released", () => {
+    const flaggedResult: AssessmentResult = {
+      ...result,
+      topic_relevance: "off_topic",
+      off_topic_reason: "Essay discusses sports instead of the urban transport prompt.",
+      off_topic: true,
+      needs_review: true,
+      parts: [{ ...result.parts[0], topic_relevance: "off_topic", off_topic_reason: "Unrelated topic." }],
+    };
+    const pendingFlagged: AssessmentJobView = {
+      ...speakingJob,
+      status: "NEEDS_REVIEW",
+      finalScoreSource: null,
+      topicRelevance: "off_topic",
+      offTopic: true,
+      offTopicReason: "Essay discusses sports instead of the urban transport prompt.",
+      evaluation: { result: flaggedResult },
+      approvedFeedback: null,
+    };
+    const studentBefore = render(pendingFlagged, false);
+    expect(studentBefore).not.toContain("Off-topic");
+    expect(studentBefore).not.toContain("Essay discusses sports");
+
+    const teacherHtml = render(pendingFlagged, true);
+    expect(teacherHtml).toContain("Off-topic");
+    expect(teacherHtml).toContain("Score capped due to topic relevance");
+    expect(teacherHtml).toContain("Essay discusses sports instead of the urban transport prompt.");
+
+    const releasedFlagged: AssessmentJobView = {
+      ...pendingFlagged,
+      status: "SUCCEEDED",
+      finalScoreSource: "TEACHER",
+      approvedFeedback: flaggedResult,
+    };
+    const studentAfter = render(releasedFlagged, false);
+    expect(studentAfter).toContain("Off-topic");
+    expect(studentAfter).toContain("Essay discusses sports instead of the urban transport prompt.");
+  });
   it("does not render teacher actions to students", () => {
     const html = render(speakingJob);
     expect(html).not.toContain("Teacher assessment review");

@@ -234,6 +234,13 @@
       "reviewed": "O‘qituvchi tekshirdi",
       "failed": "Xatolik — o‘qituvchi tekshiruvi kutilmoqda"
     },
+    "topicRelevance": {
+      "on_topic": "Mavzuga mos",
+      "partially_off_topic": "Qisman mavzudan chetda",
+      "off_topic": "Mavzudan chetda",
+      "memorized_or_irrelevant": "Yodlangan / mavzuga aloqasiz",
+      "cappedNotice": "Mavzudan chetlashish sabab ball cheklandi"
+    },
     "multilevel": {
       "writing": "Taxminiy Multilevel Writing bali",
       "speaking": "Taxminiy Multilevel Speaking bali"

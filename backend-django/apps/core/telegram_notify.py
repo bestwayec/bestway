@@ -256,7 +256,18 @@ def homework_group_report(assignment_id: str, *, reason: str = 'closed', now=Non
 
     if reason == "automatic" and now < row.deadline and (not total or len(submitted_subs) < total):
         return {"sent": False, "reason": "assignment_open"}
-    report_key = str(int(now.timestamp())) if reason == "manual" else "provisional" if has_provisional else "final"
+    if reason == "manual":
+        import hashlib
+        sig = f"{len(submitted_subs)}:{total}:{avg:g}:{pending_count}:{int(has_provisional)}:{len(graded_subs)}"
+        if row.exam_id:
+            try:
+                from . import exam_report
+                sig = f"{sig}:{exam_report.build(row, now=now)['revision']}"
+            except Exception:
+                pass
+        report_key = f"rev-{hashlib.sha256(sig.encode()).hexdigest()[:12]}"
+    else:
+        report_key = "provisional" if has_provisional else "final"
 
     small_group = total < 5 or len(submitted_subs) < 5
     binding = TelegramClassroomBinding.objects.filter(group_id=group_id, is_active=True, bot_can_post=True).first()

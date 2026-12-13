@@ -112,6 +112,16 @@ def for_attempt(actor,identifier):
         active_res = value['approvedFeedback'] or value['finalResult'] or (evaluation.result if evaluation else None)
         if active_res:
             value['diagnosticFeedback'] = results.format_diagnostic_feedback(active_res, input)
+            tr = active_res.get('topic_relevance') or active_res.get('topicRelevance') or 'on_topic'
+            otr = str(active_res.get('off_topic_reason') or active_res.get('offTopicReason') or '').strip()
+            is_ot = bool(active_res.get('off_topic') or active_res.get('offTopic') or tr in ('off_topic', 'memorized_or_irrelevant'))
+            value['topicRelevance'] = tr
+            value['offTopic'] = is_ot
+            value['offTopicReason'] = otr
+        else:
+            value['topicRelevance'] = None
+            value['offTopic'] = False
+            value['offTopicReason'] = ''
         for part in input['parts']:
             for r in part['responses']:
                 ledger=next((t for t in transcripts if r.get('audioHash')
@@ -279,6 +289,13 @@ def for_attempt(actor,identifier):
     provisional = not is_reviewed
     reviewed_by = (attempt.media_state.get('teacher_reviewed_by') if (attempt.media_state and isinstance(attempt.media_state, dict)) else None)
 
+    from .assessment_quality import OFF_TOPIC_SEVERE, worst_topic_relevance
+    visible_relevances = [v.get('topicRelevance') for v in values if v.get('topicRelevance')]
+    top_relevance = worst_topic_relevance(*visible_relevances) if visible_relevances else None
+    top_off_topic = bool(any(v.get('offTopic') for v in values) or (top_relevance in OFF_TOPIC_SEVERE))
+    top_off_topic_reasons = [v.get('offTopicReason', '').strip() for v in values if v.get('offTopicReason', '').strip()]
+    top_off_topic_reason = ' '.join(dict.fromkeys(top_off_topic_reasons))
+
     return dict(
         attemptId=identifier,
         status=top_status,
@@ -291,6 +308,12 @@ def for_attempt(actor,identifier):
         teacher_comment=teacher_comment,
         teacherComment=teacher_comment,
         teacher_reviewed_by=reviewed_by,
+        topicRelevance=top_relevance,
+        topic_relevance=top_relevance,
+        offTopic=top_off_topic,
+        off_topic=top_off_topic,
+        offTopicReason=top_off_topic_reason,
+        off_topic_reason=top_off_topic_reason,
         criteria_scores=criteria_scores,
         criteria_by_part=criteria_by_part,
         provisional_skills=results.provisional_skills(latest, reviewed_ids),
@@ -429,7 +452,7 @@ def review(actor,identifier,data):
             updated=update(job,**values)
             from .homework_scoring import propagate_attempt_finalization
             from .mock_grading import recompute
-            recompute(job.attempt_id)
+            recompute(job.attempt_id, notify_if_completed=True)
             refreshed_attempt = MockAttempt.objects.select_related('exam').filter(id=job.attempt_id).first()
             if refreshed_attempt is not None:
                 propagate_attempt_finalization(refreshed_attempt, actor=actor)
@@ -489,13 +512,59 @@ def speech_confidence_verified(job):
             return False
     return True
 
+def _notify_teachers_flagged_review(job, result):
+    """Alert assigned teacher(s) when AI flags an off-topic or needs-review submission."""
+    try:
+        from html import escape as html_escape
+        from apps.legacy_schema.models import Notification
+        from .mock_submission_snapshots import _assigned_teacher_ids
+        from .teacher_workspace import site_url
+        from .telegram_outbox import enqueue as telegram_enqueue
+
+        attempt = MockAttempt.objects.select_related('exam', 'student__user').filter(id=job.attempt_id).first()
+        if attempt is None:
+            return
+        teachers = _assigned_teacher_ids(attempt)
+        if not teachers:
+            return
+        student_name = (attempt.student.user.name if attempt.student and attempt.student.user else '') or 'Student'
+        skill_label = (job.skill or '').capitalize()
+        reason = str(result.get('off_topic_reason') or '').strip()
+        is_off_topic = bool(result.get('off_topic'))
+        if is_off_topic:
+            in_app = f"Diqqat: {student_name} ({skill_label}) javobi mavzudan chetda (Off-topic) deb belgilandi. Tekshiring."
+            tg_text = (
+                f"⚠️ <b>Off-topic ogohlantirish</b>\n"
+                f"O'quvchi: <b>{html_escape(student_name)}</b> · {html_escape(skill_label)}\n"
+                + (f"Sabab: {html_escape(reason[:300])}\n" if reason else "")
+                + "Iltimos, ustoz tekshiruvini amalga oshiring."
+            )
+            dedupe_prefix = f"off_topic_review:{job.attempt_id}:{job.skill}"
+        else:
+            return
+        now = timezone.now()
+        for recipient in teachers:
+            Notification.objects.create(
+                id=str(uuid4()), user_id=recipient, type='test_result', text=in_app, read=False, created_at=now,
+            )
+            telegram_enqueue(
+                recipient, 'teacher', f"{dedupe_prefix}:{recipient}", tg_text,
+                [[{"text": "Tekshirish", "url": site_url("/teacher")}]], now=now,
+            )
+    except Exception:
+        pass
+
+
 @transaction.atomic
 def finish(job,result,selected,adjudicated):
     MockAttempt.objects.select_for_update().get(id=job.attempt_id)
     current = require_lease(job, lock=True)
     score = results.score(job.input_snapshot,result)['score']
+    is_off_topic = bool(result.get('off_topic') or result.get('topic_relevance') in ('off_topic', 'memorized_or_irrelevant'))
     reason = 'TEACHER_CONFIRMATION_REQUIRED'
-    if score is None:
+    if is_off_topic:
+        reason = 'OFF_TOPIC_REVIEW_REQUIRED'
+    elif score is None:
         reason = 'PRONUNCIATION_EVIDENCE_UNAVAILABLE'
     elif not speech_confidence_verified(current):
         reason = 'STT_CONFIDENCE_INSUFFICIENT'
@@ -503,6 +572,8 @@ def finish(job,result,selected,adjudicated):
     update(current, status='SUCCEEDED' if finalized else 'NEEDS_REVIEW', failure_code=None if finalized else reason,
         ai_score=score, confidence=result['confidence'], selected_evaluation_id=selected,
         lease_token=None, lease_expires_at=None, completed_at=timezone.now(), version=F('version')+1)
+    if is_off_topic and not finalized:
+        transaction.on_commit(lambda: _notify_teachers_flagged_review(current, result))
 
 def fail_job(job,code,transient,uncertain, *, retry_after=0):
     retry = transient and not uncertain and job.attempt_count < max_attempts()
@@ -631,6 +702,9 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
         updated_at=now
     )
 
+    from .mock_scoring import multilevel_level, round_half
+    is_multilevel = attempt.exam.type == 'multilevel'
+
     sec_bands = dict(attempt.section_bands or {})
     if w_score_val is not None:
         sec_bands['writing'] = w_score_val
@@ -640,17 +714,33 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
     if s_score_val is not None:
         sec_bands['speaking'] = s_score_val
 
-    calculated_overall = final_score_val
-    if calculated_overall is None and sec_bands:
-        valid_nums = [float(v) for v in sec_bands.values() if isinstance(v, (int, float))]
-        if valid_nums:
-            calculated_overall = round(sum(valid_nums) / len(valid_nums) * 2) / 2
-
     std_scores = dict(attempt.standard_scores or {})
     if w_score_val is not None:
-        std_scores['writing'] = w_score_val
+        if is_multilevel and isinstance(std_scores.get('writing'), dict):
+            std_scores['writing'] = {**std_scores['writing'], 'estimatedStandardScore': w_score_val, 'level': multilevel_level(w_score_val)}
+        else:
+            std_scores['writing'] = w_score_val
     if s_score_val is not None:
-        std_scores['speaking'] = s_score_val
+        if is_multilevel and isinstance(std_scores.get('speaking'), dict):
+            std_scores['speaking'] = {**std_scores['speaking'], 'estimatedStandardScore': s_score_val, 'level': multilevel_level(s_score_val)}
+        else:
+            std_scores['speaking'] = s_score_val
+
+    calculated_overall = final_score_val
+    if calculated_overall is None:
+        if is_multilevel and std_scores:
+            ml_nums = []
+            for v in std_scores.values():
+                if isinstance(v, dict) and isinstance(v.get('estimatedStandardScore'), (int, float)):
+                    ml_nums.append(float(v['estimatedStandardScore']))
+                elif isinstance(v, (int, float)):
+                    ml_nums.append(float(v))
+            if ml_nums:
+                calculated_overall = round(sum(ml_nums) / len(ml_nums), 1)
+        elif sec_bands:
+            valid_nums = [float(v) for v in sec_bands.values() if isinstance(v, (int, float))]
+            if valid_nums:
+                calculated_overall = round_half(sum(valid_nums) / len(valid_nums))
 
     media_st = dict(attempt.media_state or {})
     media_st['is_teacher_reviewed'] = True
@@ -661,17 +751,22 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
     media_st['teacher_reviewed_by'] = actor.name or actor.id
     media_st['teacher_reviewed_at'] = now.isoformat()
 
+    update_fields = ['overall_band', 'section_bands', 'standard_scores', 'media_state', 'status', 'finished_at']
+    if is_multilevel:
+        attempt.overall_score = calculated_overall
+        attempt.cefr_level = multilevel_level(calculated_overall) if calculated_overall is not None else None
+        update_fields.extend(['overall_score', 'cefr_level'])
     attempt.overall_band = calculated_overall
     attempt.section_bands = sec_bands
     attempt.standard_scores = std_scores
     attempt.media_state = media_st
     attempt.status = 'completed'
     attempt.finished_at = attempt.finished_at or now
-    attempt.save(update_fields=['overall_band', 'section_bands', 'standard_scores', 'media_state', 'status', 'finished_at'])
+    attempt.save(update_fields=update_fields)
 
     from .homework_scoring import propagate_attempt_finalization
 
-    propagate_attempt_finalization(attempt, actor=actor, now=now)
+    propagate_attempt_finalization(attempt, actor=actor, now=now, notify_in_app=True)
 
     return {
         'success': True,

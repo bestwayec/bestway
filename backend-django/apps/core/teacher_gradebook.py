@@ -170,11 +170,48 @@ def build_gradebook(actor, params):
     group_map = _attempt_group_map(all_attempts, teacher_id=actor.id if actor.role == "teacher" else None)
     tables = band_tables()
 
+    from apps.legacy_schema.models import AssessmentEvaluation, AssessmentJob
+    from .assessment_quality import OFF_TOPIC_SEVERE, worst_topic_relevance
     from .models import ProctorAttemptState
+    attempt_ids = [a.id for a in all_attempts]
     proctor_map = {
         st.attempt_id: st
-        for st in ProctorAttemptState.objects.filter(attempt_id__in=[a.id for a in all_attempts])
-    } if all_attempts else {}
+        for st in ProctorAttemptState.objects.filter(attempt_id__in=attempt_ids)
+    } if attempt_ids else {}
+
+    off_topic_map = {}
+    if attempt_ids:
+        jobs = list(
+            AssessmentJob.objects.filter(attempt_id__in=attempt_ids)
+            .order_by("attempt_id", "skill", "-generation", "-created_at")
+            .only("id", "attempt_id", "skill", "status", "failure_code", "selected_evaluation_id", "final_result", "approved_feedback")
+        )
+        latest_jobs = []
+        seen_pair = set()
+        for j in jobs:
+            pair = (j.attempt_id, j.skill)
+            if pair in seen_pair:
+                continue
+            seen_pair.add(pair)
+            latest_jobs.append(j)
+        eval_ids = [j.selected_evaluation_id for j in latest_jobs if j.selected_evaluation_id and not (j.approved_feedback or j.final_result)]
+        eval_results = dict(
+            AssessmentEvaluation.objects.filter(id__in=eval_ids).values_list("id", "result")
+        ) if eval_ids else {}
+        for j in latest_jobs:
+            res = j.approved_feedback or j.final_result or eval_results.get(j.selected_evaluation_id) or {}
+            rel = res.get("topic_relevance") or res.get("topicRelevance") if isinstance(res, dict) else None
+            is_ot = bool(
+                (isinstance(res, dict) and (res.get("off_topic") or res.get("offTopic") or rel in OFF_TOPIC_SEVERE))
+                or j.failure_code == "OFF_TOPIC_REVIEW_REQUIRED"
+            )
+            cur = off_topic_map.setdefault(j.attempt_id, {"offTopic": False, "topicRelevance": None, "needsReview": False})
+            if rel:
+                cur["topicRelevance"] = worst_topic_relevance(cur["topicRelevance"], rel) if cur["topicRelevance"] else rel
+            if is_ot:
+                cur["offTopic"] = True
+            if j.status == "NEEDS_REVIEW":
+                cur["needsReview"] = True
 
     # Build available filter options before applying user filters
     group_options = {}
@@ -206,6 +243,7 @@ def build_gradebook(actor, params):
         date_val = a.submitted_at or a.finished_at or a.started_at
         can_grade = True if actor.role in ("admin", "super_admin") else (a.id in (gradable_ids or set()))
         pstate = proctor_map.get(a.id)
+        ot_info = off_topic_map.get(a.id) or {}
 
         rows.append({
             "attemptId": a.id,
@@ -232,6 +270,9 @@ def build_gradebook(actor, params):
             "overallScore": a.overall_score,
             "cefrLevel": a.cefr_level,
             "canGrade": can_grade,
+            "offTopic": bool(ot_info.get("offTopic")),
+            "topicRelevance": ot_info.get("topicRelevance"),
+            "needsTeacherReview": bool(ot_info.get("needsReview") or grading_status == "needs_grading"),
             "integrityStatus": pstate.integrity_status if pstate else "CLEAN",
             "strikeCount": pstate.strike_count if pstate else (a.anti_cheat_count or 0),
             "maxStrikes": pstate.max_strikes if pstate else 3,
