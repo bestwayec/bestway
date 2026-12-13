@@ -243,13 +243,14 @@ def metadata(exam):
     value = practice_plan(exam)
     skills = list(value['skills'])
     q_ids = list(value['questionIds'])
-    for skill in PRACTICE_SKILLS:
+    candidate_skills = SAT_SKILLS if exam.type == 'sat' else ('listening', 'reading', 'writing', 'speaking')
+    for skill in candidate_skills:
         if skill not in skills:
             fb_ids = _authored_skill_question_ids(exam, skill)
             if fb_ids:
                 skills.append(skill)
                 q_ids.extend(fb_ids)
-    ordered_skills = [s for s in PRACTICE_SKILLS if s in skills]
+    ordered_skills = [s for s in candidate_skills if s in skills]
     ready = bool(q_ids)
     return dict(
         practiceReady=ready,
