@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 from apps.core.models import SubmissionHandoff
 from apps.legacy_schema.models import (
     MockAnswer, MockAttempt, MockExam, MockQuestion, MockQuestionGroup, MockSection, Setting,
+    StudentProfile, User,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -45,13 +46,21 @@ def attempt(monkeypatch, settings, tmp_path):
     monkeypatch.setattr('apps.core.mock_attempts.schedule_speaking_compression', lambda *_: None)
     existing = set(connection.introspection.table_names())
     created = []
-    for model in (Setting, MockExam, MockSection, MockQuestionGroup, MockQuestion, MockAttempt, MockAnswer):
+    for model in (Setting, User, StudentProfile, MockExam, MockSection, MockQuestionGroup, MockQuestion, MockAttempt, MockAnswer):
         if model._meta.db_table not in existing:
             with connection.schema_editor() as editor:
                 editor.create_model(model)
             created.append(model)
     try:
         now = timezone.now()
+        user = User.objects.create(
+            id=STUDENT.id, name='Synthetic Exam4 Student', phone='+998901234567',
+            password_hash='x', role='student', is_active=True, created_at=now, updated_at=now,
+        )
+        StudentProfile.objects.create(
+            user=user, available_programs=['IELTS'], active_program='IELTS', is_approved=True,
+            current_points=0, link_code='EXAM4LINK', created_at=now, game_qualified=False,
+        )
         exam = MockExam.objects.create(id='exam4-test', type='ielts_academic', title='Synthetic exam',
             is_published=True, is_demo=True, is_free_for_approved=True, price=0, created_at=now,
             updated_at=now, profile='full_mock', content_version=1)

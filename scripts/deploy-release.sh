@@ -54,7 +54,7 @@ case "$stage" in
 
     # BuildKit keeps its layer cache on the VPS. Never recreate live services here.
     phase "Build release images"
-    timeout 30m "${compose[@]}" build db-migrator backend frontend
+    timeout 30m "${compose[@]}" build backend frontend
     printf '%s\n' "$release" > .local/prepared-release.tmp
     mv .local/prepared-release.tmp .local/prepared-release
     phase "Prepared $release"
@@ -102,12 +102,12 @@ case "$stage" in
     }
     trap failed ERR
 
-    # Both migration systems and the canonical content run in one-off containers
-    # from the new images, so a failure here leaves the live stack untouched.
+    # Database migrations and canonical content run in one-off containers
+    # from the new image, so a failure here leaves the live stack untouched.
     phase "Start data services"
     timeout 5m "${compose[@]}" up -d --no-build --wait --wait-timeout 180 postgres django-cache
-    phase "Apply Prisma migrations"
-    timeout 5m "${compose[@]}" run --rm --no-deps db-migrator
+    phase "Bootstrap legacy migration history"
+    timeout 5m "${compose[@]}" run --rm --no-deps backend python manage.py bootstrap_legacy_migrations
     phase "Apply Django migrations"
     timeout 5m "${compose[@]}" run --rm --no-deps backend python manage.py migrate --noinput
     phase "Import canonical Record Mock 1"

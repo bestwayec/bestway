@@ -1,10 +1,48 @@
-"""Read-only Django ORM mappings for Prisma-owned BESTWAY tables.
+"""Authoritative Django ORM models for BESTWAY core platform tables.
 
-These models are intentionally unmanaged. Field and table names are explicit so a
-future migration cannot silently rely on Django's naming conventions.
+Originally mirrored from Prisma; now managed directly by Django migrations
+(`apps/legacy_schema/migrations/`) with explicit table and column names preserved
+for zero-downtime compatibility with existing production PostgreSQL data.
 """
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
+
+
+class PgEnumCharField(models.CharField):
+    """CharField backed by an existing PostgreSQL native ENUM type."""
+
+    def __init__(self, *args, enum_type: str = "", **kwargs):
+        self.enum_type = enum_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self):
+        name, path, args, kwargs = super().deconstruct()
+        if self.enum_type:
+            kwargs["enum_type"] = self.enum_type
+        return name, path, args, kwargs
+
+    def db_type(self, connection):
+        if self.enum_type and connection.vendor == "postgresql":
+            return f'"{self.enum_type}"'
+        return super().db_type(connection)
+
+    def get_internal_type(self):
+        return "CharField"
+
+
+class PgEnumArrayField(ArrayField):
+    """ArrayField over a PostgreSQL native ENUM array that decodes PG array literals on read."""
+
+    def get_internal_type(self):
+        return "ArrayField"
+
+    def from_db_value(self, value, expression, connection):
+        if isinstance(value, str):
+            if value in ("", "{}"):
+                return []
+            if value.startswith("{") and value.endswith("}"):
+                return [item.strip().strip('"') for item in value[1:-1].split(",") if item.strip()]
+        return super().from_db_value(value, expression, connection)
 
 
 class Role(models.TextChoices):
@@ -33,7 +71,7 @@ class AssessmentCallStatus(models.TextChoices): STARTED = "STARTED"; SUCCEEDED =
 
 
 class LegacyModel(models.Model):
-    class Meta: abstract = True; managed = False
+    class Meta: abstract = True; managed = True
 
 
 class User(LegacyModel):
@@ -52,7 +90,7 @@ class Group(LegacyModel):
     id = models.CharField(primary_key=True, max_length=255); name = models.TextField(); teacher = models.ForeignKey(User, null=True, db_column="teacherId", on_delete=models.DO_NOTHING, db_constraint=False); schedule = models.JSONField(null=True); created_at = models.DateTimeField(db_column="createdAt")
     class Meta(LegacyModel.Meta): db_table = "Group"
 class StudentProfile(LegacyModel):
-    user = models.OneToOneField(User, primary_key=True, db_column="userId", on_delete=models.DO_NOTHING, db_constraint=False); available_programs = ArrayField(models.CharField(max_length=20, choices=ExamProgram.choices), db_column="availablePrograms"); active_program = models.CharField(max_length=20, choices=ExamProgram.choices, null=True, db_column="activeProgram"); is_approved = models.BooleanField(db_column="isApproved"); group = models.ForeignKey(Group, null=True, db_column="groupId", on_delete=models.DO_NOTHING, db_constraint=False); current_points = models.IntegerField(db_column="currentPoints"); link_code = models.TextField(db_column="linkCode"); created_at = models.DateTimeField(db_column="createdAt"); points_period = models.TextField(null=True, db_column="pointsPeriod"); game_qualified = models.BooleanField(db_column="gameQualified"); qualified_at = models.DateTimeField(null=True, db_column="qualifiedAt"); initial_level = models.TextField(null=True, blank=True, db_column="initialLevel"); diagnostic_cefr_score = models.FloatField(null=True, blank=True, db_column="diagnosticCefrScore")
+    user = models.OneToOneField(User, primary_key=True, db_column="userId", on_delete=models.DO_NOTHING, db_constraint=False); available_programs = PgEnumArrayField(PgEnumCharField(max_length=20, choices=ExamProgram.choices, enum_type="ExamProgram"), db_column="availablePrograms"); active_program = models.CharField(max_length=20, choices=ExamProgram.choices, null=True, db_column="activeProgram"); is_approved = models.BooleanField(db_column="isApproved"); group = models.ForeignKey(Group, null=True, db_column="groupId", on_delete=models.DO_NOTHING, db_constraint=False); current_points = models.IntegerField(db_column="currentPoints"); link_code = models.TextField(db_column="linkCode"); created_at = models.DateTimeField(db_column="createdAt"); points_period = models.TextField(null=True, db_column="pointsPeriod"); game_qualified = models.BooleanField(db_column="gameQualified"); qualified_at = models.DateTimeField(null=True, db_column="qualifiedAt"); initial_level = models.TextField(null=True, blank=True, db_column="initialLevel"); diagnostic_cefr_score = models.FloatField(null=True, blank=True, db_column="diagnosticCefrScore")
     class Meta(LegacyModel.Meta): db_table = "StudentProfile"
 class MonthlyPointsArchive(LegacyModel):
     id = models.CharField(primary_key=True, max_length=255); student = models.ForeignKey(StudentProfile, db_column="studentId", on_delete=models.DO_NOTHING, db_constraint=False); year = models.IntegerField(); month = models.IntegerField(); points = models.IntegerField(); qualified = models.BooleanField(); created_at = models.DateTimeField(db_column="createdAt")

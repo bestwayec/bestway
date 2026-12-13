@@ -84,10 +84,9 @@ def test_invalid_release_fails_before_docker(tmp_path):
     assert not marker.exists()
 
 
-def test_migrator_uses_installed_locked_cli():
-    dockerfile = (ROOT / 'backend' / 'Dockerfile').read_text()
-    assert 'npm ci --omit=dev' not in dockerfile
-    assert './node_modules/.bin/prisma' in dockerfile
+def test_compose_has_no_prisma_db_migrator():
+    compose = (ROOT / 'docker-compose.yml').read_text()
+    assert 'db-migrator' not in compose
 
 
 @needs_linux_tools
@@ -95,7 +94,7 @@ def test_prepare_pins_live_images_before_build_retags_them(tmp_path):
     repo, sha, fake = make_release_checkout(tmp_path)
     result, calls = run_stage(tmp_path, repo, fake, 'prepare', sha)
     assert result.returncode == 0, result.stderr
-    build = index_of(calls, 'build db-migrator backend frontend')
+    build = index_of(calls, 'build backend frontend')
     assert index_of(calls, 'tag sha256:oldbackend bestway-rollback/backend:previous') < build
     assert index_of(calls, 'tag sha256:oldfrontend bestway-rollback/frontend:previous') < build
     assert not any(' up ' in call for call in calls), 'prepare must never recreate live services'
@@ -111,7 +110,8 @@ def test_activate_imports_content_with_new_image_before_swapping_services(tmp_pa
     result, calls = run_stage(tmp_path, repo, fake, 'activate', sha)
     assert result.returncode == 0, result.stderr
     swap = index_of(calls, 'up -d --no-build --wait --wait-timeout 300 backend frontend')
-    assert index_of(calls, 'pg_restore --list') < index_of(calls, 'run --rm --no-deps db-migrator')
+    assert index_of(calls, 'pg_restore --list') < index_of(calls, 'manage.py bootstrap_legacy_migrations')
+    assert index_of(calls, 'manage.py bootstrap_legacy_migrations') < index_of(calls, 'manage.py migrate --noinput')
     assert index_of(calls, 'manage.py migrate --noinput') < swap
     assert index_of(calls, 'run --rm --no-deps backend python manage.py import_cd_record_mock_1') < swap
 

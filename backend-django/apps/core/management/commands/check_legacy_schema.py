@@ -1,21 +1,19 @@
-"""Validate existing Prisma schema without creating or altering any table."""
+"""Read-only production schema verification for Django-owned legacy_schema tables."""
 from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 
-from common.schema_validation import expected_migrations, migration_problems
-
 
 class Command(BaseCommand):
-    help = 'Read-only production schema/version gate for Prisma-owned Django models.'
+    help = 'Read-only production schema/version gate for Django-managed core platform models.'
 
     def add_arguments(self, parser):
         parser.add_argument('--skip-ledger', action='store_true',
                             help='Only for a disposable non-public schema on loopback PostgreSQL.')
         parser.add_argument('--migration-history-only', action='store_true',
-                            help='Check existing history before migrations; do not inspect model columns.')
+                            help='Check existing migration history only; do not inspect model columns.')
         parser.add_argument('--allow-pending', action='store_true',
-                            help='Allow unapplied checked-in migrations during the history-only preflight.')
+                            help='Allow unapplied legacy_schema migration during history-only preflight.')
 
     def handle(self, *args, **options):
         problems = []
@@ -33,19 +31,25 @@ class Command(BaseCommand):
                     connection.settings_dict['HOST'] not in ('localhost', '127.0.0.1', '::1')):
                 raise CommandError('--skip-ledger requires a disposable non-public loopback schema')
             if not options['skip_ledger']:
-                cursor.execute('SELECT to_regclass(%s)', [f'{schema}._prisma_migrations'])
+                cursor.execute('SELECT to_regclass(%s)', [f'{schema}.django_migrations'])
                 if cursor.fetchone()[0] is None:
-                    problems.append('Prisma migration ledger is missing; do not baseline automatically')
+                    if not options['allow_pending']:
+                        problems.append('Django migration ledger (django_migrations) is missing; run manage.py migrate')
                 else:
-                    cursor.execute('SELECT migration_name, checksum, finished_at, rolled_back_at '
-                                   'FROM "_prisma_migrations" ORDER BY started_at')
-                    problems.extend(migration_problems(expected_migrations(), cursor.fetchall(),
-                                                       allow_pending=options['allow_pending']))
+                    cursor.execute(
+                        'SELECT 1 FROM django_migrations WHERE app = %s AND name = %s',
+                        ['legacy_schema', '0001_initial'],
+                    )
+                    if cursor.fetchone() is None and not options['allow_pending']:
+                        problems.append('Django migration legacy_schema.0001_initial is not applied')
             if options['migration_history_only']:
                 if problems:
-                    raise CommandError('Prisma history compatibility failed:\n' + '\n'.join(problems))
-                self.stdout.write(self.style.SUCCESS('Existing Prisma history compatible; pending source migrations allowed'
-                    if options['allow_pending'] else 'Existing Prisma history complete and compatible'))
+                    raise CommandError('Migration history compatibility failed:\n' + '\n'.join(problems))
+                self.stdout.write(self.style.SUCCESS(
+                    'Existing migration history compatible; pending migrations allowed'
+                    if options['allow_pending']
+                    else 'Django migration history complete and compatible'
+                ))
                 return
             cursor.execute('SELECT table_name, column_name, udt_name FROM information_schema.columns '
                            'WHERE table_schema = %s', [schema])
@@ -58,8 +62,8 @@ class Command(BaseCommand):
             models = list(apps.get_app_config('legacy_schema').get_models())
             for model in models:
                 table = model._meta.db_table
-                if model._meta.managed:
-                    problems.append(f'Prisma-owned model must remain unmanaged: {table}')
+                if not model._meta.managed:
+                    problems.append(f'Django-owned model must be managed: {table}')
                 for field in model._meta.local_fields:
                     type_name = columns.get((table, field.column))
                     if type_name is None:
@@ -74,5 +78,7 @@ class Command(BaseCommand):
                                 problems.append(f'Missing enum values for {table}.{field.column}: {sorted(missing)}')
         if problems:
             raise CommandError('Schema compatibility failed:\n' + '\n'.join(problems))
-        self.stdout.write(self.style.SUCCESS(f'Schema compatible: {len(models)} unmanaged models; '
-                                             f'Prisma ledger {"skipped for disposable schema" if options["skip_ledger"] else "verified"}'))
+        self.stdout.write(self.style.SUCCESS(
+            f'Schema compatible: {len(models)} managed models; '
+            f'Django migration ledger {"skipped for disposable schema" if options["skip_ledger"] else "verified"}'
+        ))

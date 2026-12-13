@@ -1,11 +1,8 @@
-"""Deploy and verify the Next upgrade on a fresh disposable PostgreSQL database."""
+"""Verify zero-downtime upgrade from a pre-cutover Prisma+Django DB to pure Django migrations."""
 import os
-import shutil
-import subprocess
 import sys
 from datetime import timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
 
 backend = Path(__file__).resolve().parents[1]
@@ -23,19 +20,18 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-prisma = backend.parent / "backend" / "prisma"
+prisma_migrations_dir = backend.parent / "backend" / "prisma" / "migrations"
 baseline = "20260710140141_init"
 exam_review_migration = "20261125000000_question_review_explanation"
 django_baseline = ("core", "0012_vocabulary_homework_and_review")
 teacher_id, student_id, group_id = "upgrade-teacher", "upgrade-student", "upgrade-group"
 
 
-def deploy(schema_path):
-    subprocess.run(
-        ["npx", "--yes", "prisma@5.22.0", "migrate", "deploy", "--schema", str(schema_path)],
-        cwd=prisma.parent,
-        check=True,
-    )
+def apply_sql_migration(name: str) -> None:
+    sql_path = prisma_migrations_dir / name / "migration.sql"
+    sql = sql_path.read_text(encoding="utf-8")
+    with connection.cursor() as cursor:
+        cursor.execute(sql)
 
 
 def seed_prisma_baseline():
@@ -64,6 +60,7 @@ def seed_prisma_baseline():
 def seed_django_baseline():
     call_command("migrate", *django_baseline, interactive=False)
     apps = MigrationExecutor(connection).loader.project_state([django_baseline]).apps
+
     def model(name):
         return apps.get_model("core", name)
 
@@ -84,8 +81,6 @@ def seed_django_baseline():
 
 
 def seed_exam_history():
-    # SQL here creates fixture rows only. The schema at this point is the
-    # deployed pre-review schema, which cannot load the new MockQuestion model.
     with connection.cursor() as cursor:
         cursor.execute(
             """INSERT INTO "MockExam" ("id", "type", "title", "updatedAt")
@@ -120,25 +115,27 @@ def verify():
         if cursor.fetchone():
             raise SystemExit("The upgrade database already contains tables")
 
-    with TemporaryDirectory() as temp:
-        stage = Path(temp)
-        shutil.copy2(prisma / "schema.prisma", stage)
-        (stage / "migrations").mkdir()
-        shutil.copy2(prisma / "migrations" / "migration_lock.toml", stage / "migrations")
-        shutil.copytree(prisma / "migrations" / baseline, stage / "migrations" / baseline)
-        deploy(stage / "schema.prisma")
-        call_command("check_legacy_schema", migration_history_only=True, allow_pending=True)
-        seed_prisma_baseline()
-        for migration in sorted((prisma / "migrations").iterdir()):
-            if migration.is_dir() and baseline < migration.name < exam_review_migration:
-                shutil.copytree(migration, stage / "migrations" / migration.name)
-        deploy(stage / "schema.prisma")
-        call_command("check_legacy_schema", migration_history_only=True, allow_pending=True)
-        seed_exam_history()
-    deploy(prisma / "schema.prisma")
-    deploy(prisma / "schema.prisma")
-    call_command("check_legacy_schema", migration_history_only=True)
+    # 1. Reproduce a live pre-cutover database created by historical Prisma SQL + core.0001..0012
+    migrations = sorted(p.name for p in prisma_migrations_dir.iterdir() if p.is_dir())
+    apply_sql_migration(baseline)
+    seed_prisma_baseline()
+    for name in migrations:
+        if baseline < name < exam_review_migration:
+            apply_sql_migration(name)
+    seed_exam_history()
+    for name in migrations:
+        if name >= exam_review_migration:
+            apply_sql_migration(name)
+
     assignment_id, issued = seed_django_baseline()
+
+    # Simulate exact pre-cutover production state: core.0001..0012 applied, legacy_schema not yet in django_migrations
+    with connection.cursor() as cursor:
+        cursor.execute("DELETE FROM django_migrations WHERE app = %s", ["legacy_schema"])
+
+    # 2. Execute the exact production upgrade sequence (bootstrap -> migrate -> check)
+    call_command("bootstrap_legacy_migrations")
+    call_command("bootstrap_legacy_migrations")  # idempotent second run
     call_command("migrate", interactive=False)
     call_command("check_legacy_schema")
     call_command("migrate", check=True)
@@ -163,7 +160,7 @@ def verify():
     assert (answer.response, answer.is_correct, answer.score, answer.is_graded) == ("historical response", True, 1, True)
     assert (answer.attempt.status, answer.attempt.overall_band) == ("completed", 7)
     assert answer.question.prompt == "Historical question" and answer.question.review_explanation is None
-    print("PASS Prisma and Django upgrade preserved classroom, vocabulary, and completed exam history")
+    print("PASS Pure Django upgrade preserved classroom, vocabulary, and completed exam history")
 
 
 if __name__ == "__main__":

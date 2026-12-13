@@ -7,6 +7,20 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 65-BLOK: Pure Django Schema Ownership & Migration Consolidation (branch `refactor/pure-django-migrations`)
+- **Django-Managed Platform Schema (`apps/legacy_schema/models.py`, `apps/legacy_schema/migrations/0001_initial.py`, `apps/legacy_schema/migrations/sql/0001_initial_postgres.sql`)**:
+  - `LegacyModel.Meta.managed = True` yoqildi va 39 ta platforma modeli hamda 21 ta PostgreSQL ENUM turi uchun `SeparateDatabaseAndState` asosidagi idempotent, destruktiv SQL siz (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `pg_constraint` tekshiruvi, `reverse_sql=RunSQL.noop`) `legacy_schema.0001_initial` migratsiyasi yaratildi.
+  - `StudentProfile.available_programs` uchun `PgEnumCharField` + `PgEnumArrayField` qo'shildi (`ExamProgram[]` massivlarini psycopg3/Django ORM orqali to'g'ri yozish va o'qish uchun).
+  - `MockQuestion.objects.bulk_create(..., batch_size=1)` (`mock_authoring.py`) tuzatildi — real PostgreSQL `"MockQuestionType"` enum ustunida Django 5.2 `UNNEST` turi nomuvofiqligi bartaraf etildi.
+- **Zero-Downtime Pre-Cutover Bridge & Verification (`bootstrap_legacy_migrations.py`, `check_legacy_schema.py`, `check_mock27.py`, `verify_next_migration_upgrade.py`)**:
+  - Mavjud production bazalarda (`core` migratsiyalari qo'llangan, `legacy_schema.0001_initial` hali yozilmagan holatda) `InconsistentMigrationHistory` xatosining oldini oluvchi fail-closed va idempotent `manage.py bootstrap_legacy_migrations` buyrug'i qo'shildi.
+  - `check_legacy_schema` va `check_mock27` `_prisma_migrations` o'rniga `django_migrations` (`legacy_schema.0001_initial`) hamda 39 ta managed modelni tekshirishga o'tkazildi.
+  - `verify_next_migration_upgrade.py` Node/Prisma CLI siz sof PostgreSQL + Django orqali oldingi Prisma+Django bazasidan ko'tarish va barcha ma'lumotlar saqlanishini tasdiqlaydi.
+- **Compose, Deploy & CI Consolidation (`docker-compose.yml`, `scripts/deploy-release.sh`, `.github/workflows/ci.yml`)**:
+  - `docker-compose.yml` dan `db-migrator` servisi va `backend.depends_on.db-migrator` olib tashlandi; `scripts/deploy-release.sh` va CI `bootstrap_legacy_migrations` + `manage.py migrate --noinput` + `makemigrations --check --dry-run` ketma-ketligiga o'tkazildi (`backend/prisma/`, `common/schema_validation.py` va `config/prisma_migrations.json` ushbu PR da tegilmasdan saqlandi).
+- **Testlar (`test_pure_django_migrations.py`, `test_migration_safety.py`, `test_migration_graph.py`, `test_phase1.py`, `test_release_deploy.py`)**:
+  - `legacy_schema` managed holati, destruktiv DDL taqiqi, `bootstrap_legacy_migrations`, `check_legacy_schema` va real PostgreSQL FK/ENUM qoidalari uchun testlar qo'shildi hamda yangilandi.
+
 ### 64-BLOK: Security Audit Hardening — Proctoring, Live Exam Rooms, Gradebook & Upload Paths (branch `fix/security-audit-hardening`)
 - **Live Exam Room RBAC & Ownership (`exam_mode_views.py`, `live_exam_service.py`, `throttling.py`, `settings/base.py`)**:
   - `GET /live-room/<room_pin>/proctor-status` uchun `require_role("teacher", "admin", "super_admin")` qo'shildi va `assert_session_manager(actor, session)` yordamchisi chiqarilib `get_monitor_data`, `export_session_excel`, `get_proctor_status`, `close_session` hamda `handle_proctor_action` bo'ylab majburiy qilindi (cross-teacher IDOR va talaba PII sizib chiqishi bartaraf etildi).

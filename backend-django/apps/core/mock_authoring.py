@@ -598,7 +598,7 @@ def _copy_group_questions(questions, target, stamp, numbers=None):
             evidence_offset=question.evidence_offset, audio_start_sec=question.audio_start_sec, review_explanation=getattr(question, "review_explanation", None), created_at=stamp,
         )
         for question in questions
-    ])
+    ], batch_size=1)
 
 
 def _duplicate_task_group(section, source_id):
