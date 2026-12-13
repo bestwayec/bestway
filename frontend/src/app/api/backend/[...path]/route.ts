@@ -33,6 +33,88 @@ const STRIPPED_REQUEST_HEADERS = new Set([
 
 const ACCESS_MAX_AGE = 15 * 60;
 const REFRESH_MAX_AGE = 60 * 60 * 24 * 30;
+/**
+ * Maximum request body size buffered in Node memory so a 401 can replay after
+ * silent token refresh. Anything larger (or any multipart/binary upload up to
+ * 500 MB) is streamed straight to the backend to prevent OOM in the 768 MB container.
+ */
+const MAX_BUFFERED_BODY_BYTES = 1 * 1024 * 1024;
+
+type PreparedBody =
+  | { body: Uint8Array | undefined; replayable: true }
+  | { body: ReadableStream<Uint8Array>; replayable: false };
+
+function concatChunks(chunks: Uint8Array[], totalLength: number): Uint8Array {
+  const merged = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+async function prepareRequestBody(req: NextRequest, isUpload: boolean): Promise<PreparedBody> {
+  const hasBody = req.method !== "GET" && req.method !== "HEAD";
+  if (!hasBody || !req.body) {
+    return { body: undefined, replayable: true };
+  }
+
+  const contentType = (req.headers.get("content-type") ?? "").toLowerCase();
+  const isBinaryStream =
+    contentType.startsWith("video/") ||
+    contentType.startsWith("audio/") ||
+    contentType.startsWith("application/octet-stream");
+  const rawContentLength = req.headers.get("content-length");
+  const declaredLength = rawContentLength !== null ? Number(rawContentLength) : Number.NaN;
+
+  if (
+    isUpload ||
+    isBinaryStream ||
+    (Number.isFinite(declaredLength) && declaredLength > MAX_BUFFERED_BODY_BYTES)
+  ) {
+    return { body: req.body, replayable: false };
+  }
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return {
+        body: total > 0 ? concatChunks(chunks, total) : undefined,
+        replayable: true,
+      };
+    }
+    if (!value || value.byteLength === 0) continue;
+    chunks.push(value);
+    total += value.byteLength;
+    if (total > MAX_BUFFERED_BODY_BYTES) {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const buffered of chunks) {
+            controller.enqueue(buffered);
+          }
+          chunks.length = 0;
+        },
+        async pull(controller) {
+          const next = await reader.read();
+          if (next.done) {
+            controller.close();
+          } else if (next.value && next.value.byteLength > 0) {
+            controller.enqueue(next.value);
+          }
+        },
+        async cancel(reason) {
+          await reader.cancel(reason);
+        },
+      });
+      return { body: stream, replayable: false };
+    }
+  }
+}
 
 function buildTargetUrl(path: string[], search: string): string {
   const normalized = path[0] === "v1" ? path.slice(1) : path;
@@ -105,14 +187,10 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   const accessToken = req.cookies.get(COOKIE.access)?.value;
   const refreshToken = req.cookies.get(COOKIE.refresh)?.value;
 
-  // Body'ni bir marta o'qib olamiz — 401 bo'lsa so'rovni qayta yuborish kerak
-  const hasBody = req.method !== "GET" && req.method !== "HEAD";
-  const body = hasBody ? await req.arrayBuffer() : undefined;
-
   // Video uploadlar 500MB gacha bo'ladi va 2 hop'dan o'tadi
   // (brauzer→Next→backend) — 8s default ularga yetmaydi.
   // 500MB sekin tarmoqda bir necha daqiqa olishi mumkin.
-  const isUpload = (req.headers.get("content-type") ?? "").includes("multipart/form-data");
+  const isUpload = (req.headers.get("content-type") ?? "").toLowerCase().includes("multipart/form-data");
   const isStream = req.nextUrl.pathname.includes("/stream") || req.headers.has("range");
   // AI JSON import (max 200 savol) validatsiyasi 8s dan oshishi mumkin —
   // faqat shu route uchun 60s (boshqa route'lar o'zgarmaydi).
@@ -126,48 +204,80 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     /\/(mock\/)?attempts\/[^/]+\/(submit|answers|advance)\/?$/.test(req.nextUrl.pathname);
   const timeoutMs = isUpload || isStream ? 600_000 : isExamImport ? 60_000 : isHandIn ? 30_000 : 8_000;
 
-  const send = (token?: string) =>
-    fetch(target, {
-      method: req.method,
-      headers: forwardHeaders(req, token),
-      body: body && body.byteLength > 0 ? body : undefined,
-      cache: "no-store",
-      redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
-      ...(body && body.byteLength > 0 ? { duplex: "half" as const } : {}),
-    } as RequestInit & { duplex?: "half"; signal?: AbortSignal });
-
+  const prepared = await prepareRequestBody(req, isUpload);
   const startedAt = Date.now();
-  let upstream: Response;
-  try {
-    upstream = await send(accessToken);
-  } catch (error) {
-    return NextResponse.json(
-      { success: false, error: { code: "BACKEND_UNREACHABLE", message: "Server bilan aloqa yo'q" } },
-      { status: 502, headers: proxyFailure(req, failureReason(error), startedAt, timeoutMs) },
-    );
-  }
 
   let renewed: { accessToken: string; refreshToken?: string } | null = null;
   let sessionExpired = false;
+  let effectiveAccessToken = accessToken;
 
-  if (upstream.status === 401) {
-    const result = refreshToken ? await refreshSession(refreshToken) : null;
-    if (result === "pending") {
-      // Another request is rotating this cookie. Do not clear or replace it.
+  // Streamed uploads cannot be replayed after a 401, so refresh proactively if the
+  // short-lived access cookie already expired while the refresh cookie is present.
+  if (!prepared.replayable && !effectiveAccessToken && refreshToken) {
+    const preRefresh = await refreshSession(refreshToken);
+    if (preRefresh === "pending") {
       return NextResponse.json(
         { success: false, error: { code: "REFRESH_IN_PROGRESS", message: "Sessiya yangilanmoqda; qayta urinib ko'ring" } },
         { status: 409, headers: { "retry-after": "1", "cache-control": "no-store" } },
       );
     }
-    if (result === "unavailable") {
+    if (preRefresh === "unavailable") {
       return NextResponse.json(
         { success: false, error: { code: "BACKEND_UNREACHABLE", message: "Server bilan aloqa yo'q" } },
         { status: 502, headers: proxyFailure(req, "refresh_unavailable", startedAt, timeoutMs) },
       );
     }
-    renewed = result;
+    if (preRefresh) {
+      renewed = preRefresh;
+      effectiveAccessToken = preRefresh.accessToken;
+    }
+  }
+
+  const send = (token?: string) =>
+    fetch(target, {
+      method: req.method,
+      headers: forwardHeaders(req, token),
+      body: prepared.body as BodyInit | undefined,
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+      ...(prepared.body !== undefined ? { duplex: "half" as const } : {}),
+    } as RequestInit & { duplex?: "half"; signal?: AbortSignal });
+
+  let upstream: Response;
+  try {
+    upstream = await send(effectiveAccessToken);
+  } catch (error) {
+    const response = NextResponse.json(
+      { success: false, error: { code: "BACKEND_UNREACHABLE", message: "Server bilan aloqa yo'q" } },
+      { status: 502, headers: proxyFailure(req, failureReason(error), startedAt, timeoutMs) },
+    );
     if (renewed) {
+      response.cookies.set(COOKIE.access, renewed.accessToken, sessionCookieOptions(req, ACCESS_MAX_AGE));
+      if (renewed.refreshToken) response.cookies.set(COOKIE.refresh, renewed.refreshToken, sessionCookieOptions(req, REFRESH_MAX_AGE));
+    }
+    return response;
+  }
+
+  if (upstream.status === 401) {
+    if (!renewed) {
+      const result = refreshToken ? await refreshSession(refreshToken) : null;
+      if (result === "pending") {
+        // Another request is rotating this cookie. Do not clear or replace it.
+        return NextResponse.json(
+          { success: false, error: { code: "REFRESH_IN_PROGRESS", message: "Sessiya yangilanmoqda; qayta urinib ko'ring" } },
+          { status: 409, headers: { "retry-after": "1", "cache-control": "no-store" } },
+        );
+      }
+      if (result === "unavailable") {
+        return NextResponse.json(
+          { success: false, error: { code: "BACKEND_UNREACHABLE", message: "Server bilan aloqa yo'q" } },
+          { status: 502, headers: proxyFailure(req, "refresh_unavailable", startedAt, timeoutMs) },
+        );
+      }
+      renewed = result;
+    }
+    if (renewed && prepared.replayable) {
       try {
         upstream = await send(renewed.accessToken);
       } catch {
@@ -181,7 +291,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
         return response;
       }
     }
-    if (upstream.status === 401) {
+    if (upstream.status === 401 && (!renewed || prepared.replayable)) {
       sessionExpired = true;
     }
   }

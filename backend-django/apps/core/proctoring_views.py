@@ -116,7 +116,6 @@ def proctor_event_view(request, attempt_id: str):
     metadata = data.get("metadata")
     if metadata is not None and not isinstance(metadata, dict):
         raise ContractAPIException("VALIDATION_ERROR", "metadata must be an object", 400)
-    is_strict = data.get("isStrict", data.get("is_strict", attempt.mode == "timed"))
 
     result = proctoring.record_proctor_event(
         attempt,
@@ -126,7 +125,6 @@ def proctor_event_view(request, attempt_id: str):
         away_duration_ms=away_ms,
         metadata=metadata,
         actor_id=actor_id,
-        is_strict=bool(is_strict),
     )
     return success(result, 201)
 
@@ -151,7 +149,6 @@ def proctor_heartbeat_view(request, attempt_id: str):
     if is_away is not None:
         is_away = bool(is_away)
     ack_warning = bool(data.get("ackWarning") or data.get("ack_warning"))
-    is_strict = bool(data.get("isStrict", data.get("is_strict", attempt.mode == "timed")))
 
     result = proctoring.record_heartbeat(
         attempt,
@@ -160,7 +157,6 @@ def proctor_heartbeat_view(request, attempt_id: str):
         question_ref=question_ref,
         is_away=is_away,
         ack_warning=ack_warning,
-        is_strict=is_strict,
     )
     return success(result, 200)
 

@@ -337,6 +337,8 @@ def delete_topic(topic_id: str, hard: bool = False) -> bool:
 
 def save_topic_image(raw_bytes: bytes, mime_type: str = "image/jpeg") -> tuple[str, str]:
     """Saves image bytes under storage /media/topics/<uuid>.<ext> and returns (storage_key, public_url)."""
+    from .file_signatures import matches_image_signature
+
     if not raw_bytes:
         raise ContractAPIException("VALIDATION_ERROR", "Rasm fayli bo'sh bo'lishi mumkin emas", 400)
 
@@ -347,7 +349,12 @@ def save_topic_image(raw_bytes: bytes, mime_type: str = "image/jpeg") -> tuple[s
         "image/jpeg": ".jpg",
         "image/jpg": ".jpg",
     }
-    ext = ext_map.get((mime_type or "").lower(), ".jpg")
+    normalized_mime = (mime_type or "").split(";")[0].strip().lower()
+    if normalized_mime and normalized_mime not in ext_map:
+        raise ContractAPIException("INVALID_FILE_TYPE", "Rasm formati faqat JPG, PNG, WEBP yoki GIF bo'lishi kerak", 400)
+    ext = ext_map.get(normalized_mime, ".jpg")
+    if not matches_image_signature(raw_bytes[:32], ext):
+        raise ContractAPIException("INVALID_FILE_TYPE", "Rasm fayli imzosi noto'g'ri yoki buzilgan", 400)
     file_id = str(uuid.uuid4())
     filename = f"{file_id}{ext}"
 

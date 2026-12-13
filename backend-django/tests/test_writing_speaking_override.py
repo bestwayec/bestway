@@ -272,7 +272,7 @@ class WritingOcrViewTests(SimpleTestCase):
         }
 
         rf = APIRequestFactory()
-        fake_file = SimpleUploadedFile("page1.jpg", b"fake image bytes", content_type="image/jpeg")
+        fake_file = SimpleUploadedFile("page1.jpg", b"\xff\xd8\xff\xe0fake image bytes", content_type="image/jpeg")
         req = rf.post(
             "/api/backend/v1/mock/attempts/attempt-789/writing-ocr",
             {"file": fake_file, "questionId": "q-123"},

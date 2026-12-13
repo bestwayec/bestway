@@ -134,24 +134,39 @@ def exam_max_strikes(exam_id: str) -> int:
     return DEFAULT_MAX_STRIKES
 
 
+def is_attempt_strict(attempt: MockAttempt) -> bool:
+    """Server-authoritative strict proctoring flag derived from attempt mode and exam policy."""
+    if attempt.mode == "timed":
+        return True
+    policy = ProctorExamPolicy.objects.filter(exam_id=attempt.exam_id).first()
+    if policy and policy.strict_mode:
+        return True
+    return False
+
+
 def get_or_init_state(attempt: MockAttempt, *, is_strict: bool | None = None, lock: bool = False) -> ProctorAttemptState:
+    authoritative_strict = is_attempt_strict(attempt)
+    # Never allow downgrading strict mode from True to False (server policy/mode is authoritative).
+    effective_strict = authoritative_strict or (is_strict is True)
     qs = ProctorAttemptState.objects.select_for_update() if lock else ProctorAttemptState.objects
     state = qs.filter(attempt_id=attempt.id).first()
     if state is not None:
-        if is_strict is True and not state.is_strict:
+        if effective_strict and not state.is_strict:
             state.is_strict = True
             state.save(update_fields=["is_strict", "updated_at"])
         return state
-    default_strict = bool(is_strict) if is_strict is not None else (attempt.mode == "timed")
     state, _ = ProctorAttemptState.objects.get_or_create(
         attempt_id=attempt.id,
         defaults={
-            "is_strict": default_strict,
+            "is_strict": effective_strict,
             "max_strikes": exam_max_strikes(attempt.exam_id),
         },
     )
     if lock:
         state = ProctorAttemptState.objects.select_for_update().get(pk=state.pk)
+    if effective_strict and not state.is_strict:
+        state.is_strict = True
+        state.save(update_fields=["is_strict", "updated_at"])
     return state
 
 
@@ -318,7 +333,7 @@ def record_proctor_event(
     away_duration_ms: int = 0,
     metadata: dict | None = None,
     actor_id: str | None = None,
-    is_strict: bool = True,
+    is_strict: bool | None = None,
     now=None,
 ) -> dict:
     """Record a forensic proctoring event, apply coalescing & false-positive shield, update risk & auto-lock."""
@@ -520,7 +535,7 @@ def record_heartbeat(
     question_ref: str = "",
     is_away: bool | None = None,
     ack_warning: bool = False,
-    is_strict: bool = True,
+    is_strict: bool | None = None,
     now=None,
 ) -> dict:
     """Validate active session token, detect >20s offline gaps, and return authoritative lock/command state."""
@@ -846,10 +861,30 @@ def get_proctor_timeline(actor, attempt_id: str) -> dict:
     }
 
 
+def _other_live_supervised_attempt_ids(teacher_id: str) -> set[str]:
+    """Return attempt IDs from live exam sessions supervised by a DIFFERENT teacher."""
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass(%s) IS NOT NULL", ['"LiveExamParticipant"'])
+        if not cursor.fetchone()[0]:
+            return set()
+        cursor.execute(
+            '''SELECT p.attempt_id
+               FROM "LiveExamParticipant" p
+               JOIN "LiveExamSession" s ON s.id = p.session_id
+               WHERE s.teacher_id <> %s AND p.attempt_id IS NOT NULL''',
+            [teacher_id],
+        )
+        return {row[0] for row in cursor.fetchall() if row[0]}
+
+
 def _authorized_attempt_queryset(actor, *, group_id: str = ""):
     qs = MockAttempt.objects.select_related("exam", "student__user")
     if actor.role == "teacher":
         from .classroom_results import assignment_attempts
+        from .homework_scoring import ASSIGNMENT_KEY
+        from .models import HomeworkSubmission
         from .teacher_gradebook import _live_supervised_attempt_ids
 
         teacher_groups = list(
@@ -857,12 +892,40 @@ def _authorized_attempt_queryset(actor, *, group_id: str = ""):
             .exclude(id__in=ClassroomArchive.objects.values("group_id"))
             .values_list("id", flat=True)
         )
+        if group_id and group_id not in teacher_groups:
+            return qs.none()
         enrolled_students = list(
             active_enrollments(group_id__in=teacher_groups).values_list("student_id", flat=True)
         ) if teacher_groups else []
         assigned_ids = set(assignment_attempts(qs, teacher_id=actor.id, include_practice_shares=False).values_list("id", flat=True))
         live_ids = _live_supervised_attempt_ids(actor.id)
-        qs = qs.filter(Q(id__in=assigned_ids) | Q(id__in=live_ids) | Q(student_id__in=enrolled_students))
+        direct_ids = assigned_ids | live_ids
+
+        excluded_ids = set()
+        if enrolled_students:
+            enrolled_qs = qs.filter(student_id__in=enrolled_students).exclude(id__in=direct_ids)
+            sub_attempt_ids = set(
+                HomeworkSubmission.objects.filter(
+                    student_id__in=enrolled_students,
+                    source="exam_attempt",
+                    attempt_id__isnull=False,
+                ).values_list("attempt_id", flat=True)
+            )
+            other_live_ids = _other_live_supervised_attempt_ids(actor.id)
+            potentially_supervised = enrolled_qs.filter(
+                Q(media_state__has_key=ASSIGNMENT_KEY)
+                | Q(id__in=sub_attempt_ids)
+                | Q(id__in=other_live_ids)
+            )
+            for candidate in potentially_supervised:
+                _, supervisor_id = resolve_attempt_supervision(candidate)
+                if supervisor_id and supervisor_id != actor.id:
+                    excluded_ids.add(candidate.id)
+
+        enrolled_filter = Q(student_id__in=enrolled_students)
+        if excluded_ids:
+            enrolled_filter &= ~Q(id__in=excluded_ids)
+        qs = qs.filter(Q(id__in=direct_ids) | enrolled_filter)
     if group_id:
         student_ids = list(active_enrollments(group_id=group_id).values_list("student_id", flat=True))
         qs = qs.filter(student_id__in=student_ids)
@@ -929,7 +992,10 @@ def get_live_proctor_dashboard(actor, *, group_id: str = "", include_recent_minu
     student_ids = {a.student_id for a in attempts}
     student_group_map = {}
     if student_ids:
-        for enr in active_enrollments(student_id__in=student_ids).select_related("group"):
+        enr_qs = active_enrollments(student_id__in=student_ids).select_related("group")
+        if actor.role == "teacher":
+            enr_qs = enr_qs.filter(group__teacher_id=actor.id)
+        for enr in enr_qs:
             if enr.student_id not in student_group_map and enr.group:
                 student_group_map[enr.student_id] = (enr.group_id, enr.group.name)
 

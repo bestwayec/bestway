@@ -165,7 +165,7 @@ class TopicServiceAndViewsTestCase(TransactionTestCase):
         """Test save_topic_image writing to media/topics and returning keys."""
         with TemporaryDirectory() as tmp_dir:
             with patch.dict(os.environ, {"STORAGE_DIR": tmp_dir, "PUBLIC_URL": "https://api.bestway.uz"}):
-                raw_data = b"fake-jpg-binary-image-data-for-chart"
+                raw_data = b"\xff\xd8\xff\xe0fake-jpg-binary-image-data-for-chart"
                 key, url = topic_service.save_topic_image(raw_data, "image/jpeg")
 
                 self.assertTrue(key.startswith("topics/"))
@@ -334,7 +334,7 @@ class TopicServiceAndViewsTestCase(TransactionTestCase):
         admin = SimpleNamespace(id="admin-img", role="admin", is_authenticated=True)
         self.client.force_authenticate(admin)
 
-        img_file = SimpleUploadedFile("diagram.jpg", b"fake-jpg-content", content_type="image/jpeg")
+        img_file = SimpleUploadedFile("diagram.jpg", b"\xff\xd8\xff\xe0fake-jpg-content", content_type="image/jpeg")
 
         with TemporaryDirectory() as tmp_dir:
             with patch.dict(os.environ, {"STORAGE_DIR": tmp_dir}):

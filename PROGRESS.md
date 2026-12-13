@@ -7,6 +7,20 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 64-BLOK: Security Audit Hardening — Proctoring, Live Exam Rooms, Gradebook & Upload Paths (branch `fix/security-audit-hardening`)
+- **Live Exam Room RBAC & Ownership (`exam_mode_views.py`, `live_exam_service.py`, `throttling.py`, `settings/base.py`)**:
+  - `GET /live-room/<room_pin>/proctor-status` uchun `require_role("teacher", "admin", "super_admin")` qo'shildi va `assert_session_manager(actor, session)` yordamchisi chiqarilib `get_monitor_data`, `export_session_excel`, `get_proctor_status`, `close_session` hamda `handle_proctor_action` bo'ylab majburiy qilindi (cross-teacher IDOR va talaba PII sizib chiqishi bartaraf etildi).
+  - `GET /mock/live-rooms/pin/<pin>` va `GET /mock/live-rooms/<room_id>` javoblari minimal join maydonlari bilan cheklandi, guruh/qatnashchi ruxsat tekshiruvlari va 6 xonali PIN qidiruvi uchun `LiveRoomPinThrottle` (`10/min`) qo'shildi.
+- **Server-Authoritative Strict Proctoring v2 & Dashboard Scope (`proctoring.py`, `proctoring_views.py`, `live_exam_guard.py`)**:
+  - `proctor_event_view` va `proctor_heartbeat_view` mijozdan keladigan `isStrict: false` qiymatini qabul qilmaydi; `is_attempt_strict()` (`attempt.mode == "timed"` / `ProctorExamPolicy`) server-avtoritar qilindi va `is_strict` hech qachon `True` dan `False` ga tushirilmaydi.
+  - `_authorized_attempt_queryset()` ichida `enrolled_students` tarmog'idan boshqa o'qituvchi nazoratidagi urinishlar chiqarib tashlandi va `live_exam_guard.py` dagi `LiveExamSession`/`LiveExamParticipant` ustun nomlari (`group_id`, `teacher_id`, `joined_at`) tuzatildi.
+- **Gradebook Group Isolation (`teacher_gradebook.py`)**:
+  - `_attempt_group_map()` va `group_options` o'qituvchilar uchun qat'iy `Group.objects.filter(teacher_id=actor.id)` bilan cheklandi; mos kelmagan qatorlar `—` sifatida belgilanadi.
+- **Upload Streaming, Magic-Byte Validation & Dependency Patching (`route.ts`, `file_signatures.py`, `mock_media.py`, `content_media.py`, `topic_service.py`, `legacy_authoring.py`, `mock_attempt_views.py`, `requirements/base.txt`)**:
+  - Next.js `/api/backend/[...path]` proxy'sida katta/multipart yuklamalarda to'liq `ArrayBuffer` buferlash olib tashlandi (1 MiB chegarali replay buferi + `ReadableStream` oqimli uzatish va muddati o'tgan access cookie uchun proaktiv refresh).
+  - Barcha media yuklash yo'llariga (rasm, audio, video, OCR) magic-byte imzo tekshiruvi qo'shildi.
+  - `PyJWT==2.15.1` va `djangorestframework==3.18.3` ga xavfsiz patch yangilandi (`next@16.4.6` va `sharp@0.35.5` allaqachon joriy CVE lardan himoyalangan).
+
 ### 63-BLOK: Strict Mode v2, 3x Teacher Proctoring & Interactive CD-IELTS Post-Exam Review Mode (branch `feat/strict-proctoring-and-cd-review`)
 - **Milestone 1 — Backend Server-Authoritative Strict Proctoring Engine & Heartbeat API (`models.py`, `migrations/0036_strict_proctoring_v2.py`, `proctoring.py`, `proctoring_views.py`, `mock_attempts.py`, `mock_submissions.py`, `urls.py`)**:
   - Yangi Django-boshqariluvchi `ProctorExamPolicy`, `ProctorAttemptState` va `ProctorEvent` modellari qo'shildi (`db_constraint=False`, Prisma jadvallari o'zgartirilmadi; `test_migration_safety.py` & `test_migration_graph.py` 100% PASS).

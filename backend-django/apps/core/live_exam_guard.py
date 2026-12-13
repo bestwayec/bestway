@@ -121,11 +121,11 @@ def resolve_attempt_supervision(attempt: MockAttempt) -> tuple[str | None, str |
         cursor.execute("SELECT to_regclass(%s) IS NOT NULL", ['"LiveExamParticipant"'])
         if cursor.fetchone()[0]:
             cursor.execute(
-                '''SELECT s."groupId", s."teacherId"
+                '''SELECT s.group_id, s.teacher_id
                    FROM "LiveExamParticipant" p
                    JOIN "LiveExamSession" s ON s.id = p.session_id
                    WHERE p.attempt_id = %s AND p.student_id = %s AND s.exam_id = %s
-                   ORDER BY p."joinedAt" DESC LIMIT 1''',
+                   ORDER BY p.joined_at DESC LIMIT 1''',
                 [attempt.id, attempt.student_id, attempt.exam_id],
             )
             row = cursor.fetchone()

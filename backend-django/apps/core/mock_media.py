@@ -27,6 +27,11 @@ from common.api.exceptions import ContractAPIException
 from common.auth.authentication import OptionalMockJWTAuthentication
 from common.auth.permissions import Authenticated
 
+from .file_signatures import (
+    matches_audio_signature,
+    matches_image_signature,
+    read_header,
+)
 from .mock_authoring import (
     _group_or_throw,
     assert_author,
@@ -137,6 +142,11 @@ def validate_upload(upload, field='file', *, staged=False):
     limit = (100 if staged else int(os.environ.get('MAX_UPLOAD_MB', '500'))) * 1024 * 1024
     if upload.size > limit:
         raise ContractAPIException('FILE_TOO_LARGE', 'Fayl hajmi ruxsat etilganidan katta', 400)
+    header = read_header(upload)
+    if audio and not matches_audio_signature(header, extension):
+        raise ContractAPIException('INVALID_FILE_TYPE', 'Audio fayl imzosi noto\'g\'ri yoki buzilgan', 400)
+    if image and not matches_image_signature(header, extension):
+        raise ContractAPIException('INVALID_FILE_TYPE', 'Rasm fayli imzosi noto\'g\'ri yoki buzilgan', 400)
 
 
 def store_upload(upload, field='file', *, staged=False, folder='mock'):

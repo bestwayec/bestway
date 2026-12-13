@@ -41,9 +41,10 @@ class ContentStorageTests(SimpleTestCase):
         with TemporaryDirectory() as directory,patch.dict(os.environ,{'STORAGE_DIR':directory}):
             content_media.initialize_storage()
             self.assertTrue(all((Path(directory)/name).is_dir() for name in ('videos','gallery','teachers','thumbnails')))
-            key=content_media.save_upload(SimpleUploadedFile('photo.PNG',b'image','image/png'),'teachers')
+            png_bytes=b'\x89PNG\r\n\x1a\nimage'
+            key=content_media.save_upload(SimpleUploadedFile('photo.PNG',png_bytes,'image/png'),'teachers')
             self.assertTrue(key.startswith('teachers/'));self.assertTrue(key.endswith('.png'))
-            self.assertEqual(content_media.storage_path(key).read_bytes(),b'image')
+            self.assertEqual(content_media.storage_path(key).read_bytes(),png_bytes)
             content_media.delete_file(key);self.assertFalse(content_media.storage_path(key).exists())
             content_media.delete_file(key)
 

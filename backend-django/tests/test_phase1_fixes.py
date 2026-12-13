@@ -57,7 +57,7 @@ def test_signature_rejects_foreign_user():
 
 def test_upload_speaking_rejects_small_audio():
     actor = SimpleNamespace(id="student_1")
-    small_file = SimpleUploadedFile("test.webm", b"too small", content_type="audio/webm")
+    small_file = SimpleUploadedFile("test.webm", b"\x1a\x45\xdf\xa3small", content_type="audio/webm")
 
     with pytest.raises(ContractAPIException) as exc:
         upload_speaking(actor, "att_1", "q_1", small_file)
@@ -144,7 +144,7 @@ def test_seed_media_identical_files_are_idempotent(tmp_path, settings, monkeypat
 @pytest.mark.django_db
 @pytest.mark.parametrize("size", [1023, 1024, 1025])
 def test_speaking_upload_size_boundary(size):
-    upload = SimpleUploadedFile("test.webm", b"x" * size, content_type="audio/webm")
+    upload = SimpleUploadedFile("test.webm", b"\x1a\x45\xdf\xa3" + b"x" * (size - 4), content_type="audio/webm")
     with patch("apps.core.mock_attempts.own", side_effect=RuntimeError("reached ownership check")):
         if size < 1024:
             with pytest.raises(ContractAPIException) as exc:
