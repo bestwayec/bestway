@@ -36,6 +36,7 @@ from . import vocabulary_views as vocabulary
 from . import parent_views as parents
 from . import vocab_battle_views as vocab_battle
 from . import runner_game_views as runner_game
+from . import chat_views as chat
 from . import lms_views as lms
 from .item_bank_views import item_bank_view
 from .mock_attempt_views import (
@@ -936,4 +937,26 @@ urlpatterns = [
     path('games/runner/leaderboard/', runner_game.runner_leaderboard_view),
     path('v1/games/runner/leaderboard', runner_game.runner_leaderboard_view),
     path('v1/games/runner/leaderboard/', runner_game.runner_leaderboard_view),
+
+    # In-App Messenger (Wave 2 — Phase 2)
+    path('chat/threads', chat.threads_view),
+    path('chat/threads/', chat.threads_view),
+    path('chat/threads/direct', chat.direct_thread_view),
+    path('chat/threads/direct/', chat.direct_thread_view),
+    path('chat/threads/<str:thread_id>/messages', chat.thread_messages_view),
+    path('chat/threads/<str:thread_id>/messages/', chat.thread_messages_view),
+    path('chat/threads/<str:thread_id>/read', chat.thread_read_view),
+    path('chat/threads/<str:thread_id>/read/', chat.thread_read_view),
+    path('chat/threads/<str:thread_id>/voice', chat.thread_voice_view),
+    path('chat/threads/<str:thread_id>/voice/', chat.thread_voice_view),
+    path('chat/messages/<str:message_id>/audio', chat.message_audio_view),
+    path('chat/messages/<str:message_id>/audio/', chat.message_audio_view),
+    path('chat/messages/<str:message_id>/forward-telegram', chat.forward_telegram_view),
+    path('chat/messages/<str:message_id>/forward-telegram/', chat.forward_telegram_view),
+    path('chat/unread-count', chat.unread_count_view),
+    path('chat/unread-count/', chat.unread_count_view),
+    path('chat/contacts', chat.contacts_view),
+    path('chat/contacts/', chat.contacts_view),
+    path('chat/shareables', chat.shareables_view),
+    path('chat/shareables/', chat.shareables_view),
 ]

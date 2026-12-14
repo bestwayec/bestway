@@ -89,6 +89,13 @@ const FILES = [
   "src/components/groups/groups-view.tsx",
   "src/components/groups/group-form-dialog.tsx",
   "src/components/groups/student-transfer-dialog.tsx",
+  "src/components/app/messages-badge-button.tsx",
+  "src/components/chat/MessengerView.tsx",
+  "src/components/chat/MessageBubble.tsx",
+  "src/components/chat/VoiceRecorderBar.tsx",
+  "src/components/chat/NewDmDialog.tsx",
+  "src/components/chat/ShareCardDialog.tsx",
+  "src/app/[locale]/(app)/messages/page.tsx",
 ];
 
 /** Microphone and recording screens: every message the student reads comes from the catalogue (no literal in either language). */
@@ -100,6 +107,7 @@ const MEDIA_FILES = [
   // Handwriting upload (OCR) and the AI writing checker: toasts come from the catalogue too.
   "src/components/mock/writing-image-ocr.tsx",
   "src/components/dashboard/InstantAiCheckerModal.tsx",
+  "src/components/chat/VoiceRecorderBar.tsx",
 ];
 // A quoted literal with words in it; a template that only interpolates translated text is fine.
 const LITERAL_MESSAGE = /\b(setError|toast\.(?:error|success|info|warning))\(\s*["'`][^"'`$]*[A-Za-z]{3}/;

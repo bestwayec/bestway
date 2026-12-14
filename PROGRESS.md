@@ -7,7 +7,22 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
-### 70-BLOK: Wave 2 — Phase 1: Exam Builder 2.0 (branch `feat/exam-builder-2-0`)
+### 71-BLOK: Wave 2 — Phase 2: In-App Messenger for Groups & Teacher-Student Communication (branch `feat/in-app-messenger`)
+- **Backend Models & Additive Pure Django Migration (`apps/core/models.py`, `migrations/0038_in_app_messenger.py`, `test_migration_graph.py`)**:
+  - `ChatThread` (`group` | `direct`, 1:1 `Group` bilan avtomatik bog'lanish va deterministik `direct_key`), `ChatParticipant` (`last_read_at`, `muted`, `unique_chat_participant`) va `ChatMessage` (`text` | `voice` | `result_card` | `assignment_card` | `system`, `audio_key`/`audio_url`/`audio_duration_sec`, `metadata`, `edited_at`, `deleted_at`) faqat qo'shimcha (additive, zero destructive SQL) migratsiya bilan qo'shildi.
+- **Backend REST API, RBAC, Voice Notes & Telegram Forward (`chat_service.py`, `chat_views.py`, `urls.py`)**:
+  - `GET /v1/chat/threads` (faol guruhlar uchun guruh chatini avtomatik yaratish, arxivlangan guruhlarni chiqarib tashlash, `unreadCount` va oxirgi xabar ko'rinishi), `POST /v1/chat/threads/direct` (ustoz ↔ biriktirilgan o'quvchi DM), `GET/POST /v1/chat/threads/<id>/messages` (cursor pagination `?before`/`?after`, 2000 belgilik matn va bosiladigan `assignment_card`/`result_card` kartalarini RBAC va xavfsiz relative `href` tekshiruvi bilan yuborish), `POST /v1/chat/threads/<id>/read`, `GET /v1/chat/unread-count`, `GET /v1/chat/contacts`, `GET /v1/chat/shareables`.
+  - `POST /v1/chat/threads/<id>/voice` & `GET /v1/chat/messages/<id>/audio`: 60 soniya / 5 MB cheklovli ovozli xabarlar (WebM/OGG/MP3/M4A) `file_signatures.py` + `seek(0)` magic-byte tekshiruvi bilan `private/chat_voice/` ga saqlanadi va faqat avtorizatsiyalangan ishtirokchilarga Range streaming orqali uzatiladi.
+  - `POST /v1/chat/messages/<id>/forward-telegram`: faqat guruh ustoz/admini uchun bog'langan Telegram guruhiga `telegram_outbox` orqali idempotent va HTML-escape qilingan bir bosishda yo'naltirish.
+- **Frontend Messenger UI, Live Badge & EN/UZ i18n (`messages/page.tsx`, `MessengerView.tsx`, `MessageBubble.tsx`, `VoiceRecorderBar.tsx`, `NewDmDialog.tsx`, `ShareCardDialog.tsx`, `MessagesBadgeButton`, `use-chat-unread.ts`, `chat-types.ts`, `nav.ts`, `proxy.ts`, `en.json`, `uz.json`)**:
+  - Topbar va yon menyuga **Messages** bandi hamda ko'rinadigan tabda har 20 soniyada yangilanuvchi jonli o'qilmagan xabarlar nishoni (`useChatUnread`) qo'shildi.
+  - Responsive ikki panelli `/messages` interfeysi: `All`/`Groups`/`Direct` filtrlari, qidiruv, **New DM** tanlagich, `Enter`/`Shift+Enter` yozish oynasi, 60 soniyagacha jonli taymer va oldindan tinglashga ega **Voice Note** yozgich (`MediaRecorder`), **Share Assignment / Result** tanlagich, bosiladigan vazifa/natija kartalari hamda Telegram bog'langan guruhlarda **"Send to Telegram"** tugmasi.
+  - To'liq `en`/`uz` tarjimalar, semantik dizayn tokenlari (`design-system.spec.ts`) va hardcode-siz UI matnlari (`no-hardcoded-ui-text.spec.ts`) bilan himoyalandi.
+- **Testlar va Tekshiruvlar**:
+  - Backend: `python manage.py makemigrations --check --dry-run` (`No changes detected`) + `pytest tests/test_chat_messenger.py tests/test_migration_graph.py tests/test_migration_safety.py` (**11 passed, 0 failed**).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**177/177** test files, **1,210/1,210** tests passed, jumladan `chat-messenger.spec.ts`, `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts`, `design-system.spec.ts`, `role-routing.spec.ts`).
+
+### 70-BLOK: Wave 2 — Phase 1: Exam Builder 2.0 (merged via PR #247)
 - **Debounced Auto-Save & Local Undo/Redo (`ExamBuilder.tsx`, `undo-history.ts`, `GroupEditor.tsx`, `ReadingPassageEditor.tsx`, `ListeningPartEditor.tsx`, `WritingTaskEditor.tsx`, `SpeakingTaskEditor.tsx`, `*SectionPanel.tsx`, `OverviewPanel.tsx`)**:
   - Qoralama (draft) imtihonlar uchun 2.5 soniyali debounced avtomatik saqlash va aniq holat indikatori (`Saving…`, `All changes saved`, `Save failed — Retry`) qo'shildi; qo'lda `Save Draft` to'liq saqlandi va avtomatik saqlash yakunlanganda yoki kutilayotgan qoralama muvaffaqiyatli flush qilinganda ortiqcha `"Discard unsaved changes?"` ogohlantirishlari chiqmaydi.
   - Barcha faol bo'lim va savol muharrirlariga xotirani tejovchi 30 ta snapshot bilan chegaralangan (`DEFAULT_UNDO_LIMIT = 30`) lokal Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`) va avtomatik saqlashdan so'ng ham bekor qilish tarixini yo'qotmaydigan `sync` mexanizmi qo'shildi.
@@ -62,16 +77,16 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
   - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npx vitest run --maxWorkers=2` (**174/174** test files, **1,171/1,171** tests passed).
 
 ## Jarayonda
-- `feat/exam-builder-2-0` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va yashil bo'lgach squash-merge qilish.
+- `feat/in-app-messenger` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
 
 ## Keyingi qadamlar
-- Wave 2 — Phase 1 (`Exam Builder 2.0`) PR barcha CI tekshiruvlaridan o'tgach `main` ga birlashtirish va lokal `main` ni sinxronlash.
+- Wave 2 — Phase 2 (`In-App Messenger`) PR barcha CI tekshiruvlaridan o'tgach `main` ga birlashtirish va lokal `main` ni sinxronlash.
 - Wave 2 ning keyingi bosqichlariga o'tish.
 
 ## Muhim qarorlar
-- Auto-save faqat qoralama (`draft`) imtihonlar uchun faollashtirildi (nashr qilingan imtihonlarda jonli talabalarga kutilmagan ta'sir bo'lmasligi uchun qo'lda saqlash saqlandi).
-- Avtomatik saqlashda lokal Undo/Redo tarixi `sync` amali orqali saqlab qolinadi (`savedQuestionId` server ID lari barcha snapshotlarga ulanadi), xotira iste'moli esa 30 snapshot bilan cheklandi.
-- Ko'p guruhli qayta raqamlash va Auto-Fix saqlashda backend `_assert_numbers` bilan to'qnashuv chiqmasligi uchun 2-bosqichli vaqtinchalik raqam offseti (`persistExamPatches`) qo'llandi.
+- Ovozli xabarlar `private/chat_voice/` papkasida saqlanib, `GET /v1/chat/messages/<id>/audio` orqali qat'iy ishtirokchi RBAC va HTTP Range oqimi bilan uzatiladi (ommaviy `/media/` orqali hech qachon ochilmaydi).
+- Yengil arxitektura (4 GB RAM / Contabo VPS): qo'shimcha og'ir broker/WebSocket servislarisiz tab ko'rinishiga bog'liq (`document.visibilityState === "visible"`) 20 soniyalik unread polling va 8 soniyalik inkremental (`?after=`) xabar pollingi qo'llandi.
+- Telegramga yo'naltirish `telegram_outbox` orqali `chat_forward:<message_id>:<chat_id>` deterministik kaliti bilan to'liq idempotent va `html.escape` orqali xavfsiz qilindi.
 
 ### 67-BLOK: Phase 4 — Set-Based Subway Vocab Runner, Group Assignments & Exam Vocabulary (merged via PR #244)
 - **Backend Models & Additive Pure Django Migration (`apps/core/models.py`, `migrations/0037_vocab_runner_groups_and_exam_tracks.py`, `test_migration_graph.py`)**:

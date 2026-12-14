@@ -5,6 +5,7 @@ import { ChevronDown } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Link, usePathname } from "@/i18n/navigation";
 import { groupedNavForRole, isActive, type NavItem, type NavSectionId } from "@/lib/nav";
+import { formatUnreadBadge } from "@/lib/chat-types";
 import type { Role } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -36,7 +37,19 @@ function writeFolded(ids: string[]) {
   listeners.forEach((notify) => notify());
 }
 
-function NavLink({ item, active, collapsed, label }: { item: NavItem; active: boolean; collapsed: boolean; label: string }) {
+function NavLink({
+  item,
+  active,
+  collapsed,
+  label,
+  badge,
+}: {
+  item: NavItem;
+  active: boolean;
+  collapsed: boolean;
+  label: string;
+  badge?: string;
+}) {
   const Icon = item.icon;
   return (
     <Link
@@ -55,7 +68,15 @@ function NavLink({ item, active, collapsed, label }: { item: NavItem; active: bo
         className={cn("absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-brand transition-opacity", active ? "opacity-100" : "opacity-0")}
       />
       <Icon className={cn("size-[18px] shrink-0", active ? "text-brand" : "text-fg-muted group-hover:text-fg")} aria-hidden />
-      {!collapsed && <span className="min-w-0 truncate">{label}</span>}
+      {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
+      {!collapsed && badge && (
+        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-danger px-1.5 text-[10px] font-semibold text-white tabular-nums">
+          {badge}
+        </span>
+      )}
+      {collapsed && badge && (
+        <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-danger" />
+      )}
     </Link>
   );
 }
@@ -64,7 +85,15 @@ function NavLink({ item, active, collapsed, label }: { item: NavItem; active: bo
  * Role-aware grouped navigation (Learning, Exams, Users, Reports, Settings). The routes come from navForRole,
  * so a role never sees a section item it cannot open. The section holding the current page stays open.
  */
-export function SidebarSections({ role, collapsed }: { role: Role; collapsed: boolean }) {
+export function SidebarSections({
+  role,
+  collapsed,
+  unreadMessages = 0,
+}: {
+  role: Role;
+  collapsed: boolean;
+  unreadMessages?: number;
+}) {
   const t = useTranslations("nav");
   const ts = useTranslations("nav.sections");
   const pathname = usePathname();
@@ -72,6 +101,7 @@ export function SidebarSections({ role, collapsed }: { role: Role; collapsed: bo
   const { top, sections } = React.useMemo(() => groupedNavForRole(role), [role]);
   const foldedRaw = React.useSyncExternalStore(subscribe, readFolded, () => "");
   const folded = React.useMemo(() => new Set(foldedRaw.split(",").filter(Boolean)), [foldedRaw]);
+  const chatBadge = formatUnreadBadge(unreadMessages);
 
   const toggle = (id: NavSectionId) => {
     const next = new Set(folded);
@@ -93,7 +123,14 @@ export function SidebarSections({ role, collapsed }: { role: Role; collapsed: bo
           return (
             <div key={section.id} role="group" aria-label={ts(section.id)} className="space-y-1 border-t border-border/60 pt-2">
               {section.items.map((item) => (
-                <NavLink key={item.href} item={item} active={isActive(pathname, item.href)} collapsed label={t(item.key)} />
+                <NavLink
+                  key={item.href}
+                  item={item}
+                  active={isActive(pathname, item.href)}
+                  collapsed
+                  label={t(item.key)}
+                  badge={item.key === "messages" ? chatBadge : undefined}
+                />
               ))}
             </div>
           );
@@ -116,7 +153,14 @@ export function SidebarSections({ role, collapsed }: { role: Role; collapsed: bo
             </button>
             <div id={panelId} role="group" aria-label={ts(section.id)} hidden={!open} className="mt-0.5 space-y-1">
               {section.items.map((item) => (
-                <NavLink key={item.href} item={item} active={isActive(pathname, item.href)} collapsed={false} label={t(item.key)} />
+                <NavLink
+                  key={item.href}
+                  item={item}
+                  active={isActive(pathname, item.href)}
+                  collapsed={false}
+                  label={t(item.key)}
+                  badge={item.key === "messages" ? chatBadge : undefined}
+                />
               ))}
             </div>
           </div>

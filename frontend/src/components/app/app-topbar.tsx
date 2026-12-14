@@ -6,6 +6,7 @@ import { Brand } from "@/components/brand";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { NotificationsBell } from "./notifications-bell";
+import { MessagesBadgeButton } from "./messages-badge-button";
 import { GuardAlertsBell } from "./teacher-guard-alerts";
 import { UserMenu } from "./user-menu";
 import { navForRole, isActive } from "@/lib/nav";
@@ -33,6 +34,7 @@ export function AppTopbar({ role }: { role: Role }) {
           <ThemeToggle />
         </div>
         <GuardAlertsBell />
+        <MessagesBadgeButton role={role} />
         <NotificationsBell />
         <UserMenu />
       </div>
