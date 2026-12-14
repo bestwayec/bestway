@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, Mic, Plus, Save, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, GripVertical, Mic, Plus, Save, Trash2, XCircle } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -17,7 +18,11 @@ import { ApiError } from "@/lib/api-client";
 import type { MockExamDetail } from "@/lib/types";
 import { groupIssueCount } from "./checks";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { tx, type Selection } from "./types";
+import { UndoRedoBar } from "./UndoRedoBar";
+import { useUndoableState } from "./undo-history";
+import { reorderGroupsInSection } from "./reorder";
+import { persistExamPatches } from "./persist";
+import { tx, type RegisterSaveFn, type SaveDraftOptions, type Selection } from "./types";
 
 /**
  * Speaking section view: a clean task list.
@@ -33,27 +38,35 @@ export function SpeakingSectionPanel({
   onSelect,
   registerSave,
   onDirty,
+  onActivity,
 }: {
   examId: string;
   detail: MockExamDetail;
   sectionId: string;
   onSelect: (s: Selection) => void;
-  registerSave: (fn: (() => Promise<boolean>) | null) => void;
+  registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
+  onActivity?: () => void;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
+  const qc = useQueryClient();
   const section = detail.sections.find((s) => s.id === sectionId);
   const update = useUpdateMockSection(examId);
   const delSection = useDeleteMockSection(examId);
   const createGroup = useCreateMockGroup(examId);
 
-  const [title, setTitle] = React.useState(section?.title ?? "");
-  const [duration, setDuration] = React.useState(
-    section?.durationMinutes != null ? String(section.durationMinutes) : "",
-  );
-  const [instructions, setInstructions] = React.useState(section?.instructions ?? "");
+  const formHistory = useUndoableState(() => ({
+    title: section?.title ?? "",
+    duration: section?.durationMinutes != null ? String(section.durationMinutes) : "",
+    instructions: section?.instructions ?? "",
+  }));
+  const { title, duration, instructions } = formHistory.value;
+  const setForm = formHistory.set;
   const [saving, setSaving] = React.useState(false);
+  const [reordering, setReordering] = React.useState(false);
+  const [dragIndex, setDragIndex] = React.useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = React.useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [creating, setCreating] = React.useState(false);
 
@@ -66,13 +79,17 @@ export function SpeakingSectionPanel({
     );
   }, [title, duration, instructions, section]);
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  React.useEffect(() => {
+    if (dirty) onActivity?.();
+  }, [dirty, title, duration, instructions, onActivity]);
 
-  const save = React.useCallback(async () => {
+  const save = React.useCallback(async (opts?: SaveDraftOptions) => {
+    const silent = opts?.silent === true;
     if (!section) return false;
     const isMultilevel = detail.type === "multilevel";
     const dur = duration.trim() === "" ? null : Number(duration);
     if (dur !== null && (!Number.isInteger(dur) || dur < 1 || dur > 300)) {
-      toast.error(tx(t, "durationInvalid", "Duration must be 1–300 minutes."));
+      if (!silent) toast.error(tx(t, "durationInvalid", "Duration must be 1–300 minutes."));
       return false;
     }
     setSaving(true);
@@ -85,10 +102,10 @@ export function SpeakingSectionPanel({
           instructions: instructions.trim() || undefined,
         },
       });
-      toast.success(tc("saved"));
+      if (!silent) toast.success(tc("saved"));
       return true;
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
+      if (!silent) toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
       return false;
     } finally {
       setSaving(false);
@@ -96,13 +113,39 @@ export function SpeakingSectionPanel({
   }, [section, detail.type, title, duration, instructions, update, t, tc]);
 
   React.useEffect(() => {
-    registerSave(() => save());
+    registerSave((opts) => save(opts));
     return () => registerSave(null);
   }, [registerSave, save]);
 
   if (!section) return null;
 
   const tasks = [...section.groups].sort((a, b) => a.sortOrder - b.sortOrder);
+
+  async function handleReorderTasks(fromIndex: number, toIndex: number) {
+    if (!section || reordering) return;
+    const result = reorderGroupsInSection(tasks, fromIndex, toIndex, "speaking");
+    if (!result.changed) return;
+    setReordering(true);
+    try {
+      const patchedSections = detail.sections.map((s) =>
+        s.id === section.id ? { ...s, groups: result.groups } : s,
+      );
+      await persistExamPatches({
+        examId,
+        originalSections: detail.sections,
+        patchedSections,
+        updatedSectionIds: [],
+        updatedGroupIds: result.renumberedGroupIds,
+        reorderedGroupIds: result.groups.map((g) => g.id),
+        queryClient: qc,
+      });
+      toast.success(tx(t, "groupsReordered", "Order updated and question numbering synced."));
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
+    } finally {
+      setReordering(false);
+    }
+  }
 
   async function handleAddTask() {
     if (!section || creating) return;
@@ -165,42 +208,72 @@ export function SpeakingSectionPanel({
               const ready = issues === 0 && prompt !== "";
               const label = g.title?.trim() || `Part ${gi + 1}`;
               return (
-                <button
+                <div
                   key={g.id}
-                  type="button"
-                  onClick={() => onSelect({ kind: "group", groupId: g.id })}
-                  aria-label={`${label} — ${ready ? "Ready" : "Needs attention"}`}
-                  className="rounded-card border border-border bg-surface p-4 text-left transition hover:border-fg-subtle focus-visible:outline-2 focus-visible:outline-brand"
+                  draggable={tasks.length > 1 && !reordering}
+                  onDragStart={(e) => {
+                    setDragIndex(gi);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", String(gi));
+                  }}
+                  onDragOver={(e) => {
+                    if (dragIndex == null) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (dragOverIndex !== gi) setDragOverIndex(gi);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const from = dragIndex ?? Number(e.dataTransfer.getData("text/plain"));
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                    if (Number.isInteger(from) && from !== gi) void handleReorderTasks(from, gi);
+                  }}
+                  onDragEnd={() => {
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                  }}
+                  className={`rounded-card border border-border bg-surface transition ${dragOverIndex === gi && dragIndex !== gi ? "ring-2 ring-brand" : ""} ${dragIndex === gi ? "opacity-60" : ""}`}
                 >
-                  <div className="flex items-center gap-2">
-                    {ready ? (
-                      <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden />
+                  <button
+                    type="button"
+                    onClick={() => onSelect({ kind: "group", groupId: g.id })}
+                    aria-label={`${label} — ${ready ? "Ready" : "Needs attention"}`}
+                    className="w-full rounded-card p-4 text-left transition hover:bg-bg-subtle focus-visible:outline-2 focus-visible:outline-brand"
+                  >
+                    <div className="flex items-center gap-2">
+                      {tasks.length > 1 && (
+                        <GripVertical className="size-4 shrink-0 cursor-grab text-fg-subtle" aria-hidden />
+                      )}
+                      {ready ? (
+                        <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden />
+                      ) : (
+                        <XCircle className="size-4 shrink-0 text-danger" aria-hidden />
+                      )}
+                      <span className="truncate text-sm font-semibold text-fg">{label}</span>
+                      <span className="ml-auto shrink-0 text-[11px] text-fg-subtle">
+                        {ready ? "Ready" : prompt ? "Needs attention" : "Prompt missing"}
+                      </span>
+                    </div>
+                    {prompt ? (
+                      <p className="mt-1.5 line-clamp-2 whitespace-pre-wrap text-[13px] text-fg">
+                        {prompt}
+                      </p>
                     ) : (
-                      <XCircle className="size-4 shrink-0 text-danger" aria-hidden />
+                      <p className="mt-1.5 text-[13px] text-danger">
+                        Prompt missing — open the editor to add it.
+                      </p>
                     )}
-                    <span className="truncate text-sm font-semibold text-fg">{label}</span>
-                    <span className="ml-auto shrink-0 text-[11px] text-fg-subtle">
-                      {ready ? "Ready" : prompt ? "Needs attention" : "Prompt missing"}
-                    </span>
-                  </div>
-                  {prompt ? (
-                    <p className="mt-1.5 line-clamp-2 whitespace-pre-wrap text-[13px] text-fg">
-                      {prompt}
+                    <p className="mt-1.5 text-[11px] text-fg-subtle">
+                      {g.questions.length === 0
+                        ? "Not configured"
+                        : prompt
+                          ? "Prompt configured"
+                          : "Configuration incomplete"}{" "}
+                      · Open editor →
                     </p>
-                  ) : (
-                    <p className="mt-1.5 text-[13px] text-danger">
-                      Prompt missing — open the editor to add it.
-                    </p>
-                  )}
-                  <p className="mt-1.5 text-[11px] text-fg-subtle">
-                    {g.questions.length === 0
-                      ? "Not configured"
-                      : prompt
-                        ? "Prompt configured"
-                        : "Configuration incomplete"}{" "}
-                    · Open editor →
-                  </p>
-                </button>
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -210,7 +283,10 @@ export function SpeakingSectionPanel({
       {/* Section settings */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm">Speaking settings</CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-sm">Speaking settings</CardTitle>
+            <UndoRedoBar history={formHistory} />
+          </div>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -218,7 +294,7 @@ export function SpeakingSectionPanel({
               <Input
                 id="ss-title"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
                 placeholder="Speaking"
               />
             </Field>
@@ -241,7 +317,7 @@ export function SpeakingSectionPanel({
                   aria-readonly="true"
                 />
                 {detail.type !== "multilevel" && duration !== "" && (
-                  <Button type="button" size="sm" variant="outline" onClick={() => setDuration("")}>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setForm((prev) => ({ ...prev, duration: "" }))}>
                     {tx(t, "clearDuration", "Use standard (untimed)")}
                   </Button>
                 )}
@@ -252,7 +328,7 @@ export function SpeakingSectionPanel({
             <Textarea
               id="ss-instr"
               value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
+              onChange={(e) => setForm((prev) => ({ ...prev, instructions: e.target.value }))}
               className="min-h-20"
               placeholder={tx(t, "sectionInstrHint", "Shown once at the start of this section.")}
             />

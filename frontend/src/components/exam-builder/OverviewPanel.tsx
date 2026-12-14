@@ -19,7 +19,7 @@ import { ExamQuestionsEditorDialog } from "./ExamQuestionsEditorDialog";
 import { ExamTimingPanel } from "./ExamTimingPanel";
 import { sectionDisplayMinutes } from "@/lib/mock-timing";
 import { Sparkles } from "lucide-react";
-import { EXAM_TYPE_LABEL, tx, type Selection } from "./types";
+import { EXAM_TYPE_LABEL, tx, type RegisterSaveFn, type SaveDraftOptions, type Selection } from "./types";
 
 const SKILL_ICON: Record<MockSkill, typeof Headphones> = {
   listening: Headphones,
@@ -39,12 +39,14 @@ export function OverviewPanel({
   onSelect,
   registerSave,
   onDirty,
+  onActivity,
 }: {
   examId: string;
   detail: MockExamDetail;
   onSelect: (s: Selection) => void;
-  registerSave: (fn: (() => Promise<boolean>) | null) => void;
+  registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
+  onActivity?: () => void;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
@@ -74,15 +76,19 @@ export function OverviewPanel({
     [title, description, level, price, isFreeForApproved, isDemo, detail],
   );
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  React.useEffect(() => {
+    if (dirty) onActivity?.();
+  }, [dirty, title, description, level, price, isFreeForApproved, isDemo, onActivity]);
 
-  const doSave = React.useCallback(async (): Promise<boolean> => {
+  const doSave = React.useCallback(async (opts?: SaveDraftOptions): Promise<boolean> => {
+    const silent = opts?.silent === true;
     const priceNum = price === "" ? 0 : Number(price);
     if (title.trim().length < 3) {
-      toast.error(tx(t, "titleTooShort", "Title must be at least 3 characters."));
+      if (!silent) toast.error(tx(t, "titleTooShort", "Title must be at least 3 characters."));
       return false;
     }
     if (!Number.isFinite(priceNum) || priceNum < 0) {
-      toast.error(tx(t, "priceInvalid", "Price must be 0 or more."));
+      if (!silent) toast.error(tx(t, "priceInvalid", "Price must be 0 or more."));
       return false;
     }
     try {
@@ -96,13 +102,13 @@ export function OverviewPanel({
       });
       return true;
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
+      if (!silent) toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
       return false;
     }
   }, [title, description, level, price, isFreeForApproved, isDemo, update, t, tc]);
 
   React.useEffect(() => {
-    registerSave(() => doSave());
+    registerSave((opts) => doSave(opts));
     return () => registerSave(null);
   }, [registerSave, doSave]);
 

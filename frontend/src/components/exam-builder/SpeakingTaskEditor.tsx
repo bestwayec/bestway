@@ -17,7 +17,17 @@ import { ApiError } from "@/lib/api-client";
 import type { MockQuestionType, MockExamDetail } from "@/lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { StudentPreview } from "./StudentPreview";
-import { formatMediaUploadError, nextQuestionNumber, tx, type Selection } from "./types";
+import { UndoRedoBar } from "./UndoRedoBar";
+import { useUndoableState } from "./undo-history";
+import {
+  formatMediaUploadError,
+  nextQuestionNumber,
+  tx,
+  type LivePreviewDraft,
+  type RegisterSaveFn,
+  type SaveDraftOptions,
+  type Selection,
+} from "./types";
 
 interface LocalQ {
   clientKey: string;
@@ -42,14 +52,16 @@ export function SpeakingTaskEditor({
   onSelect,
   registerSave,
   onDirty,
+  onDraftChange,
 }: {
   examId: string;
   detail: MockExamDetail;
   sectionId: string;
   groupId: string;
   onSelect: (s: Selection) => void;
-  registerSave: (fn: (() => Promise<boolean>) | null) => void;
+  registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
+  onDraftChange?: (draft: LivePreviewDraft | null) => void;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
@@ -95,10 +107,14 @@ export function SpeakingTaskEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial snapshot only; group/detail omitted to avoid wiping draft edits
   }, [groupId]);
 
-  const [title, setTitle] = React.useState(initial?.title ?? "");
-  const [instructions, setInstructions] = React.useState(initial?.instructions ?? "");
-  const [context, setContext] = React.useState(initial?.context ?? "");
-  const [questions, setQuestions] = React.useState<LocalQ[]>(initial?.questions ?? []);
+  const draftHistory = useUndoableState(() => ({
+    title: initial?.title ?? "",
+    instructions: initial?.instructions ?? "",
+    context: initial?.context ?? "",
+    questions: initial?.questions ?? ([] as LocalQ[]),
+  }));
+  const { title, instructions, context, questions } = draftHistory.value;
+  const setDraft = draftHistory.set;
   const [showPreview, setShowPreview] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [errors, setErrors] = React.useState<string[]>([]);
@@ -114,12 +130,14 @@ export function SpeakingTaskEditor({
       title !== baseline.title ||
       instructions !== baseline.instructions ||
       context !== baseline.context ||
-      JSON.stringify(questions) !== JSON.stringify(baseline.questions)
+      JSON.stringify(questions) !== JSON.stringify(baseline.questions) ||
+      imageFile != null
     );
-  }, [title, instructions, context, questions, baseline]);
+  }, [title, instructions, context, questions, imageFile, baseline]);
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
-  const save = React.useCallback(async () => {
+  const save = React.useCallback(async (opts?: SaveDraftOptions) => {
+    const silent = opts?.silent === true;
     if (!group || !section) return false;
     const errs: string[] = [];
     if (questions.length !== requiredResponses) errs.push(multilevel ? `${canonicalLabel} requires exactly ${requiredResponses} responses.` : "Add at least one speaking prompt");
@@ -127,7 +145,7 @@ export function SpeakingTaskEditor({
     const unique = [...new Set(errs)];
     setErrors(unique);
     if (unique.length > 0) {
-      toast.error(tx(t, "fixErrors", "Fix the errors above first."));
+      if (!silent) toast.error(tx(t, "fixErrors", "Fix the errors above first."));
       return false;
     }
     setSaving(true);
@@ -152,31 +170,70 @@ export function SpeakingTaskEditor({
         } catch (e) {
           const { message } = formatMediaUploadError(e, t, tc);
           setErrors([message]);
-          toast.error(message);
+          if (!silent) toast.error(message);
           return false;
         }
         setImageFile(null);
       }
+      const idByClient = new Map(questions.map((q, index) => [q.clientKey, saved.questions[index].id] as const));
       const savedQuestions = questions.map((q, index) => ({ ...q, savedId: saved.questions[index].id }));
-      setQuestions(savedQuestions);
-      toast.success(tc("saved"));
+      draftHistory.sync((prev) => ({
+        ...prev,
+        questions: prev.questions.map((q) => {
+          const sid = idByClient.get(q.clientKey);
+          return sid ? { ...q, savedId: sid } : q;
+        }),
+      }));
+      if (!silent) toast.success(tc("saved"));
       setErrors([]);
       setBaseline({ title, instructions, context, questions: JSON.parse(JSON.stringify(savedQuestions)) });
       return true;
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : tc("unknownError");
       setErrors([msg]);
-      toast.error(msg);
+      if (!silent) toast.error(msg);
       return false;
     } finally {
       setSaving(false);
     }
-  }, [group, section, questions, title, instructions, context, partLabel, canonicalLabel, multilevel, partIndex, partMax, requiredResponses, imageFile, saveContent, setMedia, t, tc]);
+  }, [group, section, questions, title, instructions, context, canonicalLabel, multilevel, partIndex, partMax, requiredResponses, imageFile, saveContent, setMedia, draftHistory, t, tc]);
 
   React.useEffect(() => {
-    registerSave(() => save());
+    registerSave((opts) => save(opts));
     return () => registerSave(null);
   }, [registerSave, save]);
+
+  React.useEffect(() => {
+    if (!onDraftChange) return;
+    if (!group) {
+      onDraftChange(null);
+      return;
+    }
+    onDraftChange({
+      groupId: group.id,
+      skill: "speaking",
+      group: {
+        id: group.id,
+        title: title.trim() || partLabel,
+        instructions: [instructions.trim(), context.trim()].filter(Boolean).join("\n\n") || null,
+        passageText: null,
+        hasAudio: false,
+        imageUrl: group.imageUrl,
+        questions: questions.map((q) => ({
+          id: q.clientKey,
+          number: q.number,
+          type: "speaking_task",
+          prompt: q.prompt || "(empty prompt)",
+          options: [],
+          points: partMax,
+          wordLimit: null,
+        })),
+      },
+      imageSrc: group.imageUrl ? `/api/backend/mock/groups/${group.id}/image` : null,
+    });
+  }, [onDraftChange, group, title, partLabel, instructions, context, questions, partMax]);
+
+  React.useEffect(() => () => onDraftChange?.(null), [onDraftChange]);
 
   if (!section || !group || !initial) return null;
 
@@ -188,9 +245,12 @@ export function SpeakingTaskEditor({
         <p className="text-sm text-fg-muted">
           Speaking <span aria-hidden>→</span> <span className="font-bold text-fg">{partLabel}</span>
         </p>
-        <Badge variant="info" className="ml-auto">
-          Teacher graded
-        </Badge>
+        <div className="ml-auto flex items-center gap-2">
+          <UndoRedoBar history={draftHistory} />
+          <Badge variant="info">
+            Teacher graded
+          </Badge>
+        </div>
       </div>
 
       {errors.length > 0 && (
@@ -217,7 +277,7 @@ export function SpeakingTaskEditor({
             <Input
               id="sp-title"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
               placeholder={`Part ${partIndex + 1}`}
             />
           </Field>
@@ -230,7 +290,7 @@ export function SpeakingTaskEditor({
             <Textarea
               id="sp-instr"
               value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
+              onChange={(e) => setDraft((prev) => ({ ...prev, instructions: e.target.value }))}
               className="min-h-20"
               placeholder="e.g. Talk about this topic for 1–2 minutes."
             />
@@ -248,9 +308,12 @@ export function SpeakingTaskEditor({
                 id={`sp-prompt-${q.clientKey}`}
                 value={q.prompt}
                 onChange={(e) =>
-                  setQuestions((prev) =>
-                    prev.map((x) => (x.clientKey === q.clientKey ? { ...x, prompt: e.target.value } : x)),
-                  )
+                  setDraft((prev) => ({
+                    ...prev,
+                    questions: prev.questions.map((x) =>
+                      x.clientKey === q.clientKey ? { ...x, prompt: e.target.value } : x,
+                    ),
+                  }))
                 }
                 className="min-h-28"
                 placeholder="e.g. Describe a place you like to visit in your free time."
@@ -258,7 +321,7 @@ export function SpeakingTaskEditor({
             </Field>
           ))}
           {multilevel && questions.length < requiredResponses && (
-            <Button size="sm" variant="outline" onClick={() => setQuestions((prev) => [...prev, { clientKey: `new-speaking-${prev.length}`, number: nextQuestionNumber(detail.sections, { skill: "speaking" }) + prev.length, prompt: "" }])}>
+            <Button size="sm" variant="outline" onClick={() => setDraft((prev) => ({ ...prev, questions: [...prev.questions, { clientKey: `new-speaking-${prev.questions.length}`, number: nextQuestionNumber(detail.sections, { skill: "speaking" }) + prev.questions.length, prompt: "" }] }))}>
               <Plus className="size-4" aria-hidden /> Add response
             </Button>
           )}
@@ -271,7 +334,7 @@ export function SpeakingTaskEditor({
             <Textarea
               id="sp-context"
               value={context}
-              onChange={(e) => setContext(e.target.value)}
+              onChange={(e) => setDraft((prev) => ({ ...prev, context: e.target.value }))}
               className="min-h-20"
               placeholder="e.g. You should say: where it is · who you go with · why you like it"
             />

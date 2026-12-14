@@ -7,6 +7,7 @@ import {
   RefreshCw,
   TriangleAlert,
   Undo2,
+  Wand2,
   Wrench,
   XCircle,
 } from "lucide-react";
@@ -52,11 +53,11 @@ import {
   type ReadingPassageCluster,
 } from "./reading-passage-clusters";
 import { reviewBlockerCount } from "./review-blockers";
-import { tx, type Selection } from "./types";
+import { buildAutoFixPlan, type AutoFixAction, type AutoFixKind, type AutoFixPlan } from "./auto-fix";
+import { persistExamPatches } from "./persist";
+import { skillOrderForExam, tx, type RegisterSaveFn, type SaveDraftOptions, type Selection } from "./types";
 import { BLUEPRINT_ISSUE_KEYS, splitBlueprintIssues, type BlueprintIssue } from "@/lib/readiness-issues";
 import { MultilevelRepairDialog } from "./MultilevelRepairDialog";
-
-const SKILLS: MockSkill[] = ["listening", "reading", "writing", "speaking"];
 
 const SKILL_NAME: Record<MockSkill, string> = {
   listening: "Listening",
@@ -285,6 +286,9 @@ export function ReviewPanel({
   onPreview,
   onSaveDraft,
   dirty,
+  registerSave,
+  onDirty,
+  onActivity,
 }: {
   examId: string;
   detail: MockExamDetail;
@@ -294,6 +298,9 @@ export function ReviewPanel({
   onSaveDraft: () => void;
   /** Unsaved shell edits — publishing would not include them. */
   dirty?: boolean;
+  registerSave?: RegisterSaveFn;
+  onDirty?: (d: boolean) => void;
+  onActivity?: () => void;
 }) {
   const t = useTranslations("examBuilder");
   const readinessQ = useMockReadiness(examId);
@@ -301,10 +308,97 @@ export function ReviewPanel({
   const resolveIssue = useResolveImportIssue(examId);
   const qc = useQueryClient();
   const [resolvingIssueId, setResolvingIssueId] = React.useState<string | null>(null);
+  const [stagedPlan, setStagedPlan] = React.useState<AutoFixPlan | null>(null);
+  const [appliedSummary, setAppliedSummary] = React.useState<AutoFixAction[]>([]);
+  const [applyingFixes, setApplyingFixes] = React.useState(false);
+
+  const effectiveDetail = React.useMemo<MockExamDetail>(
+    () => (stagedPlan ? { ...detail, sections: stagedPlan.patchedSections } : detail),
+    [detail, stagedPlan],
+  );
+
+  const availablePlan = React.useMemo(
+    () => buildAutoFixPlan(effectiveDetail),
+    [effectiveDetail],
+  );
+
+  const hasStagedFixes = Boolean(stagedPlan && stagedPlan.hasChanges);
+
+  React.useEffect(() => {
+    if (mode !== "checks") return;
+    onDirty?.(hasStagedFixes);
+  }, [mode, hasStagedFixes, onDirty]);
+
+  const persistStagedFixes = React.useCallback(
+    async (opts?: SaveDraftOptions): Promise<boolean> => {
+      const silent = opts?.silent === true;
+      if (!stagedPlan || !stagedPlan.hasChanges) return true;
+      setApplyingFixes(true);
+      try {
+        await persistExamPatches({
+          examId,
+          originalSections: detail.sections,
+          patchedSections: stagedPlan.patchedSections,
+          updatedSectionIds: stagedPlan.updatedSectionIds,
+          updatedGroupIds: stagedPlan.updatedGroupIds,
+          queryClient: qc,
+        });
+        setStagedPlan(null);
+        await readinessQ.refetch();
+        if (!silent) {
+          toast.success(tx(t, "autoFixSavedToast", "Auto-fixes saved and readiness rechecked."));
+        }
+        return true;
+      } catch (e) {
+        const msg = e instanceof ApiError ? e.message : tx(t, "unknownError", "Unknown error");
+        if (!silent) toast.error(msg);
+        return false;
+      } finally {
+        setApplyingFixes(false);
+      }
+    },
+    [stagedPlan, examId, detail.sections, qc, readinessQ, t],
+  );
+
+  React.useEffect(() => {
+    if (mode !== "checks" || !registerSave) return;
+    registerSave(hasStagedFixes ? (opts) => persistStagedFixes(opts) : null);
+    return () => registerSave(null);
+  }, [mode, registerSave, hasStagedFixes, persistStagedFixes]);
+
+  function stageAutoFix(kinds?: AutoFixKind[]) {
+    const plan = buildAutoFixPlan(effectiveDetail, kinds ? new Set(kinds) : undefined);
+    if (!plan.hasChanges) return;
+    setStagedPlan((prev) => {
+      if (!prev) return plan;
+      return {
+        actions: [...prev.actions, ...plan.actions],
+        patchedSections: plan.patchedSections,
+        updatedSectionIds: [...new Set([...prev.updatedSectionIds, ...plan.updatedSectionIds])],
+        updatedGroupIds: [...new Set([...prev.updatedGroupIds, ...plan.updatedGroupIds])],
+        hasChanges: true,
+        counts: {
+          renumber: prev.counts.renumber + plan.counts.renumber,
+          sync_gaps: prev.counts.sync_gaps + plan.counts.sync_gaps,
+          clean_options: prev.counts.clean_options + plan.counts.clean_options,
+          default_timing: prev.counts.default_timing + plan.counts.default_timing,
+        },
+      };
+    });
+    setAppliedSummary((prev) => [...prev, ...plan.actions]);
+    onDirty?.(true);
+    onActivity?.();
+  }
+
+  function handleDiscardStagedFixes() {
+    setStagedPlan(null);
+    setAppliedSummary([]);
+    onDirty?.(false);
+  }
 
   const client = React.useMemo(
-    () => examClientChecks(detail.sections, detail.profile, detail.type),
-    [detail],
+    () => examClientChecks(effectiveDetail.sections, effectiveDetail.profile, effectiveDetail.type),
+    [effectiveDetail],
   );
   const errors = client.filter((c) => c.level === "error");
   const warnings = client.filter((c) => c.level === "warning");
@@ -316,7 +410,7 @@ export function ReviewPanel({
     provenanceQ.data ? openImportIssues.length : null,
     readinessQ.isError,
   );
-  const totalQ = detail.questionCount;
+  const totalQ = effectiveDetail.questionCount;
 
   const serverLoading = readinessQ.isLoading && !readinessQ.data;
   const serverError = readinessQ.isError;
@@ -356,11 +450,113 @@ export function ReviewPanel({
         </p>
       </div>
 
-      {mode === "checks" && <MultilevelRepairDialog examId={examId} detail={detail} />}
+      {mode === "checks" && <MultilevelRepairDialog examId={examId} detail={effectiveDetail} />}
+
+      {mode === "checks" && availablePlan.hasChanges && (
+        <Card className="border-brand/30 bg-brand-subtle/20">
+          <CardHeader className="pb-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Wand2 className="size-4 shrink-0 text-brand" aria-hidden />
+              <CardTitle className="text-sm">
+                {tx(t, "autoFixTitle", "One-click Auto-Fix")}
+              </CardTitle>
+              <Badge variant="info">{availablePlan.actions.length}</Badge>
+              <Button
+                size="sm"
+                loading={applyingFixes}
+                onClick={() => stageAutoFix()}
+                className="ml-auto"
+                data-testid="auto-fix-all"
+              >
+                <Wand2 className="size-3.5" aria-hidden />
+                {tx(t, "autoFixAll", "Auto-Fix all")}
+              </Button>
+            </div>
+            <p className="text-xs text-fg-muted">
+              {tx(
+                t,
+                "autoFixHint",
+                "Safely repair numbering gaps/duplicates, gap placeholder mismatches, blank options, and missing default timings.",
+              )}
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-2.5 pt-0">
+            <div className="flex flex-wrap gap-1.5">
+              {availablePlan.counts.renumber > 0 && (
+                <Button size="sm" variant="outline" onClick={() => stageAutoFix(["renumber"])}>
+                  {tx(t, "autoFixRenumber", "Renumber 1..N")} ({availablePlan.counts.renumber})
+                </Button>
+              )}
+              {availablePlan.counts.sync_gaps > 0 && (
+                <Button size="sm" variant="outline" onClick={() => stageAutoFix(["sync_gaps"])}>
+                  {tx(t, "autoFixSyncGaps", "Sync gap placeholders")} ({availablePlan.counts.sync_gaps})
+                </Button>
+              )}
+              {availablePlan.counts.clean_options > 0 && (
+                <Button size="sm" variant="outline" onClick={() => stageAutoFix(["clean_options"])}>
+                  {tx(t, "autoFixCleanOptions", "Clean empty options")} ({availablePlan.counts.clean_options})
+                </Button>
+              )}
+              {availablePlan.counts.default_timing > 0 && (
+                <Button size="sm" variant="outline" onClick={() => stageAutoFix(["default_timing"])}>
+                  {tx(t, "autoFixDefaultTiming", "Fill default timings")} ({availablePlan.counts.default_timing})
+                </Button>
+              )}
+            </div>
+            <ul className="list-disc space-y-0.5 pl-4 text-xs text-fg-muted">
+              {availablePlan.actions.map((action) => (
+                <li key={action.id}>
+                  {tx(t, action.summaryKey, action.summary, action.summaryValues)}
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
+      {mode === "checks" && appliedSummary.length > 0 && (
+        <div
+          role="status"
+          data-testid="auto-fix-summary"
+          className="rounded-card border border-success/30 bg-success/5 p-3"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden />
+            <p className="text-sm font-semibold text-fg">
+              {tx(t, "autoFixAppliedTitle", "Auto-Fix summary")}
+            </p>
+            <span className="text-xs text-fg-muted">
+              {hasStagedFixes
+                ? tx(t, "autoFixPendingSave", "Draft marked dirty — auto-save will persist these changes.")
+                : tx(t, "autoFixPersisted", "All auto-fixes saved.")}
+            </span>
+            <div className="ml-auto flex items-center gap-1.5">
+              {hasStagedFixes && (
+                <>
+                  <Button size="sm" variant="outline" onClick={handleDiscardStagedFixes}>
+                    <Undo2 className="size-3.5" aria-hidden />
+                    {tx(t, "undo", "Undo")}
+                  </Button>
+                  <Button size="sm" loading={applyingFixes} onClick={() => void persistStagedFixes()}>
+                    {tx(t, "saveDraft", "Save Draft")}
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+          <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-fg-muted">
+            {appliedSummary.map((action, idx) => (
+              <li key={`${action.id}-${idx}`}>
+                {tx(t, action.summaryKey, action.summary, action.summaryValues)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {mode === "checks" && (
         <ReviewChecks
-          detail={detail}
+          detail={effectiveDetail}
           client={client}
           warnings={warnings}
           serverItems={serverItems}
@@ -1164,7 +1360,9 @@ function ReviewChecks({
           </CardContent>
         </Card>
       ) : (
-        SKILLS.filter((skill) => detail.sections.some((s) => s.skill === skill)).map((skill) => (
+        skillOrderForExam(detail.type)
+          .filter((skill) => detail.sections.some((s) => s.skill === skill))
+          .map((skill) => (
           <SkillChecklist
             key={skill}
             skill={skill}

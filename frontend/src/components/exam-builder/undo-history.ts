@@ -18,10 +18,14 @@ export interface History<T> {
   lastChangeAt: number;
 }
 
+/** Default snapshot cap per active panel so RAM stays low on constrained devices. */
+export const DEFAULT_UNDO_LIMIT = 30;
+
 export type HistoryAction<T> =
   | { type: "set"; value: T | ((prev: T) => T); at: number; coalesceMs: number; limit: number }
   | { type: "undo" }
   | { type: "redo" }
+  | { type: "sync"; map: (item: T) => T }
   | { type: "reset"; value: T };
 
 export function createHistory<T>(present: T): History<T> {
@@ -47,6 +51,16 @@ export function historyReducer<T>(state: History<T>, action: HistoryAction<T>): 
       const [next, ...rest] = state.future;
       return { past: [...state.past, state.present], present: next, future: rest, lastChangeAt: 0 };
     }
+    case "sync": {
+      // Non-destructive metadata sync (e.g. attaching newly persisted server IDs
+      // after auto-save) across the entire stack without clearing undo/redo history.
+      return {
+        past: state.past.map(action.map),
+        present: action.map(state.present),
+        future: state.future.map(action.map),
+        lastChangeAt: state.lastChangeAt,
+      };
+    }
     case "reset":
       return createHistory(action.value);
   }
@@ -56,7 +70,9 @@ export interface UndoableState<T> {
   value: T;
   /** Record a change (typing bursts are merged into one step). */
   set: (value: T | ((prev: T) => T)) => void;
-  /** Replace the value and forget history (after a save or a reload from the server). */
+  /** Update metadata (e.g. server IDs after auto-save) across snapshots without clearing history. */
+  sync: (map: (item: T) => T) => void;
+  /** Replace the value and forget history (after a server reload). */
   reset: (value: T) => void;
   undo: () => void;
   redo: () => void;
@@ -64,7 +80,10 @@ export interface UndoableState<T> {
   canRedo: boolean;
 }
 
-export function useUndoableState<T>(initial: T | (() => T), { coalesceMs = 600, limit = 100 } = {}): UndoableState<T> {
+export function useUndoableState<T>(
+  initial: T | (() => T),
+  { coalesceMs = 600, limit = DEFAULT_UNDO_LIMIT } = {},
+): UndoableState<T> {
   const [state, dispatch] = React.useReducer(
     historyReducer as (s: History<T>, a: HistoryAction<T>) => History<T>,
     undefined,
@@ -74,10 +93,11 @@ export function useUndoableState<T>(initial: T | (() => T), { coalesceMs = 600, 
     (value: T | ((prev: T) => T)) => dispatch({ type: "set", value, at: Date.now(), coalesceMs, limit }),
     [coalesceMs, limit],
   );
+  const sync = React.useCallback((map: (item: T) => T) => dispatch({ type: "sync", map }), []);
   const reset = React.useCallback((value: T) => dispatch({ type: "reset", value }), []);
   const undo = React.useCallback(() => dispatch({ type: "undo" }), []);
   const redo = React.useCallback(() => dispatch({ type: "redo" }), []);
-  return { value: state.present, set, reset, undo, redo, canUndo: state.past.length > 0, canRedo: state.future.length > 0 };
+  return { value: state.present, set, sync, reset, undo, redo, canUndo: state.past.length > 0, canRedo: state.future.length > 0 };
 }
 
 /** True when a keyboard event belongs to a text field, whose native undo must keep working. */

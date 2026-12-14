@@ -7,6 +7,21 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 70-BLOK: Wave 2 — Phase 1: Exam Builder 2.0 (branch `feat/exam-builder-2-0`)
+- **Debounced Auto-Save & Local Undo/Redo (`ExamBuilder.tsx`, `undo-history.ts`, `GroupEditor.tsx`, `ReadingPassageEditor.tsx`, `ListeningPartEditor.tsx`, `WritingTaskEditor.tsx`, `SpeakingTaskEditor.tsx`, `*SectionPanel.tsx`, `OverviewPanel.tsx`)**:
+  - Qoralama (draft) imtihonlar uchun 2.5 soniyali debounced avtomatik saqlash va aniq holat indikatori (`Saving…`, `All changes saved`, `Save failed — Retry`) qo'shildi; qo'lda `Save Draft` to'liq saqlandi va avtomatik saqlash yakunlanganda yoki kutilayotgan qoralama muvaffaqiyatli flush qilinganda ortiqcha `"Discard unsaved changes?"` ogohlantirishlari chiqmaydi.
+  - Barcha faol bo'lim va savol muharrirlariga xotirani tejovchi 30 ta snapshot bilan chegaralangan (`DEFAULT_UNDO_LIMIT = 30`) lokal Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`) va avtomatik saqlashdan so'ng ham bekor qilish tarixini yo'qotmaydigan `sync` mexanizmi qo'shildi.
+- **Split-Screen Live Student Preview (`ExamBuilder.tsx`, `StudentPreview.tsx`, `preview-question-renderer.tsx`)**:
+  - Desktop (`lg:` va undan katta) ekranlarda yoqib-o'chiriladigan **Split preview** rejimi qo'shildi: chap tomonda faol bo'lim/guruh/savol muharriri, o'ng tomonda esa mavjud CD-IELTS, Multilevel va Digital SAT o'quvchi komponentlarini (`StudentPreview`, `GappedContent`, `PreviewQuestionInput`, `ObjectiveQuestionInput`) dublikatsiyasiz qayta ishlatuvchi jonli o'quvchi ko'rinishi matn, variant va bo'shliqlar o'zgarganda darhol yangilanadi.
+- **One-Click "Auto-Fix" in Validation & Import Review (`auto-fix.ts`, `checks.ts`, `ReviewPanel.tsx`, `persist.ts`)**:
+  - Deterministik **Auto-Fix** dvigateli qo'shildi: ketma-ket savol raqamlashdagi takror/bo'shliqlarni (`1..N`) tuzatish (va `contentHtml` gap tokenlarini qayta xaritalash), `contentHtml` bo'shliq placeholderlarini savollar soni bilan moslashtirish, bo'sh/whitespace variantlarni tozalash hamda IELTS/Multilevel/Digital SAT uchun yetishmayotgan standart bo'lim vaqtlarini to'ldirish.
+  - Tuzatilgan o'zgarishlar aniq xulosa bilan ko'rsatiladi, qoralama `dirty` belgilanadi va auto-save orqali 2-bosqichli to'qnashuvsiz saqlanadi.
+- **Native HTML5 Drag & Drop Reordering (`reorder.ts`, `GroupEditor.tsx`, `ReadingPassageEditor.tsx`, `ListeningPartEditor.tsx`, `SectionPanel.tsx`, `ReadingSectionPanel.tsx`, `ListeningSectionPanel.tsx`, `SpeakingSectionPanel.tsx`, `unit-group-actions.tsx`)**:
+  - Qo'shimcha og'ir kutubxonasiz HTML5 drag-and-drop orqali bo'lim ichidagi savol guruhlarini va guruh ichidagi savollarni sudrab tartiblash hamda tartib/raqamlash va inline bo'shliqlarni avtomatik qayta hisoblash qo'shildi.
+- **i18n, Dizayn Tokenlari va Testlar (`en.json`, `uz.json`, `undo-history.spec.ts`, `auto-fix.spec.ts`, `reorder.spec.ts`)**:
+  - Barcha yangi UI matnlari `en.json` va `uz.json` ga to'liq qo'shildi; semantik dizayn tokenlari saqlandi.
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**176/176** test files, **1,187/1,187** tests passed, jumladan `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts`, `design-system.spec.ts`, `undo-history.spec.ts`, `auto-fix.spec.ts`, `reorder.spec.ts`).
+
 ### 69-BLOK: Production QA Fixes — Exam Builder Media Upload, Runner/Battle Viewport Layout, Profile Weak Points & Vocabulary Polish (branch `fix/qa-upload-runner-battle-ui`)
 - **Exam Builder Media Upload & i18n (`route.ts`, `route.spec.ts`, `file_signatures.py`, `mock_media.py`, `content_media.py`, `legacy_authoring.py`, `exam-builder/*`)**:
   - Next.js backend proxy (`frontend/src/app/api/backend/[...path]/route.ts`) da oqimli (`ReadableStream`) `multipart/form-data` yuklashlarda `content-length` sarlavhasi saqlanib qoladigan qilindi (va hop-by-hop `transfer-encoding` olib tashlandi) — natijada Django `MultiPartParser` `CONTENT_LENGTH` ni to'g'ri oladi va `request.FILES` bo'sh kelib `NO_FILE` berishi bartaraf etildi; muddati tugayotgan JWT cookie bilan oqimli yuklashdan oldin proaktiv token yangilash qo'shildi.
@@ -47,15 +62,16 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
   - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npx vitest run --maxWorkers=2` (**174/174** test files, **1,171/1,171** tests passed).
 
 ## Jarayonda
-- `feat/assessment-offtopic-and-group-results` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini yakunlash va squash-merge qilish.
+- `feat/exam-builder-2-0` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va yashil bo'lgach squash-merge qilish.
 
 ## Keyingi qadamlar
-- CI barcha tekshiruvlari yashil bo'lgach PR ni `main` ga birlashtirish va lokal `main` ni yangilash.
-- Production serverga deploy qilinganda worker va outbox xizmatlari yangi `topic_relevance` cheklovlari va guruh hisobotlari bilan ishlashini monitoring qilish.
+- Wave 2 — Phase 1 (`Exam Builder 2.0`) PR barcha CI tekshiruvlaridan o'tgach `main` ga birlashtirish va lokal `main` ni sinxronlash.
+- Wave 2 ning keyingi bosqichlariga o'tish.
 
 ## Muhim qarorlar
-- Barcha `topic_relevance` va `off_topic_reason` metadata mavjud JSONField (`AssessmentEvaluation.result`, `AssessmentJob.final_result`, `AssessmentJob.approved_feedback`) ichida saqlandi — qo'shimcha DB migratsiyasi talab etilmadi va barcha eski yozuvlar bilan 100% moslik saqlandi.
-- Avtomatik guruh hisobotlarida kichik guruh maxfiylik qoidasi saqlanib qoldi; reytingli guruh jadvali (`deliver_group_summary`) faqat egalik tekshiruvidan o'tgan ustoz/admin so'rovi va faol tasdiqlangan `TelegramClassroomBinding` mavjud bo'lganda `telegram_outbox` orqali idempotent tarzda navbatga qo'yiladi.
+- Auto-save faqat qoralama (`draft`) imtihonlar uchun faollashtirildi (nashr qilingan imtihonlarda jonli talabalarga kutilmagan ta'sir bo'lmasligi uchun qo'lda saqlash saqlandi).
+- Avtomatik saqlashda lokal Undo/Redo tarixi `sync` amali orqali saqlab qolinadi (`savedQuestionId` server ID lari barcha snapshotlarga ulanadi), xotira iste'moli esa 30 snapshot bilan cheklandi.
+- Ko'p guruhli qayta raqamlash va Auto-Fix saqlashda backend `_assert_numbers` bilan to'qnashuv chiqmasligi uchun 2-bosqichli vaqtinchalik raqam offseti (`persistExamPatches`) qo'llandi.
 
 ### 67-BLOK: Phase 4 — Set-Based Subway Vocab Runner, Group Assignments & Exam Vocabulary (merged via PR #244)
 - **Backend Models & Additive Pure Django Migration (`apps/core/models.py`, `migrations/0037_vocab_runner_groups_and_exam_tracks.py`, `test_migration_graph.py`)**:

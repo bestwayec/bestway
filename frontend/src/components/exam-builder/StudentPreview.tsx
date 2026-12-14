@@ -45,8 +45,9 @@ export interface PreviewGroup {
  * - `inline` keeps the current card layout used inside the builder editors.
  * - `fullscreen` renders the same content without the nested card, for use
  *   inside the full-screen preview workspace.
+ * - `split` stacks passage above questions so the split-screen right pane stays readable.
  */
-export type StudentPreviewVariant = "inline" | "fullscreen";
+export type StudentPreviewVariant = "inline" | "fullscreen" | "split";
 
 /**
  * Read-only student view of one block — the shape students answer.
@@ -113,6 +114,11 @@ function PreviewBody({
   const resolvedAudioSrc = audioSrc ?? `/api/backend/mock/groups/${group.id}/audio`;
   const resolvedImageSrc =
     imageSrc ?? (group.imageUrl ? `/api/backend/mock/groups/${group.id}/image` : null);
+  const isSatSkill =
+    skill === "rw_module_1" ||
+    skill === "rw_module_2" ||
+    skill === "math_module_1" ||
+    skill === "math_module_2";
 
   const content = (
     <>
@@ -141,9 +147,12 @@ function PreviewBody({
           <p className="mt-3 text-sm font-medium text-fg-muted">{group.instructions}</p>
         )}
 
-        <div className={cn("mt-3 min-w-0", hasPassage && !hasGappedContent && "lg:grid lg:grid-cols-2 lg:gap-6")}>
+        <div className={cn("mt-3 min-w-0", hasPassage && !hasGappedContent && variant !== "split" && "lg:grid lg:grid-cols-2 lg:gap-6")}>
           {hasPassage && !hasGappedContent && (
-            <div className="mb-4 max-h-[40vh] min-w-0 overflow-y-auto whitespace-pre-line break-words rounded-field border border-border bg-bg-subtle p-3 text-sm leading-relaxed text-fg sm:p-4 lg:mb-0 lg:max-h-[70vh]">
+            <div className={cn(
+              "mb-4 min-w-0 overflow-y-auto whitespace-pre-line break-words rounded-field border border-border bg-bg-subtle p-3 text-sm leading-relaxed text-fg sm:p-4",
+              variant === "split" ? "max-h-[36vh]" : "max-h-[40vh] lg:mb-0 lg:max-h-[70vh]",
+            )}>
               {group.passageText}
             </div>
           )}
@@ -186,6 +195,7 @@ function PreviewBody({
                   value={answers[q.id] ?? ""}
                   onChange={(v) => setAnswer(q.id, v)}
                   unavailableOptions={group.optionsReusable === false ? usedMatchingOptions(group.questions, answers, q.id) : []}
+                  showEliminator={isSatSkill}
                 />
               </div>
             ))}
@@ -200,7 +210,7 @@ function PreviewBody({
     </>
   );
 
-  if (variant === "fullscreen") {
+  if (variant === "fullscreen" || variant === "split") {
     return <div className="min-w-0">{content}</div>;
   }
 

@@ -81,6 +81,25 @@ export type Selection =
   | { kind: "review" }
   | { kind: "publish" };
 
+export interface SaveDraftOptions {
+  /** Silent background auto-save: suppress toast noise and keep local undo history intact. */
+  silent?: boolean;
+}
+
+export type RegisterSaveFn = (
+  fn: ((opts?: SaveDraftOptions) => Promise<boolean>) | null,
+) => void;
+
+export interface LivePreviewDraft {
+  groupId: string;
+  skill: MockSkill;
+  group: import("./StudentPreview").PreviewGroup;
+  audioSrc?: string | null;
+  imageSrc?: string | null;
+  /** Monotonic revision token for debounced auto-save activity tracking. */
+  revision?: number;
+}
+
 export function selectionKey(sel: Selection): string {
   switch (sel.kind) {
     case "overview":

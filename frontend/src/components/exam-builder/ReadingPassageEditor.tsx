@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
+  GripVertical,
   ImagePlus,
   Plus,
   Save,
@@ -46,7 +47,18 @@ import { newPresetQuestion, presetForPart, type QuestionFormatPreset } from "./q
 import { VisualQuestionCanvas } from "./visual-editor/VisualQuestionCanvas";
 import { UndoRedoBar } from "./UndoRedoBar";
 import { useUndoableState } from "./undo-history";
-import { TYPES_BY_SKILL, formatMediaUploadError, nextQuestionNumber, sectionNumbers, tx, type Selection } from "./types";
+import { reorderQuestionsWithNumbers } from "./reorder";
+import {
+  TYPES_BY_SKILL,
+  formatMediaUploadError,
+  nextQuestionNumber,
+  sectionNumbers,
+  tx,
+  type LivePreviewDraft,
+  type RegisterSaveFn,
+  type SaveDraftOptions,
+  type Selection,
+} from "./types";
 
 const READING_TYPES = TYPES_BY_SKILL["reading"];
 
@@ -216,14 +228,18 @@ export function ReadingPassageEditor({
   onSelect,
   registerSave,
   onDirty,
+  onDraftChange,
+  splitMode = false,
 }: {
   examId: string;
   detail: MockExamDetail;
   sectionId: string;
   groupId: string;
   onSelect: (s: Selection) => void;
-  registerSave: (fn: (() => Promise<boolean>) | null) => void;
+  registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
+  onDraftChange?: (draft: LivePreviewDraft | null) => void;
+  splitMode?: boolean;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
@@ -251,6 +267,8 @@ export function ReadingPassageEditor({
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
   const imageRef = React.useRef<HTMLInputElement | null>(null);
   const [localImageUrl, setLocalImageUrl] = React.useState<string | null>(null);
+  const [dragIndex, setDragIndex] = React.useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = React.useState<number | null>(null);
 
   // Fresh server snapshot per passage (parent keys by groupId).
   const [snapshot, setSnapshot] = React.useState<BuilderPart | null>(() => (group ? toBuilderPart(group) : null));
@@ -290,7 +308,8 @@ export function ReadingPassageEditor({
   );
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
-  const save = React.useCallback(async () => {
+  const save = React.useCallback(async (opts?: SaveDraftOptions) => {
+    const silent = opts?.silent === true;
     const g = group;
     if (!part || !g) return false;
     // Visual mode: run the same save body against the visual copies.
@@ -301,13 +320,15 @@ export function ReadingPassageEditor({
     }
     setErrors(errs);
     if (errs.length > 0) {
-      const bad = p.questions.find(
-        (q) =>
-          questionIssues(asCheckable(q), "reading").length > 0 ||
-          isDuplicate(detail, g.id, p.questions, q),
-      );
-      setExpandedId(bad ? bad.clientId : null);
-      toast.error(tx(t, "fixErrors", "Fix the errors above first."));
+      if (!silent) {
+        const bad = p.questions.find(
+          (q) =>
+            questionIssues(asCheckable(q), "reading").length > 0 ||
+            isDuplicate(detail, g.id, p.questions, q),
+        );
+        setExpandedId(bad ? bad.clientId : null);
+        toast.error(tx(t, "fixErrors", "Fix the errors above first."));
+      }
       return false;
     }
     setSaving(true);
@@ -331,9 +352,19 @@ export function ReadingPassageEditor({
       });
       persistedQuestionIds.current = saved.questions.map((q) => q.id);
       draftVersion.current = saved.version;
+      const idByClient = new Map(p.questions.map((q, index) => [q.clientId, saved.questions[index].id] as const));
       const savedQuestions = p.questions.map((q, index) => ({ ...q, savedQuestionId: saved.questions[index].id }));
       p = { ...p, questions: savedQuestions };
-      partHistory.reset(p);
+      const syncSavedMeta = (item: BuilderPart | null): BuilderPart | null =>
+        item
+          ? {
+              ...item,
+              questions: item.questions.map((q) => {
+                const sid = idByClient.get(q.clientId);
+                return sid ? { ...q, savedQuestionId: sid } : q;
+              }),
+            }
+          : item;
       if (mode === "visual") setVisualQuestions(savedQuestions);
       if (imageFile) {
         const form = new FormData();
@@ -344,13 +375,19 @@ export function ReadingPassageEditor({
         } catch (e) {
           const { message } = formatMediaUploadError(e, t, tc);
           setErrors([message]);
-          toast.error(message);
+          if (!silent) toast.error(message);
+          partHistory.sync(syncSavedMeta);
           return false;
         }
       }
-      toast.success(tc("saved"));
+      if (!silent) toast.success(tc("saved"));
       setErrors([]);
       setSnapshot(JSON.parse(JSON.stringify(p)));
+      if (silent) {
+        partHistory.sync(syncSavedMeta);
+      } else {
+        partHistory.reset(p);
+      }
       if (mode === "visual") {
         setVisualText(p.passageText);
         setVisualQuestions(p.questions);
@@ -364,17 +401,37 @@ export function ReadingPassageEditor({
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : tc("unknownError");
       setErrors([msg]);
-      toast.error(msg);
+      if (!silent) toast.error(msg);
       return false;
     } finally {
       setSaving(false);
     }
-  }, [part, group, detail, imageFile, mode, visualText, visualQuestions, saveContent, setMedia, localImageUrl, t, tc]);
+  }, [part, group, detail, imageFile, mode, visualText, visualQuestions, saveContent, setMedia, localImageUrl, partHistory, t, tc]);
 
   React.useEffect(() => {
-    registerSave(() => save());
+    registerSave((opts) => save(opts));
     return () => registerSave(null);
   }, [registerSave, save]);
+
+  React.useEffect(() => {
+    if (!onDraftChange) return;
+    if (!part || !group) {
+      onDraftChange(null);
+      return;
+    }
+    const effectivePart =
+      mode === "visual"
+        ? { ...part, passageText: visualText, questions: visualQuestions }
+        : { ...part, passageText: sharedSource?.passageText ?? part.passageText };
+    onDraftChange({
+      groupId: group.id,
+      skill: "reading",
+      group: previewGroup(effectivePart, group),
+      imageSrc: localImageUrl ?? (group.imageUrl ? `/api/backend/mock/groups/${group.id}/image` : null),
+    });
+  }, [onDraftChange, part, group, mode, visualText, visualQuestions, sharedSource, localImageUrl]);
+
+  React.useEffect(() => () => onDraftChange?.(null), [onDraftChange]);
 
   const runs = React.useMemo(() => runsOf(part?.questions ?? []), [part]);
 
@@ -428,14 +485,23 @@ export function ReadingPassageEditor({
     setShowTypeChooser(false);
   }
 
+  function reorderQuestionByIndex(fromIndex: number, toIndex: number) {
+    update((prev) => {
+      const res = reorderQuestionsWithNumbers(prev.questions, fromIndex, toIndex, prev.contentHtml);
+      if (!res.changed) return prev;
+      return { ...prev, questions: res.questions, contentHtml: res.contentHtml ?? prev.contentHtml };
+    });
+  }
+
   function moveQuestion(clientId: string, dir: -1 | 1) {
     update((prev) => {
       const idx = prev.questions.findIndex((q) => q.clientId === clientId);
       const j = idx + dir;
       if (idx < 0 || j < 0 || j >= prev.questions.length) return prev;
-      const moving = prev.questions[idx];
-      const rest = prev.questions.filter((q) => q.clientId !== clientId);
-      return { ...prev, questions: [...rest.slice(0, j), moving, ...rest.slice(j)] };
+      const res = reorderQuestionsWithNumbers(prev.questions, idx, j, prev.contentHtml);
+      return res.changed
+        ? { ...prev, questions: res.questions, contentHtml: res.contentHtml ?? prev.contentHtml }
+        : prev;
     });
   }
 
@@ -515,9 +581,9 @@ export function ReadingPassageEditor({
         </CardContent>
       </Card>
 
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,11fr)_minmax(0,13fr)]">
+      <div className={splitMode ? "space-y-4" : "grid items-start gap-4 xl:grid-cols-[minmax(0,11fr)_minmax(0,13fr)]"}>
         {/* PASSAGE — sticky content context while questions scroll beside it. */}
-        <Card className="xl:sticky xl:top-36 xl:max-h-[calc(100vh-12rem)] xl:overflow-y-auto">
+        <Card className={splitMode ? "" : "xl:sticky xl:top-36 xl:max-h-[calc(100vh-12rem)] xl:overflow-y-auto"}>
           <CardHeader>
             <div className="flex items-center gap-2">
               <CardTitle className="min-w-0 truncate">{displayTitle}</CardTitle>
@@ -894,8 +960,43 @@ export function ReadingPassageEditor({
                       const excerpt = q.prompt.trim() ? q.prompt.trim().split("\n")[0].slice(0, 90) : "";
                       const idx = part.questions.findIndex((x) => x.clientId === q.clientId);
                       return (
-                        <li key={q.clientId} className={`rounded-field border ${badRow ? "border-danger-border" : "border-border"}`}>
+                        <li
+                          key={q.clientId}
+                          draggable={part.questions.length > 1}
+                          onDragStart={(e) => {
+                            setDragIndex(idx);
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", String(idx));
+                          }}
+                          onDragOver={(e) => {
+                            if (dragIndex == null) return;
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            if (dragOverIndex !== idx) setDragOverIndex(idx);
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            const from = dragIndex ?? Number(e.dataTransfer.getData("text/plain"));
+                            setDragIndex(null);
+                            setDragOverIndex(null);
+                            if (Number.isInteger(from) && from !== idx) reorderQuestionByIndex(from, idx);
+                          }}
+                          onDragEnd={() => {
+                            setDragIndex(null);
+                            setDragOverIndex(null);
+                          }}
+                          className={`rounded-field border transition ${badRow ? "border-danger-border" : "border-border"} ${dragOverIndex === idx && dragIndex !== idx ? "ring-2 ring-brand" : ""} ${dragIndex === idx ? "opacity-60" : ""}`}
+                        >
                           <div className="flex items-start gap-1 p-1.5">
+                            {part.questions.length > 1 && (
+                              <span
+                                className="mt-2 shrink-0 cursor-grab text-fg-subtle hover:text-fg active:cursor-grabbing"
+                                title={tx(t, "dragToReorder", "Drag to reorder")}
+                                aria-hidden
+                              >
+                                <GripVertical className="size-4" />
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => setExpandedId(open ? null : q.clientId)}

@@ -3,7 +3,8 @@
 import { examContentUnits } from "@/lib/exam-content-units";
 import { UnitGroupActions } from "./unit-group-actions";
 import * as React from "react";
-import { CheckCircle2, Music, Plus, Save, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, GripVertical, Music, Plus, Save, Trash2, XCircle } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,11 @@ import { groupIssueCount, groupSourceStatuses } from "./checks";
 import { ListeningAudioGatePanel } from "./ListeningAudioGatePanel";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { partRangeLabel, partTypeSummary } from "./ListeningPartEditor";
-import { tx, type Selection } from "./types";
+import { UndoRedoBar } from "./UndoRedoBar";
+import { useUndoableState } from "./undo-history";
+import { reorderList, remapGapNumbersInHtml } from "./reorder";
+import { persistExamPatches } from "./persist";
+import { tx, type RegisterSaveFn, type SaveDraftOptions, type Selection } from "./types";
 
 /**
  * Listening section view: Parts 1–4 at a glance.
@@ -40,16 +45,19 @@ export function ListeningSectionPanel({
   onSelect,
   registerSave,
   onDirty,
+  onActivity,
 }: {
   examId: string;
   detail: MockExamDetail;
   sectionId: string;
   onSelect: (s: Selection) => void;
-  registerSave: (fn: (() => Promise<boolean>) | null) => void;
+  registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
+  onActivity?: () => void;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
+  const qc = useQueryClient();
   const section = detail.sections.find((s) => s.id === sectionId);
   const update = useUpdateMockSection(examId);
   const delSection = useDeleteMockSection(examId);
@@ -57,12 +65,17 @@ export function ListeningSectionPanel({
   const updateGroup = useUpdateMockGroup(examId);
   const isMultilevel = detail.type === "multilevel";
 
-  const [title, setTitle] = React.useState(section?.title ?? "");
-  const [duration, setDuration] = React.useState(
-    section?.durationMinutes != null ? String(section.durationMinutes) : "",
-  );
-  const [instructions, setInstructions] = React.useState(section?.instructions ?? "");
+  const formHistory = useUndoableState(() => ({
+    title: section?.title ?? "",
+    duration: section?.durationMinutes != null ? String(section.durationMinutes) : "",
+    instructions: section?.instructions ?? "",
+  }));
+  const { title, duration, instructions } = formHistory.value;
+  const setForm = formHistory.set;
   const [saving, setSaving] = React.useState(false);
+  const [reordering, setReordering] = React.useState(false);
+  const [dragIndex, setDragIndex] = React.useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = React.useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
 
   const dirty = React.useMemo(() => {
@@ -74,6 +87,9 @@ export function ListeningSectionPanel({
     );
   }, [title, duration, instructions, section]);
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  React.useEffect(() => {
+    if (dirty) onActivity?.();
+  }, [dirty, title, duration, instructions, onActivity]);
 
   const parsedDuration = duration.trim() === "" ? null : Number(duration);
   const scheduleFitError = React.useMemo(
@@ -91,11 +107,12 @@ export function ListeningSectionPanel({
     [detail.type, section],
   );
 
-  const save = React.useCallback(async () => {
+  const save = React.useCallback(async (opts?: SaveDraftOptions) => {
+    const silent = opts?.silent === true;
     if (!section) return false;
     const dur = duration.trim() === "" ? null : Number(duration);
     if (dur !== null && (!Number.isInteger(dur) || dur < 1 || dur > 300)) {
-      toast.error(tx(t, "durationInvalid", "Duration must be 1–300 minutes."));
+      if (!silent) toast.error(tx(t, "durationInvalid", "Duration must be 1–300 minutes."));
       return false;
     }
     setSaving(true);
@@ -108,10 +125,10 @@ export function ListeningSectionPanel({
           instructions: instructions.trim() || undefined,
         },
       });
-      toast.success(tc("saved"));
+      if (!silent) toast.success(tc("saved"));
       return true;
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
+      if (!silent) toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
       return false;
     } finally {
       setSaving(false);
@@ -119,7 +136,7 @@ export function ListeningSectionPanel({
   }, [section, title, duration, instructions, isMultilevel, update, t, tc]);
 
   React.useEffect(() => {
-    registerSave(() => save());
+    registerSave((opts) => save(opts));
     return () => registerSave(null);
   }, [registerSave, save]);
 
@@ -130,6 +147,57 @@ export function ListeningSectionPanel({
   const questionCount = section.groups.reduce((a, g) => a + g.questions.length, 0);
   const nextPartNo = parts.reduce((m, g) => Math.max(m, g.number), parts.length) + 1;
   const canAddPart = parts.length < 4 && nextPartNo <= 4;
+
+  async function handleReorderParts(fromIndex: number, toIndex: number) {
+    if (!section || reordering || fromIndex === toIndex) return;
+    const movedParts = reorderList(parts, fromIndex, toIndex);
+    let cursor = 1;
+    let sortCursor = 0;
+    const renumberedGroupIds: string[] = [];
+    const nextGroups = movedParts.flatMap((part, pi) =>
+      part.groups.map((g) => {
+        const numberMap = new Map<number, number>();
+        let qChanged = false;
+        const nextQuestions = g.questions.map((q, qi) => {
+          const nextNum = cursor++;
+          if (q.number !== nextNum) {
+            qChanged = true;
+            if (!numberMap.has(q.number)) numberMap.set(q.number, nextNum);
+          }
+          return q.number === nextNum && q.sortOrder === qi ? q : { ...q, number: nextNum, sortOrder: qi };
+        });
+        const nextHtml = g.contentHtml && numberMap.size > 0 ? remapGapNumbersInHtml(g.contentHtml, numberMap) : g.contentHtml;
+        if (qChanged || nextHtml !== g.contentHtml) renumberedGroupIds.push(g.id);
+        return {
+          ...g,
+          sortOrder: sortCursor++,
+          partNumber: pi + 1,
+          contentHtml: nextHtml,
+          questions: nextQuestions,
+        };
+      }),
+    );
+    setReordering(true);
+    try {
+      const patchedSections = detail.sections.map((s) =>
+        s.id === section.id ? { ...s, groups: nextGroups } : s,
+      );
+      await persistExamPatches({
+        examId,
+        originalSections: detail.sections,
+        patchedSections,
+        updatedSectionIds: [],
+        updatedGroupIds: renumberedGroupIds,
+        reorderedGroupIds: nextGroups.map((g) => g.id),
+        queryClient: qc,
+      });
+      toast.success(tx(t, "groupsReordered", "Order updated and question numbering synced."));
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
+    } finally {
+      setReordering(false);
+    }
+  }
 
   function handleAddPart() {
     if (!canAddPart) {
@@ -226,7 +294,7 @@ export function ListeningSectionPanel({
         </Card>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          {parts.map(({ source: g, groups, number: partNo }) => {
+          {parts.map(({ source: g, groups, number: partNo }, pi) => {
             const questions = groups.flatMap((group) => group.questions);
             const issues = groups.reduce((total, group) => total + groupIssueCount(group, "listening", sources.get(group.id)), 0);
             const n = questions.length;
@@ -245,7 +313,34 @@ export function ListeningSectionPanel({
                   : `${issues} ${tx(t, "issues", "issues")}`,
               );
             return (
-              <div key={g.id} className="min-w-0 rounded-card border border-border">
+              <div
+                key={g.id}
+                draggable={parts.length > 1 && !reordering}
+                onDragStart={(e) => {
+                  setDragIndex(pi);
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", String(pi));
+                }}
+                onDragOver={(e) => {
+                  if (dragIndex == null) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dragOverIndex !== pi) setDragOverIndex(pi);
+                }}
+                onDrop={(e) => {
+                  if (dragIndex == null) return;
+                  e.preventDefault();
+                  const from = dragIndex;
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                  if (from !== pi) void handleReorderParts(from, pi);
+                }}
+                onDragEnd={() => {
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                }}
+                className={`min-w-0 rounded-card border border-border transition ${dragOverIndex === pi && dragIndex !== pi ? "ring-2 ring-brand" : ""} ${dragIndex === pi ? "opacity-60" : ""}`}
+              >
               <button
                 type="button"
                 onClick={() => onSelect({ kind: "group", groupId: g.id })}
@@ -253,6 +348,9 @@ export function ListeningSectionPanel({
                 className="w-full rounded-card bg-surface p-4 text-left transition hover:bg-bg-subtle focus-visible:outline-2 focus-visible:outline-brand"
               >
                 <div className="flex items-center gap-2">
+                  {parts.length > 1 && (
+                    <GripVertical className="size-4 shrink-0 cursor-grab text-fg-subtle" aria-hidden />
+                  )}
                   {missing.length > 0 ? (
                     <XCircle className="size-4 shrink-0 text-danger" aria-hidden />
                   ) : (
@@ -302,9 +400,12 @@ export function ListeningSectionPanel({
       {/* Section settings — duration matters for Timed mode. */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm">
-            {tx(t, "listeningSettings", "Listening settings")}
-          </CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-sm">
+              {tx(t, "listeningSettings", "Listening settings")}
+            </CardTitle>
+            <UndoRedoBar history={formHistory} />
+          </div>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -312,7 +413,7 @@ export function ListeningSectionPanel({
               <Input
                 id="ls-title"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
                 placeholder="Listening"
               />
             </Field>
@@ -333,17 +434,17 @@ export function ListeningSectionPanel({
                     min={1}
                     max={300}
                     value={isMultilevel ? "45" : duration}
-                    onChange={(e) => setDuration(e.target.value)}
+                    onChange={(e) => setForm((prev) => ({ ...prev, duration: e.target.value }))}
                     placeholder={isMultilevel ? "45" : "Audio-derived"}
                     disabled={isMultilevel}
                   />
                   {!isMultilevel && duration !== "30" && (
-                    <Button type="button" size="sm" variant="outline" onClick={() => setDuration("30")}>
+                    <Button type="button" size="sm" variant="outline" onClick={() => setForm((prev) => ({ ...prev, duration: "30" }))}>
                       30 min
                     </Button>
                   )}
                   {!isMultilevel && duration !== "" && (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setDuration("")}>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setForm((prev) => ({ ...prev, duration: "" }))}>
                       {tx(t, "audioDerivedMode", "Auto")}
                     </Button>
                   )}
@@ -365,7 +466,7 @@ export function ListeningSectionPanel({
             <Textarea
               id="ls-instr"
               value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
+              onChange={(e) => setForm((prev) => ({ ...prev, instructions: e.target.value }))}
               className="min-h-20"
               placeholder={tx(t, "sectionInstrHint", "Shown once at the start of this section.")}
             />

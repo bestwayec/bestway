@@ -17,7 +17,9 @@ import { ApiError } from "@/lib/api-client";
 import type { MockExamDetail, MockGroup } from "@/lib/types";
 import { groupIssueCount } from "./checks";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { tx, type Selection } from "./types";
+import { UndoRedoBar } from "./UndoRedoBar";
+import { useUndoableState } from "./undo-history";
+import { tx, type RegisterSaveFn, type SaveDraftOptions, type Selection } from "./types";
 
 function taskQuestion(g: MockGroup, type: "essay_task1" | "essay_task2") {
   return g.questions.find((q) => q.type === type) ?? g.questions[0] ?? null;
@@ -89,13 +91,15 @@ export function WritingSectionPanel({
   onSelect,
   registerSave,
   onDirty,
+  onActivity,
 }: {
   examId: string;
   detail: MockExamDetail;
   sectionId: string;
   onSelect: (s: Selection) => void;
-  registerSave: (fn: (() => Promise<boolean>) | null) => void;
+  registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
+  onActivity?: () => void;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
@@ -104,11 +108,13 @@ export function WritingSectionPanel({
   const delSection = useDeleteMockSection(examId);
   const createGroup = useCreateMockGroup(examId);
 
-  const [title, setTitle] = React.useState(section?.title ?? "");
-  const [duration, setDuration] = React.useState(
-    section?.durationMinutes != null ? String(section.durationMinutes) : "",
-  );
-  const [instructions, setInstructions] = React.useState(section?.instructions ?? "");
+  const formHistory = useUndoableState(() => ({
+    title: section?.title ?? "",
+    duration: section?.durationMinutes != null ? String(section.durationMinutes) : "",
+    instructions: section?.instructions ?? "",
+  }));
+  const { title, duration, instructions } = formHistory.value;
+  const setForm = formHistory.set;
   const [saving, setSaving] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [creating, setCreating] = React.useState<"task1" | "task2" | null>(null);
@@ -122,12 +128,16 @@ export function WritingSectionPanel({
     );
   }, [title, duration, instructions, section]);
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  React.useEffect(() => {
+    if (dirty) onActivity?.();
+  }, [dirty, title, duration, instructions, onActivity]);
 
-  const save = React.useCallback(async () => {
+  const save = React.useCallback(async (opts?: SaveDraftOptions) => {
+    const silent = opts?.silent === true;
     if (!section) return false;
     const dur = duration === "" ? undefined : Number(duration);
     if (dur !== undefined && (!Number.isFinite(dur) || dur < 1 || dur > 300)) {
-      toast.error(tx(t, "durationInvalid", "Duration must be 1–300 minutes."));
+      if (!silent) toast.error(tx(t, "durationInvalid", "Duration must be 1–300 minutes."));
       return false;
     }
     setSaving(true);
@@ -140,10 +150,10 @@ export function WritingSectionPanel({
           instructions: instructions.trim() || undefined,
         },
       });
-      toast.success(tc("saved"));
+      if (!silent) toast.success(tc("saved"));
       return true;
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
+      if (!silent) toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
       return false;
     } finally {
       setSaving(false);
@@ -151,7 +161,7 @@ export function WritingSectionPanel({
   }, [section, title, duration, instructions, update, t, tc]);
 
   React.useEffect(() => {
-    registerSave(() => save());
+    registerSave((opts) => save(opts));
     return () => registerSave(null);
   }, [registerSave, save]);
 
@@ -296,7 +306,10 @@ export function WritingSectionPanel({
       {/* Section settings */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm">Writing settings</CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-sm">Writing settings</CardTitle>
+            <UndoRedoBar history={formHistory} />
+          </div>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -304,7 +317,7 @@ export function WritingSectionPanel({
               <Input
                 id="ws-title"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
                 placeholder="Writing"
               />
             </Field>
@@ -319,7 +332,7 @@ export function WritingSectionPanel({
                 min={1}
                 max={300}
                 value={duration}
-                onChange={(e) => setDuration(e.target.value)}
+                onChange={(e) => setForm((prev) => ({ ...prev, duration: e.target.value }))}
                 placeholder="60"
               />
             </Field>
@@ -328,7 +341,7 @@ export function WritingSectionPanel({
             <Textarea
               id="ws-instr"
               value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
+              onChange={(e) => setForm((prev) => ({ ...prev, instructions: e.target.value }))}
               className="min-h-20"
               placeholder={tx(t, "sectionInstrHint", "Shown once at the start of this section.")}
             />
