@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
-import { CheckCircle2, Crown, Flame, Gamepad2, Loader2, Trophy, X, XCircle } from "lucide-react";
+import { CheckCircle2, Crown, Flame, Gamepad2, Loader2, Maximize2, ShieldAlert, Trophy, X, XCircle } from "lucide-react";
 import { ApiError, api, isAbortError } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,14 @@ export interface VocabBattlePlayerProps {
   initialPin?: string;
   onClose?: () => void;
 }
+
+export type BattleViolationEventType =
+  | "fullscreen_exit"
+  | "tab_switch"
+  | "window_blur"
+  | "copy_attempt"
+  | "context_menu"
+  | "devtools_shortcut";
 
 export interface PlayerBattleState {
   sessionId: string;
@@ -29,16 +37,103 @@ export interface PlayerBattleState {
     options: string[];
     timeLimit: number;
   } | null;
-  leaderboard: Array<{ id: string; name: string; score: number; streak: number }>;
+  leaderboard: Array<{
+    id: string;
+    name: string;
+    score: number;
+    streak: number;
+    violationCount?: number;
+  }>;
   myState?: {
     id: string;
     name: string;
     score: number;
     streak: number;
+    violationCount?: number;
+    correctCount?: number;
+    totalWords?: number;
+    accuracy?: number;
     answers?: Record<string, { selectedIndex: number; isCorrect: boolean; pointsGained: number }>;
   } | null;
   /** Recorded by the server when the battle ends. Absent on an older API. */
   winners?: Array<{ rank: number; studentId: string; name: string; score: number; pointsAwarded: number }>;
+}
+
+interface FullscreenDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  mozFullScreenElement?: Element | null;
+  msFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+}
+
+interface FullscreenElement extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+  mozRequestFullScreen?: () => Promise<void> | void;
+  msRequestFullscreen?: () => Promise<void> | void;
+}
+
+function getFullscreenElement(): Element | null {
+  if (typeof document === "undefined") return null;
+  const doc = document as FullscreenDocument;
+  return (
+    doc.fullscreenElement ||
+    doc.webkitFullscreenElement ||
+    doc.mozFullScreenElement ||
+    doc.msFullscreenElement ||
+    null
+  );
+}
+
+function isFullscreenApiSupported(): boolean {
+  if (typeof document === "undefined") return false;
+  const el = document.documentElement as FullscreenElement;
+  return Boolean(
+    el.requestFullscreen ||
+      el.webkitRequestFullscreen ||
+      el.mozRequestFullScreen ||
+      el.msRequestFullscreen,
+  );
+}
+
+async function requestBattleFullscreen(): Promise<boolean> {
+  if (typeof document === "undefined") return false;
+  if (getFullscreenElement()) return true;
+  const el = document.documentElement as FullscreenElement;
+  try {
+    if (el.requestFullscreen) {
+      await el.requestFullscreen();
+      return true;
+    }
+    if (el.webkitRequestFullscreen) {
+      await el.webkitRequestFullscreen();
+      return true;
+    }
+    if (el.mozRequestFullScreen) {
+      await el.mozRequestFullScreen();
+      return true;
+    }
+    if (el.msRequestFullscreen) {
+      await el.msRequestFullscreen();
+      return true;
+    }
+  } catch {
+    // Browser requires a direct user gesture; fallback prompt button handles re-entry.
+  }
+  return Boolean(getFullscreenElement());
+}
+
+function exitBattleFullscreen(): void {
+  if (typeof document === "undefined" || !getFullscreenElement()) return;
+  const doc = document as FullscreenDocument;
+  try {
+    if (doc.exitFullscreen) {
+      void Promise.resolve(doc.exitFullscreen()).catch(() => {});
+    } else if (doc.webkitExitFullscreen) {
+      void Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+    }
+  } catch {
+    // Ignore exit errors
+  }
 }
 
 interface AnswerResult {
@@ -74,6 +169,168 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [questionStartTime, setQuestionStartTime] = React.useState<number>(() => Date.now());
 
+  // Anti-cheat guard state
+  const [fullscreenSupported] = React.useState(() => isFullscreenApiSupported());
+  const [isFullscreen, setIsFullscreen] = React.useState(() => Boolean(getFullscreenElement()));
+  const [hasExitedFullscreen, setHasExitedFullscreen] = React.useState(false);
+  const [activeWarning, setActiveWarning] = React.useState<BattleViolationEventType | null>(null);
+  const [localViolationCount, setLocalViolationCount] = React.useState(0);
+  const lastViolationAtRef = React.useRef<Record<string, number>>({});
+  const lastHiddenAtRef = React.useRef(0);
+  const pinRef = React.useRef(pin);
+  const qIndexRef = React.useRef(0);
+
+  React.useEffect(() => {
+    pinRef.current = pin;
+  }, [pin]);
+
+  React.useEffect(() => {
+    qIndexRef.current = state?.currentQuestionIndex ?? 0;
+  }, [state?.currentQuestionIndex]);
+
+  const isGuardActive = hasJoined && (state?.status === "QUESTION" || state?.status === "LEADERBOARD");
+  const isQuestionActive = hasJoined && state?.status === "QUESTION";
+
+  const reportViolation = React.useCallback((eventType: BattleViolationEventType, detail?: string) => {
+    const activePin = pinRef.current;
+    if (!activePin) return;
+    const now = Date.now();
+    const prev = lastViolationAtRef.current[eventType] ?? 0;
+    if (now - prev < 1500) return;
+    lastViolationAtRef.current[eventType] = now;
+
+    setActiveWarning(eventType);
+    setLocalViolationCount((c) => c + 1);
+
+    void api
+      .post<{ violationCount?: number }>(`/v1/vocabulary/battle/${activePin}/violation`, {
+        event_type: eventType,
+        question_index: qIndexRef.current,
+        detail: detail ?? "",
+      })
+      .then((res) => {
+        if (typeof res?.violationCount === "number") {
+          setLocalViolationCount((prevCount) => Math.max(prevCount, res.violationCount as number));
+        }
+      })
+      .catch(() => {
+        // Non-blocking telemetry
+      });
+  }, []);
+
+  const handleEnterFullscreen = React.useCallback(async () => {
+    const entered = await requestBattleFullscreen();
+    setIsFullscreen(entered);
+    if (entered) setHasExitedFullscreen(false);
+  }, []);
+
+  // Lock background page scrolling during active QUESTION rounds so players cannot scroll away.
+  React.useEffect(() => {
+    if (!isQuestionActive || typeof document === "undefined") return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [isQuestionActive]);
+
+  // Attempt fullscreen when transitioning into active QUESTION; exit cleanly on FINISHED or unmount.
+  React.useEffect(() => {
+    if (isQuestionActive && fullscreenSupported && !getFullscreenElement()) {
+      void requestBattleFullscreen().then((entered) => setIsFullscreen(entered));
+    }
+    if (state?.status === "FINISHED") {
+      exitBattleFullscreen();
+      setIsFullscreen(false);
+    }
+  }, [isQuestionActive, fullscreenSupported, state?.status]);
+
+  React.useEffect(() => () => exitBattleFullscreen(), []);
+
+  // Anti-cheat listeners: fullscreen exit (Esc), tab switch, window blur, copy/cut, context menu, DevTools shortcuts.
+  React.useEffect(() => {
+    if (!isGuardActive || typeof window === "undefined" || typeof document === "undefined") return;
+
+    const onFullscreenChange = () => {
+      const nowFull = Boolean(getFullscreenElement());
+      setIsFullscreen(nowFull);
+      if (!nowFull) {
+        setHasExitedFullscreen(true);
+        reportViolation("fullscreen_exit", "Esc");
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        lastHiddenAtRef.current = Date.now();
+        reportViolation("tab_switch");
+      }
+    };
+
+    const onWindowBlur = () => {
+      if (!document.hidden && Date.now() - lastHiddenAtRef.current > 400) {
+        reportViolation("window_blur");
+      }
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      reportViolation("context_menu");
+    };
+
+    const onCopyOrCut = (e: ClipboardEvent) => {
+      e.preventDefault();
+      reportViolation("copy_attempt", e.type);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.key === "F12") {
+        e.preventDefault();
+        reportViolation("devtools_shortcut", "F12");
+        return;
+      }
+      if (mod && e.shiftKey && (key === "i" || key === "j" || key === "c")) {
+        e.preventDefault();
+        reportViolation("devtools_shortcut", `Ctrl+Shift+${key.toUpperCase()}`);
+        return;
+      }
+      if (mod && key === "u") {
+        e.preventDefault();
+        reportViolation("devtools_shortcut", "Ctrl+U");
+        return;
+      }
+      if (mod && (key === "c" || key === "x" || key === "a")) {
+        e.preventDefault();
+        reportViolation("copy_attempt", `Ctrl+${key.toUpperCase()}`);
+      }
+    };
+
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", onFullscreenChange as EventListener);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("blur", onWindowBlur);
+    document.addEventListener("contextmenu", onContextMenu);
+    document.addEventListener("copy", onCopyOrCut);
+    document.addEventListener("cut", onCopyOrCut);
+    window.addEventListener("keydown", onKeyDown, true);
+
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", onFullscreenChange as EventListener);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("blur", onWindowBlur);
+      document.removeEventListener("contextmenu", onContextMenu);
+      document.removeEventListener("copy", onCopyOrCut);
+      document.removeEventListener("cut", onCopyOrCut);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [isGuardActive, reportViolation]);
+
   const handleJoin = async (pinToUse?: string) => {
     const targetPin = (pinToUse || pin).trim();
     if (!targetPin) {
@@ -87,6 +344,9 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
       setPin(targetPin);
       setState(joined);
       setHasJoined(true);
+      if (joined.status === "QUESTION" && fullscreenSupported) {
+        void handleEnterFullscreen();
+      }
     } catch {
       setErrorMsg(t("player.joinFailed"));
     } finally {
@@ -225,17 +485,34 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
   }
 
   const score = state?.myState?.score ?? 0;
+  const totalWarnings = Math.max(localViolationCount, state?.myState?.violationCount ?? 0);
   // My podium place, only if the server recorded one for this account.
   const myPlace = state?.myState ? state.winners?.find((w) => w.studentId === state.myState?.id) : undefined;
 
   return (
-    <div className="rounded-3xl border border-border bg-surface p-4 sm:p-5 text-fg shadow-2xl w-full max-w-3xl mx-auto max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col justify-between">
+    <div
+      className={cn(
+        "rounded-3xl border border-border bg-surface p-4 sm:p-5 text-fg shadow-2xl w-full max-w-3xl mx-auto max-h-[calc(100dvh-2rem)] flex flex-col justify-between",
+        isQuestionActive ? "overflow-hidden select-none" : "overflow-y-auto",
+        isGuardActive && "select-none",
+      )}
+      data-testid="vocab-battle-player-shell"
+    >
       <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
         <div className="min-w-0">
           <span className="text-sm text-fg-muted">{t("player.player")}</span>
           <p className="truncate text-sm font-bold text-fg">{state?.myState?.name || t("player.you")}</p>
         </div>
         <div className="flex items-center gap-2">
+          {totalWarnings > 0 && (
+            <Badge
+              className="bg-danger-bg text-danger border border-danger-border text-xs font-bold"
+              data-testid="player-warning-badge"
+            >
+              <ShieldAlert className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+              {totalWarnings}
+            </Badge>
+          )}
           {state?.myState?.streak && state.myState.streak > 1 ? (
             <Badge className="bg-orange-subtle text-orange border-border text-sm">
               <Flame className="h-3 w-3 mr-1 fill-current" aria-hidden="true" />
@@ -249,12 +526,70 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
         </div>
       </div>
 
+      {isGuardActive && activeWarning && (
+        <div
+          role="alert"
+          data-testid="player-anticheat-warning"
+          className="mt-3 rounded-2xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-danger flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold leading-snug">{t("player.antiCheatWarningTitle")}</p>
+              <p className="text-xs leading-snug">
+                {t(`violations.${activeWarning}`)} · {t("player.antiCheatWarningCount", { count: totalWarnings })}
+              </p>
+            </div>
+          </div>
+          {fullscreenSupported && !isFullscreen && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void handleEnterFullscreen()}
+              className="shrink-0 border-danger-border text-danger hover:bg-surface"
+            >
+              <Maximize2 className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+              {t("player.reenterFullscreen")}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {isQuestionActive && fullscreenSupported && !isFullscreen && !activeWarning && (
+        <div
+          data-testid="player-fullscreen-prompt"
+          className="mt-3 rounded-2xl border border-warning-border bg-warning-bg px-3.5 py-2.5 text-warning flex flex-wrap items-center justify-between gap-2"
+        >
+          <p className="text-xs sm:text-sm font-medium flex-1 min-w-0">{t("player.fullscreenRequired")}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void handleEnterFullscreen()}
+            className="shrink-0 border-warning-border text-warning hover:bg-surface"
+          >
+            <Maximize2 className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+            {hasExitedFullscreen ? t("player.reenterFullscreen") : t("player.enterFullscreen")}
+          </Button>
+        </div>
+      )}
+
       {state?.status === "WAITING" && (
         <div className="py-12 text-center space-y-4 my-auto">
           <Loader2 className="h-10 w-10 animate-spin text-brand mx-auto" aria-hidden="true" />
           <h3 className="text-xl font-bold text-fg">{t("player.inGame")}</h3>
           <p className="text-sm text-fg-muted">{t("player.waitTeacher")}</p>
           <div className="inline-block bg-bg-subtle border border-border px-4 py-2 rounded-xl text-sm font-mono text-fg">{t("player.pin", { pin })}</div>
+          <p className="text-xs text-fg-muted max-w-md mx-auto">{t("player.scrollLockedHint")}</p>
+          {fullscreenSupported && !isFullscreen && (
+            <div>
+              <Button type="button" size="sm" variant="outline" onClick={() => void handleEnterFullscreen()}>
+                <Maximize2 className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+                {t("player.enterFullscreen")}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

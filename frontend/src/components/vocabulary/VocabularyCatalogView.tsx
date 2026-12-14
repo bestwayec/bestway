@@ -662,7 +662,7 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
       {/* Live Vocab Battle Host Modal */}
       {battleSetId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
-          <div className="w-full max-w-3xl my-auto">
+          <div className="w-full max-w-4xl my-auto">
             <VocabBattleHost
               setId={battleSetId}
               onClose={() => setBattleSetId(null)}
@@ -673,7 +673,7 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
 
       {/* Live Vocab Battle Player Modal */}
       {isPlayerBattleOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 overflow-hidden">
           <div className="w-full max-w-3xl my-auto">
             <VocabBattlePlayer
               onClose={() => setIsPlayerBattleOpen(false)}

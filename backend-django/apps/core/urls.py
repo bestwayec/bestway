@@ -753,6 +753,16 @@ urlpatterns = [
     path('v1/vocabulary/battle/<str:pin>/finish', vocab_battle.battle_finish_view),
     path('v1/vocabulary/battle/<str:pin>/finish/', vocab_battle.battle_finish_view),
 
+    path('vocabulary/battle/<str:pin>/violation', vocab_battle.battle_violation_view),
+    path('vocabulary/battle/<str:pin>/violation/', vocab_battle.battle_violation_view),
+    path('v1/vocabulary/battle/<str:pin>/violation', vocab_battle.battle_violation_view),
+    path('v1/vocabulary/battle/<str:pin>/violation/', vocab_battle.battle_violation_view),
+
+    path('vocabulary/battle/<str:pin>/export-xlsx', vocab_battle.battle_export_xlsx_view),
+    path('vocabulary/battle/<str:pin>/export-xlsx/', vocab_battle.battle_export_xlsx_view),
+    path('v1/vocabulary/battle/<str:pin>/export-xlsx', vocab_battle.battle_export_xlsx_view),
+    path('v1/vocabulary/battle/<str:pin>/export-xlsx/', vocab_battle.battle_export_xlsx_view),
+
     # Parent Telegram Monitoring & Weekly Digest
     path('parents/my-invite-code', parents.parent_invite_code_view),
     path('parents/my-invite-code/', parents.parent_invite_code_view),

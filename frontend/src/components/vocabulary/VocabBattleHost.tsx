@@ -2,7 +2,22 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
-import { ChevronRight, Clock, Crown, Flame, Play, RefreshCw, Trophy, Users, X, Volume2 } from "lucide-react";
+import {
+  ChevronRight,
+  Clock,
+  Crown,
+  Download,
+  FileSpreadsheet,
+  Flame,
+  Loader2,
+  Play,
+  RefreshCw,
+  ShieldAlert,
+  Trophy,
+  Users,
+  Volume2,
+  X,
+} from "lucide-react";
 import { api, isAbortError } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +35,35 @@ export interface ParticipantItem {
   name: string;
   score: number;
   streak: number;
+  correctCount?: number;
+  totalWords?: number;
+  accuracy?: number;
+  violationCount?: number;
+}
+
+export interface BattleViolationAlert {
+  id: string;
+  studentId: string;
+  studentName: string;
+  eventType: string;
+  questionIndex: number;
+  detail?: string;
+  timestamp: string;
+}
+
+export interface BattleParticipantResult {
+  rank: number;
+  id: string;
+  name: string;
+  score: number;
+  streak: number;
+  correctCount: number;
+  totalWords: number;
+  scoreDisplay: string;
+  accuracy: number;
+  violationCount: number;
+  violationDetails?: string;
+  missedWords?: string[];
 }
 
 export interface BattleStateResponse {
@@ -41,6 +85,9 @@ export interface BattleStateResponse {
   answeredCount: number;
   totalParticipants: number;
   leaderboard: ParticipantItem[];
+  violationAlerts?: BattleViolationAlert[];
+  totalViolations?: number;
+  participantResults?: BattleParticipantResult[];
   /** Recorded by the server when the battle ends. Absent on an older API. */
   winners?: BattleWinner[];
 }
@@ -64,6 +111,25 @@ function conciseBattleOption(text: string): string {
   return clean;
 }
 
+const KNOWN_VIOLATION_TYPES = new Set([
+  "fullscreen_exit",
+  "tab_switch",
+  "window_blur",
+  "copy_attempt",
+  "context_menu",
+  "devtools_shortcut",
+]);
+
+function formatAlertTime(iso: string): string {
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return "";
+    return dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Host screen. Scores shown here are the battle's own game score. Platform points appear on the podium only
  * when the FINISHED state lists them in `winners` with `pointsAwarded` above zero: nothing is claimed that the
@@ -76,9 +142,14 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
   const [isAdvancing, setIsAdvancing] = React.useState(false);
   const [timeLeft, setTimeLeft] = React.useState<number | null>(null);
   const [errorKey, setErrorKey] = React.useState<"createFailed" | "nextFailed" | null>(null);
+  const [dismissedAlertIds, setDismissedAlertIds] = React.useState<string[]>([]);
+  const [isExportingExcel, setIsExportingExcel] = React.useState(false);
+  const [excelError, setExcelError] = React.useState(false);
+  const [autoExportExcel, setAutoExportExcel] = React.useState(false);
   const errorMsg = errorKey ? t(errorKey) : null;
   const stateGenRef = React.useRef(0);
   const pollAbortRef = React.useRef<AbortController | null>(null);
+  const autoExportedPinRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -138,7 +209,7 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
       } finally {
         if (pollAbortRef.current === controller) pollAbortRef.current = null;
       }
-    }, 2000);
+    }, 1500);
     return () => {
       active = false;
       pollAbortRef.current?.abort();
@@ -183,6 +254,55 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
   };
   React.useEffect(() => () => getPronunciationEngine().stop("vocab-battle-host"), []);
 
+  const handleDownloadExcel = React.useCallback(
+    async (pinOverride?: string) => {
+      const targetPin = pinOverride || battleState?.pin;
+      if (!targetPin || isExportingExcel) return;
+      setIsExportingExcel(true);
+      setExcelError(false);
+      try {
+        const { blob, filename } = await api.downloadBlob(
+          `/v1/vocabulary/battle/${targetPin}/export-xlsx`,
+        );
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename || `vocab-battle-${targetPin}-results.xlsx`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {
+        setExcelError(true);
+      } finally {
+        setIsExportingExcel(false);
+      }
+    },
+    [battleState?.pin, isExportingExcel],
+  );
+
+  // Optional auto-download of Excel workbook as soon as the battle finishes.
+  React.useEffect(() => {
+    if (
+      battleState?.status === "FINISHED" &&
+      autoExportExcel &&
+      battleState.pin &&
+      autoExportedPinRef.current !== battleState.pin
+    ) {
+      autoExportedPinRef.current = battleState.pin;
+      void handleDownloadExcel(battleState.pin);
+    }
+  }, [battleState?.status, battleState?.pin, autoExportExcel, handleDownloadExcel]);
+
+  const formatViolationType = (eventType: string) =>
+    KNOWN_VIOLATION_TYPES.has(eventType)
+      ? t(`violations.${eventType as "fullscreen_exit"}`)
+      : eventType;
+
+  const dismissAlert = (id: string) => {
+    setDismissedAlertIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  };
+
   if (isLoading) {
     return (
       <div className="rounded-3xl border border-border bg-surface p-12 text-center text-fg flex flex-col items-center gap-4">
@@ -204,6 +324,13 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
 
   if (!battleState) return null;
   const board = battleState.leaderboard;
+  const violationAlerts = battleState.violationAlerts ?? [];
+  const totalViolations = battleState.totalViolations ?? violationAlerts.length;
+  const visibleToasts = violationAlerts
+    .filter((a) => !dismissedAlertIds.includes(a.id))
+    .slice(0, 3);
+  const participantResults = battleState.participantResults ?? [];
+  const flaggedPlayers = board.filter((p) => (p.violationCount ?? 0) > 0);
   // Podium: the server's recorded winners; on an older API the top of the board, without any points claim.
   const podium: BattleWinner[] = battleState.winners
     ?? board.slice(0, 3).map((p, index) => ({ rank: index + 1, studentId: p.id, name: p.name, score: p.score, pointsAwarded: 0 }));
@@ -216,7 +343,16 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
           <Badge variant="brand" className="text-xs px-2.5 py-1">{t("badge")}</Badge>
           <span className="truncate text-sm font-semibold text-fg-muted">{battleState.setTitle}</span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
+          {totalViolations > 0 && (
+            <div
+              data-testid="host-violations-counter"
+              className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-danger bg-danger-bg px-2.5 py-1.5 rounded-xl border border-danger-border"
+            >
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t("host.alertsCount", { count: totalViolations })}</span>
+            </div>
+          )}
           <div className="flex items-center gap-1.5 text-sm text-fg-muted bg-bg-subtle px-3 py-1.5 rounded-xl border border-border">
             <Users className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
             <span>{t("host.players", { count: battleState.totalParticipants })}</span>
@@ -235,6 +371,47 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
       </div>
 
       {errorMsg && <p role="alert" className="mt-3 rounded-xl border border-danger-border bg-danger-bg p-2.5 text-sm text-danger">{errorMsg}</p>}
+      {excelError && <p role="alert" className="mt-3 rounded-xl border border-danger-border bg-danger-bg p-2.5 text-sm text-danger">{t("host.excelFailed")}</p>}
+
+      {battleState.status !== "FINISHED" && visibleToasts.length > 0 && (
+        <div className="mt-3 space-y-2" data-testid="host-anticheat-feed" aria-live="polite">
+          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-danger">
+            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("host.alertsTitle")}</span>
+          </div>
+          <ul className="space-y-1.5">
+            {visibleToasts.map((alert) => {
+              const timeStr = formatAlertTime(alert.timestamp);
+              return (
+                <li
+                  key={alert.id}
+                  role="alert"
+                  data-testid="host-anticheat-toast"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-2 text-xs sm:text-sm text-danger"
+                >
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                    <span className="font-bold truncate">{alert.studentName}</span>
+                    <span>·</span>
+                    <span className="font-medium">{formatViolationType(alert.eventType)}</span>
+                    <span className="text-xs opacity-80">
+                      ({t("host.alertQuestion", { num: alert.questionIndex + 1 })}
+                      {timeStr ? ` · ${timeStr}` : ""})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => dismissAlert(alert.id)}
+                    aria-label={t("host.dismissAlert")}
+                    className="p-1 rounded-lg hover:bg-surface/60 text-danger shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
 
       {battleState.status === "WAITING" && (
         <div className="py-8 flex flex-col items-center justify-center text-center space-y-6">
@@ -253,11 +430,32 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
             ) : (
               <div className="flex flex-wrap justify-center gap-2.5">
                 {board.map((p) => (
-                  <Badge key={p.id} variant="brand" className="text-sm px-3.5 py-1.5 rounded-xl">{p.name}</Badge>
+                  <Badge key={p.id} variant="brand" className="text-sm px-3.5 py-1.5 rounded-xl inline-flex items-center gap-1.5">
+                    <span>{p.name}</span>
+                    {(p.violationCount ?? 0) > 0 && (
+                      <span
+                        data-testid={`roster-violation-badge-${p.id}`}
+                        className="inline-flex items-center gap-0.5 rounded-md bg-danger-bg border border-danger-border px-1.5 py-0.5 text-xs font-bold text-danger"
+                      >
+                        <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                        {p.violationCount}
+                      </span>
+                    )}
+                  </Badge>
                 ))}
               </div>
             )}
           </div>
+
+          <label className="inline-flex items-center gap-2 text-xs sm:text-sm text-fg-muted cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoExportExcel}
+              onChange={(e) => setAutoExportExcel(e.target.checked)}
+              className="h-4 w-4 rounded border-border accent-brand"
+            />
+            <span>{t("host.autoExportToggle")}</span>
+          </label>
 
           <Button
             type="button"
@@ -320,6 +518,22 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
             })}
           </div>
 
+          {flaggedPlayers.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-1" data-testid="question-flagged-roster">
+              {flaggedPlayers.map((p) => (
+                <span
+                  key={p.id}
+                  data-testid={`roster-violation-badge-${p.id}`}
+                  className="inline-flex items-center gap-1 rounded-xl border border-danger-border bg-danger-bg px-2.5 py-1 text-xs font-bold text-danger"
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{p.name}</span>
+                  <span>({p.violationCount})</span>
+                </span>
+              ))}
+            </div>
+          )}
+
           <div className="flex justify-end pt-2">
             <Button type="button" onClick={handleNextStep} disabled={isAdvancing} className="font-bold">
               {t("host.showLeaderboard")}
@@ -360,6 +574,15 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
                       {idx + 1}
                     </span>
                     <span className="truncate font-semibold text-base text-fg">{p.name}</span>
+                    {(p.violationCount ?? 0) > 0 && (
+                      <span
+                        data-testid={`roster-violation-badge-${p.id}`}
+                        className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-danger bg-danger-bg border border-danger-border px-2 py-0.5 rounded-lg"
+                      >
+                        <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                        {t("host.violationsBadge", { count: p.violationCount ?? 0 })}
+                      </span>
+                    )}
                     {p.streak > 1 && (
                       <span className="inline-flex shrink-0 items-center gap-1 text-sm text-orange bg-orange-subtle px-2 py-0.5 rounded-lg">
                         <Flame className="h-3 w-3 fill-current" aria-hidden="true" />
@@ -383,7 +606,7 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
       )}
 
       {battleState.status === "FINISHED" && (
-        <div className="py-8 text-center space-y-8 flex-1 flex flex-col justify-center items-center">
+        <div className="py-6 text-center space-y-6 flex-1 flex flex-col justify-center items-center">
           <div className="space-y-2">
             <div className="inline-flex p-3 rounded-2xl bg-warning-bg border border-warning-border text-warning">
               <Crown className="h-8 w-8" aria-hidden="true" />
@@ -395,7 +618,7 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
           {podium.length === 0 ? (
             <p className="text-sm text-fg-muted max-w-sm">{t("host.noPodium")}</p>
           ) : (
-            <ol className="flex items-end justify-center gap-4 max-w-lg w-full pt-6">
+            <ol data-testid="battle-podium" className="flex items-end justify-center gap-4 max-w-lg w-full pt-6">
               {[2, 1, 3].map((rank) => {
                 const p = podium.find((w) => w.rank === rank);
                 if (!p) return null;
@@ -421,7 +644,76 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
             </ol>
           )}
 
-          <Button type="button" size="lg" onClick={onClose} className="font-bold px-8">{t("host.finishClose")}</Button>
+          {participantResults.length > 0 && (
+            <div className="w-full text-left space-y-2.5 pt-2" data-testid="battle-results-table">
+              <h3 className="text-sm font-bold text-fg flex items-center gap-2">
+                <FileSpreadsheet className="h-4 w-4 text-brand" aria-hidden="true" />
+                <span>{t("host.resultsTableTitle")}</span>
+              </h3>
+              <div className="overflow-x-auto rounded-2xl border border-border bg-bg-subtle">
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-fg-muted">
+                      <th className="px-3 py-2 font-semibold">{t("host.colRank")}</th>
+                      <th className="px-3 py-2 font-semibold">{t("host.colStudent")}</th>
+                      <th className="px-3 py-2 font-semibold text-center">{t("host.colCorrectTotal")}</th>
+                      <th className="px-3 py-2 font-semibold text-center">{t("host.colAccuracy")}</th>
+                      <th className="px-3 py-2 font-semibold text-right">{t("host.colScore")}</th>
+                      <th className="px-3 py-2 font-semibold text-center">{t("host.colViolations")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {participantResults.map((row) => (
+                      <tr key={row.id} className="hover:bg-surface-hover/50">
+                        <td className="px-3 py-2 font-mono font-bold text-fg-muted">{row.rank}</td>
+                        <td className="px-3 py-2 font-semibold text-fg">{row.name}</td>
+                        <td className="px-3 py-2 text-center font-mono font-bold text-fg tabular-nums">
+                          {row.scoreDisplay}
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono tabular-nums text-fg">
+                          {`${Math.round(row.accuracy * 10) / 10}%`}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono font-bold tabular-nums text-brand">
+                          {t("gameScore", { score: row.score })}
+                        </td>
+                        <td className="px-3 py-2 text-center">
+                          {row.violationCount > 0 ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-danger-border bg-danger-bg px-2 py-0.5 text-xs font-bold text-danger">
+                              <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                              {row.violationCount}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-fg-muted">{t("host.noViolations")}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <Button
+              type="button"
+              size="lg"
+              data-testid="battle-export-xlsx-btn"
+              onClick={() => void handleDownloadExcel()}
+              disabled={isExportingExcel}
+              className="font-bold px-6"
+            >
+              {isExportingExcel ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="mr-2 h-4 w-4" aria-hidden="true" />
+              )}
+              {isExportingExcel ? t("host.downloadingExcel") : t("host.downloadExcel")}
+            </Button>
+            <Button type="button" size="lg" variant="outline" onClick={onClose} className="font-bold px-8">
+              {t("host.finishClose")}
+            </Button>
+          </div>
         </div>
       )}
     </div>
