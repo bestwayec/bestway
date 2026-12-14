@@ -1,17 +1,158 @@
 """Vocab Battle Engine - Live Classroom Kahoot-style Quiz Competition."""
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+from io import BytesIO
 import logging
 import random
-from datetime import datetime
 from typing import Any
 from uuid import uuid4
+
+import openpyxl
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
-from apps.core.models import BattleStatus, VocabBattleSession, VocabularySet, VocabularyWord
+from apps.core.models import (
+    BattleStatus,
+    BattleViolationType,
+    VocabBattleSession,
+    VocabBattleViolation,
+    VocabularySet,
+    VocabularyWord,
+)
 from apps.legacy_schema.models import PointsLog, StudentProfile, User
 from common.api.exceptions import ContractAPIException
 
 logger = logging.getLogger(__name__)
+
+ALLOWED_VIOLATION_TYPES = frozenset(choice.value for choice in BattleViolationType)
+VIOLATION_DEDUPE_WINDOW_SEC = 2.5
+MAX_VIOLATIONS_PER_STUDENT = 60
+MAX_HOST_VIOLATION_ALERTS = 50
+VIOLATION_LABELS = {
+    BattleViolationType.FULLSCREEN_EXIT.value: "Fullscreen Exit",
+    BattleViolationType.TAB_SWITCH.value: "Tab Switch",
+    BattleViolationType.WINDOW_BLUR.value: "Window Blur",
+    BattleViolationType.COPY_ATTEMPT.value: "Copy Attempt",
+    BattleViolationType.CONTEXT_MENU.value: "Context Menu",
+    BattleViolationType.DEVTOOLS_SHORTCUT.value: "DevTools Shortcut",
+}
+
+
+def _find_battle_session(pin_or_id: str, *, select_related: tuple[str, ...] = ()) -> VocabBattleSession | None:
+    """Resolve a VocabBattleSession by either 6-digit PIN or primary key ID."""
+    key = (pin_or_id or "").strip()
+    if not key:
+        return None
+    qs = VocabBattleSession.objects
+    if select_related:
+        qs = qs.select_related(*select_related)
+    return qs.filter(Q(pin=key) | Q(id=key)).first()
+
+
+def _load_session_violations(session_id: str) -> list[VocabBattleViolation]:
+    return list(
+        VocabBattleViolation.objects.filter(session_id=session_id).order_by("-created_at")
+    )
+
+
+def summarize_battle_results(
+    session: VocabBattleSession,
+    violations: list[VocabBattleViolation] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[VocabBattleViolation]]:
+    """Compute ranked participant results and room-wide most-missed words for a battle."""
+    violation_rows = _load_session_violations(session.id) if violations is None else violations
+    questions = list(session.questions or [])
+    total_words = len(questions)
+    participants_map = dict(session.participants or {})
+
+    v_counts: Counter[str] = Counter()
+    v_by_type: dict[str, Counter[str]] = defaultdict(Counter)
+    for row in violation_rows:
+        pid = str(row.student_id)
+        v_counts[pid] += 1
+        v_by_type[pid][row.event_type] += 1
+
+    enriched: list[dict[str, Any]] = []
+    for pid, raw in participants_map.items():
+        if not isinstance(raw, dict):
+            continue
+        answers = raw.get("answers") or {}
+        if not isinstance(answers, dict):
+            answers = {}
+        correct_count = 0
+        missed_words: list[str] = []
+        for q in questions:
+            q_id = q.get("questionId")
+            ans = answers.get(q_id) if q_id else None
+            if isinstance(ans, dict) and ans.get("isCorrect"):
+                correct_count += 1
+            else:
+                eng = (q.get("english") or "").strip()
+                if eng:
+                    missed_words.append(eng)
+
+        accuracy = round((correct_count / total_words) * 100.0, 1) if total_words > 0 else 0.0
+        v_count = v_counts.get(str(pid), 0)
+        type_counts = v_by_type.get(str(pid)) or {}
+        v_details = ", ".join(
+            f"{VIOLATION_LABELS.get(ev, ev)} ({cnt})"
+            for ev, cnt in sorted(type_counts.items())
+        )
+        enriched.append({
+            "id": str(raw.get("id") or pid),
+            "name": raw.get("name", "O'quvchi") or "O'quvchi",
+            "score": int(raw.get("score") or 0),
+            "streak": int(raw.get("streak") or 0),
+            "answers": answers,
+            "joinedAt": raw.get("joinedAt"),
+            "correctCount": correct_count,
+            "totalWords": total_words,
+            "scoreDisplay": f"{correct_count} / {total_words}",
+            "accuracy": accuracy,
+            "violationCount": v_count,
+            "violationDetails": v_details,
+            "missedWords": missed_words,
+        })
+
+    enriched.sort(
+        key=lambda p: (p["score"], p["streak"], p["correctCount"], -p["violationCount"]),
+        reverse=True,
+    )
+    for idx, item in enumerate(enriched, start=1):
+        item["rank"] = idx
+
+    # Room-wide most-missed words
+    total_players = len(enriched)
+    missed_summary: list[dict[str, Any]] = []
+    for q in questions:
+        q_id = q.get("questionId")
+        eng = (q.get("english") or "").strip()
+        if not eng:
+            continue
+        options = q.get("options") or []
+        correct_idx = q.get("correctIndex")
+        correct_translation = (
+            options[correct_idx]
+            if isinstance(correct_idx, int) and 0 <= correct_idx < len(options)
+            else ""
+        )
+        missed_cnt = 0
+        for p in enriched:
+            ans = (p.get("answers") or {}).get(q_id)
+            if not (isinstance(ans, dict) and ans.get("isCorrect")):
+                missed_cnt += 1
+        if missed_cnt > 0:
+            miss_rate = round((missed_cnt / total_players) * 100.0, 1) if total_players > 0 else 0.0
+            missed_summary.append({
+                "english": eng,
+                "translation": correct_translation,
+                "missedCount": missed_cnt,
+                "missRate": miss_rate,
+            })
+
+    missed_summary.sort(key=lambda item: (-item["missedCount"], item["english"].lower()))
+    return enriched, missed_summary, violation_rows
 
 
 def create_battle_session(host_user, set_id: str, question_count: int = 10) -> dict[str, Any]:
@@ -109,11 +250,18 @@ def join_battle(pin: str, user) -> dict[str, Any]:
 
 def get_battle_state(pin: str, current_user=None) -> dict[str, Any]:
     """Retrieve full live state of a battle session."""
-    session = VocabBattleSession.objects.select_related("set", "host").filter(pin=pin).first()
+    session = _find_battle_session(pin, select_related=("set", "host"))
     if not session:
         raise ContractAPIException("BATTLE_NOT_FOUND", "Bellashuv topilmadi", 404)
 
-    is_host = bool(current_user and str(current_user.id) == str(session.host_id))
+    user_role = getattr(current_user, "role", None) if current_user else None
+    is_host = bool(
+        current_user
+        and (
+            str(current_user.id) == str(session.host_id)
+            or user_role in ("admin", "super_admin")
+        )
+    )
     q_idx = session.current_question_index
     questions = session.questions or []
     current_q = questions[q_idx] if 0 <= q_idx < len(questions) else None
@@ -131,23 +279,52 @@ def get_battle_state(pin: str, current_user=None) -> dict[str, Any]:
         if is_host or session.status in (BattleStatus.LEADERBOARD, BattleStatus.FINISHED):
             sanitized_q["correctIndex"] = current_q["correctIndex"]
 
-    # Calculate participant leaderboard
-    participants_map = dict(session.participants or {})
-    leaderboard = sorted(
-        participants_map.values(),
-        key=lambda p: (p.get("score", 0), p.get("streak", 0)),
-        reverse=True,
-    )
+    # Calculate participant leaderboard + anti-cheat metrics
+    ranked_participants, _missed_words, violation_rows = summarize_battle_results(session)
+    by_id = {p["id"]: p for p in ranked_participants}
 
     # Check answered count for current question
     answered_count = 0
     curr_q_id = current_q["questionId"] if current_q else ""
-    for p in participants_map.values():
+    for p in ranked_participants:
         if curr_q_id in p.get("answers", {}):
             answered_count += 1
 
     user_id = str(current_user.id) if current_user else None
-    my_state = participants_map.get(user_id) if user_id else None
+    my_state = by_id.get(user_id) if user_id else None
+
+    violation_alerts: list[dict[str, Any]] = []
+    participant_results: list[dict[str, Any]] = []
+    if is_host:
+        violation_alerts = [
+            {
+                "id": v.id,
+                "studentId": v.student_id,
+                "studentName": v.student_name or by_id.get(v.student_id, {}).get("name", "O'quvchi"),
+                "eventType": v.event_type,
+                "questionIndex": v.question_index,
+                "detail": v.detail,
+                "timestamp": v.created_at.isoformat(),
+            }
+            for v in violation_rows[:MAX_HOST_VIOLATION_ALERTS]
+        ]
+        participant_results = [
+            {
+                "rank": p["rank"],
+                "id": p["id"],
+                "name": p["name"],
+                "score": p["score"],
+                "streak": p["streak"],
+                "correctCount": p["correctCount"],
+                "totalWords": p["totalWords"],
+                "scoreDisplay": p["scoreDisplay"],
+                "accuracy": p["accuracy"],
+                "violationCount": p["violationCount"],
+                "violationDetails": p["violationDetails"],
+                "missedWords": p["missedWords"],
+            }
+            for p in ranked_participants
+        ]
 
     return {
         "sessionId": session.id,
@@ -161,12 +338,340 @@ def get_battle_state(pin: str, current_user=None) -> dict[str, Any]:
         "totalQuestions": len(questions),
         "currentQuestion": sanitized_q,
         "answeredCount": answered_count,
-        "totalParticipants": len(participants_map),
-        "leaderboard": leaderboard[:10],
+        "totalParticipants": len(ranked_participants),
+        "leaderboard": ranked_participants[:10],
         "myState": my_state,
+        "violationAlerts": violation_alerts,
+        "totalViolations": len(violation_rows) if is_host else 0,
+        "participantResults": participant_results,
         # Only what was really recorded when the battle ended; [] until then.
         "winners": list(session.winners or []) if session.status == BattleStatus.FINISHED else [],
     }
+
+
+def record_battle_violation(
+    pin_or_id: str,
+    user,
+    event_type: str,
+    question_index: int | None = None,
+    detail: str = "",
+) -> dict[str, Any]:
+    """Persist an anti-cheat violation for a battle participant (deduped & rate-capped)."""
+    session = _find_battle_session(pin_or_id)
+    if not session:
+        raise ContractAPIException("BATTLE_NOT_FOUND", "Bellashuv topilmadi", 404)
+
+    clean_type = str(event_type or "").strip().lower()
+    if clean_type not in ALLOWED_VIOLATION_TYPES:
+        raise ContractAPIException(
+            "VALIDATION_ERROR",
+            f"Unsupported event_type. Allowed: {', '.join(sorted(ALLOWED_VIOLATION_TYPES))}",
+            400,
+        )
+
+    user_id = str(user.id)
+    participants = session.participants or {}
+    participant = participants.get(user_id)
+    if not isinstance(participant, dict):
+        raise ContractAPIException(
+            "NOT_PARTICIPANT",
+            "Faqat bellashuv ishtirokchilari qoidabuzarlik yuborishi mumkin",
+            403,
+        )
+
+    existing_qs = VocabBattleViolation.objects.filter(session=session, student_id=user_id)
+    existing_count = existing_qs.count()
+
+    if session.status == BattleStatus.FINISHED:
+        return {
+            "recorded": False,
+            "deduped": False,
+            "reason": "battle_finished",
+            "violationCount": existing_count,
+        }
+
+    cutoff = timezone.now() - timedelta(seconds=VIOLATION_DEDUPE_WINDOW_SEC)
+    if existing_qs.filter(event_type=clean_type, created_at__gte=cutoff).exists():
+        return {
+            "recorded": False,
+            "deduped": True,
+            "violationCount": existing_count,
+        }
+
+    if existing_count >= MAX_VIOLATIONS_PER_STUDENT:
+        return {
+            "recorded": False,
+            "deduped": True,
+            "violationCount": existing_count,
+        }
+
+    if question_index is None:
+        q_idx = session.current_question_index
+    else:
+        try:
+            q_idx = max(0, int(question_index))
+        except (TypeError, ValueError):
+            raise ContractAPIException("VALIDATION_ERROR", "question_index must be an integer", 400)
+
+    clean_detail = str(detail or "").strip()[:300]
+    student_name = (
+        participant.get("name")
+        or getattr(user, "name", "")
+        or "O'quvchi"
+    )
+
+    row = VocabBattleViolation.objects.create(
+        session=session,
+        student_id=user_id,
+        student_name=student_name,
+        event_type=clean_type,
+        question_index=q_idx,
+        detail=clean_detail,
+    )
+
+    return {
+        "recorded": True,
+        "deduped": False,
+        "id": row.id,
+        "eventType": row.event_type,
+        "questionIndex": row.question_index,
+        "timestamp": row.created_at.isoformat(),
+        "violationCount": existing_count + 1,
+    }
+
+
+def build_battle_results_xlsx(pin_or_id: str, actor) -> tuple[bytes, str]:
+    """Build styled Excel (.xlsx) battle results workbook for host teacher or admin."""
+    role = getattr(actor, "role", None)
+    if role not in ("teacher", "admin", "super_admin"):
+        raise ContractAPIException(
+            "FORBIDDEN",
+            "Faqat o'qituvchi yoki admin natijalarni eksport qila oladi",
+            403,
+        )
+
+    session = _find_battle_session(pin_or_id, select_related=("set", "host"))
+    if not session:
+        raise ContractAPIException("BATTLE_NOT_FOUND", "Bellashuv topilmadi", 404)
+
+    if role == "teacher" and str(session.host_id) != str(actor.id):
+        raise ContractAPIException(
+            "NOT_HOST",
+            "Faqat mezbon o'qituvchi natijalarni eksport qila oladi",
+            403,
+        )
+
+    rows, most_missed, violation_rows = summarize_battle_results(session)
+    total_words = len(session.questions or [])
+    total_players = len(rows)
+    avg_accuracy = (
+        round(sum(r["accuracy"] for r in rows) / total_players, 1)
+        if total_players > 0
+        else 0.0
+    )
+    host_name = getattr(session.host, "name", None) or "Ustoz"
+    battle_dt = session.updated_at or session.created_at or timezone.now()
+    date_str = battle_dt.strftime("%Y-%m-%d %H:%M")
+
+    wb = openpyxl.Workbook()
+
+    # Shared palette & styles (BestWay Emerald theme)
+    primary_emerald = "064E3B"
+    accent_emerald = "059669"
+    light_emerald = "D1FAE5"
+    white = "FFFFFF"
+    zebra_light = "F8FAFC"
+    border_gray = "CBD5E1"
+    text_dark = "0F172A"
+    danger_bg = "FEE2E2"
+    danger_fg = "B91C1C"
+
+    font_title = Font(name="Calibri", size=15, bold=True, color=primary_emerald)
+    font_subtitle = Font(name="Calibri", size=10, bold=True, color=accent_emerald)
+    font_header = Font(name="Calibri", size=10, bold=True, color=white)
+    font_data = Font(name="Calibri", size=10, color=text_dark)
+    font_data_bold = Font(name="Calibri", size=10, bold=True, color=text_dark)
+    font_danger_bold = Font(name="Calibri", size=10, bold=True, color=danger_fg)
+
+    fill_header = PatternFill(start_color=primary_emerald, end_color=primary_emerald, fill_type="solid")
+    fill_sub = PatternFill(start_color=light_emerald, end_color=light_emerald, fill_type="solid")
+    fill_zebra = PatternFill(start_color=zebra_light, end_color=zebra_light, fill_type="solid")
+    fill_white = PatternFill(start_color=white, end_color=white, fill_type="solid")
+    fill_danger = PatternFill(start_color=danger_bg, end_color=danger_bg, fill_type="solid")
+
+    thin = Side(border_style="thin", color=border_gray)
+    cell_border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    align_center = Alignment(horizontal="center", vertical="center")
+    align_left = Alignment(horizontal="left", vertical="center")
+    align_left_wrap = Alignment(horizontal="left", vertical="center", wrap_text=True)
+
+    # ── Sheet 1: Results ───────────────────────────────────────────────────────
+    ws = wb.active
+    ws.title = "Results"
+
+    ws.merge_cells("A1:J1")
+    ws["A1"] = "Live Vocab Battle — Results"
+    ws["A1"].font = font_title
+    ws["A1"].alignment = align_center
+
+    ws.merge_cells("A2:J2")
+    ws["A2"] = f"{session.set.title}  |  PIN: {session.pin}  |  {date_str}"
+    ws["A2"].font = font_subtitle
+    ws["A2"].alignment = align_center
+
+    result_headers = [
+        ("#", 6, align_center),
+        ("Student Name", 26, align_left),
+        ("Correct", 10, align_center),
+        ("Total Words", 12, align_center),
+        ("Score (Correct / Total)", 22, align_center),
+        ("Accuracy (%)", 14, align_center),
+        ("Points", 12, align_center),
+        ("Violations", 12, align_center),
+        ("Violation Details", 32, align_left_wrap),
+        ("Missed Words", 36, align_left_wrap),
+    ]
+
+    header_row = 4
+    ws.row_dimensions[header_row].height = 24
+    for col_idx, (col_name, col_width, _) in enumerate(result_headers, start=1):
+        cell = ws.cell(row=header_row, column=col_idx, value=col_name)
+        cell.font = font_header
+        cell.fill = fill_header
+        cell.alignment = align_center
+        cell.border = cell_border
+        ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = col_width
+
+    ws.freeze_panes = "A5"
+
+    for row_offset, r in enumerate(rows, start=header_row + 1):
+        base_fill = fill_zebra if row_offset % 2 == 0 else fill_white
+        has_violations = r["violationCount"] > 0
+        missed_text = ", ".join(r["missedWords"]) if r["missedWords"] else "-"
+        details_text = r["violationDetails"] or "-"
+
+        values = [
+            (r["rank"], align_center, font_data_bold, base_fill, None),
+            (r["name"], align_left, font_data_bold, base_fill, None),
+            (r["correctCount"], align_center, font_data, base_fill, None),
+            (r["totalWords"], align_center, font_data, base_fill, None),
+            (r["scoreDisplay"], align_center, font_data_bold, base_fill, None),
+            (r["accuracy"], align_center, font_data, base_fill, '0.0"%"'),
+            (r["score"], align_center, font_data_bold, base_fill, None),
+            (
+                r["violationCount"],
+                align_center,
+                font_danger_bold if has_violations else font_data,
+                fill_danger if has_violations else base_fill,
+                None,
+            ),
+            (
+                details_text,
+                align_left_wrap,
+                font_danger_bold if has_violations else font_data,
+                fill_danger if has_violations else base_fill,
+                None,
+            ),
+            (missed_text, align_left_wrap, font_data, base_fill, None),
+        ]
+        for col_idx, (val, alignment, fnt, fill, num_fmt) in enumerate(values, start=1):
+            c = ws.cell(row=row_offset, column=col_idx, value=val)
+            c.font = fnt
+            c.fill = fill
+            c.alignment = alignment
+            c.border = cell_border
+            if num_fmt:
+                c.number_format = num_fmt
+
+    # ── Sheet 2: Summary ───────────────────────────────────────────────────────
+    ws_sum = wb.create_sheet(title="Summary")
+    ws_sum.merge_cells("A1:E1")
+    ws_sum["A1"] = "Live Vocab Battle — Session Summary"
+    ws_sum["A1"].font = font_title
+    ws_sum["A1"].alignment = align_center
+
+    summary_rows = [
+        ("Battle PIN", session.pin, None),
+        ("Vocabulary Set", session.set.title, None),
+        ("Level", session.set.level or "-", None),
+        ("Host", host_name, None),
+        ("Date", date_str, None),
+        ("Status", session.status, None),
+        ("Total Players", total_players, None),
+        ("Total Words", total_words, None),
+        ("Average Accuracy (%)", avg_accuracy, '0.0"%"'),
+        ("Total Anti-Cheat Violations", len(violation_rows), None),
+    ]
+
+    ws_sum.column_dimensions["A"].width = 28
+    ws_sum.column_dimensions["B"].width = 30
+    ws_sum.column_dimensions["C"].width = 28
+    ws_sum.column_dimensions["D"].width = 16
+    ws_sum.column_dimensions["E"].width = 16
+
+    for idx, (label, value, num_fmt) in enumerate(summary_rows, start=3):
+        c_lbl = ws_sum.cell(row=idx, column=1, value=label)
+        c_lbl.font = font_data_bold
+        c_lbl.fill = fill_sub
+        c_lbl.alignment = align_left
+        c_lbl.border = cell_border
+
+        c_val = ws_sum.cell(row=idx, column=2, value=value)
+        c_val.font = font_data
+        c_val.fill = fill_white
+        c_val.alignment = align_left
+        c_val.border = cell_border
+        if num_fmt:
+            c_val.number_format = num_fmt
+
+    # Most-Missed Words section
+    missed_title_row = len(summary_rows) + 5
+    ws_sum.merge_cells(start_row=missed_title_row, start_column=1, end_row=missed_title_row, end_column=5)
+    t_cell = ws_sum.cell(row=missed_title_row, column=1, value="Most-Missed Words")
+    t_cell.font = font_subtitle
+    t_cell.alignment = align_left
+
+    missed_header_row = missed_title_row + 1
+    missed_headers = ["#", "Word (English)", "Correct Translation", "Missed Count", "Miss Rate (%)"]
+    for col_idx, col_name in enumerate(missed_headers, start=1):
+        c = ws_sum.cell(row=missed_header_row, column=col_idx, value=col_name)
+        c.font = font_header
+        c.fill = fill_header
+        c.alignment = align_center
+        c.border = cell_border
+
+    if most_missed:
+        for rank_idx, item in enumerate(most_missed, start=1):
+            r_num = missed_header_row + rank_idx
+            r_fill = fill_zebra if r_num % 2 == 0 else fill_white
+            row_vals = [
+                (rank_idx, align_center, None),
+                (item["english"], align_left, None),
+                (item["translation"] or "-", align_left, None),
+                (item["missedCount"], align_center, None),
+                (item["missRate"], align_center, '0.0"%"'),
+            ]
+            for col_idx, (val, alignment, num_fmt) in enumerate(row_vals, start=1):
+                c = ws_sum.cell(row=r_num, column=col_idx, value=val)
+                c.font = font_data
+                c.fill = r_fill
+                c.alignment = alignment
+                c.border = cell_border
+                if num_fmt:
+                    c.number_format = num_fmt
+    else:
+        empty_row = missed_header_row + 1
+        ws_sum.merge_cells(start_row=empty_row, start_column=1, end_row=empty_row, end_column=5)
+        c = ws_sum.cell(row=empty_row, column=1, value="No missed words recorded.")
+        c.font = font_data
+        c.alignment = align_center
+        c.border = cell_border
+
+    buf = BytesIO()
+    wb.save(buf)
+    filename = f"vocab-battle-{session.pin}-results.xlsx"
+    return buf.getvalue(), filename
 
 
 ANSWER_GRACE_SEC = 2.0  # network delay allowed after the time limit

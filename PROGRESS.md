@@ -7,6 +7,22 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 74-BLOK: Live Vocab Battle — Strict Anti-Cheating, Live Teacher Alerts & Excel (.xlsx) Export (branch `feat/vocab-battle-anticheat-and-excel`)
+- **Backend Anti-Cheat Telemetry & Pure Django Migration (`apps/core/models.py`, `migrations/0039_vocab_battle_violations.py`, `vocab_battle.py`, `vocab_battle_views.py`, `urls.py`)**:
+  - Qo'shimcha (additive, zero destructive SQL) `VocabBattleViolation` modeli va `0039_vocab_battle_violations` migratsiyasi qo'shildi (`test_migration_graph.py` yangilandi).
+  - `POST /v1/vocabulary/battle/<pin_or_id>/violation`: ishtirokchi tomonidan tasdiqlangan, 2.5 soniyalik deduplikatsiya va o'quvchi boshiga cheklovga ega qoidabuzarlik qayd etish endpointi (`fullscreen_exit`, `tab_switch`, `window_blur`, `copy_attempt`, `context_menu`, `devtools_shortcut`).
+  - `GET /v1/vocabulary/battle/<pin_or_id>/state`: mezbon o'qituvchi/admin uchun `violationAlerts` (`studentName`, `eventType`, `questionIndex`, `timestamp`), `totalViolations`, har bir ishtirokchining `violationCount`, `correctCount`, `totalWords`, `accuracy` va to'liq tartiblangan `participantResults` ro'yxatini qaytaradi (o'quvchilar esa boshqa ishtirokchilarning ogohlantirishlarini ko'rmaydi).
+- **Backend Styled Excel (`.xlsx`) Results Export (`vocab_battle.py`, `vocab_battle_views.py`, `urls.py`)**:
+  - `GET /v1/vocabulary/battle/<pin_or_id>/export-xlsx`: qat'iy RBAC (faqat mezbon o'qituvchi yoki `admin`/`super_admin`; o'quvchilar va begona ustozlar uchun `403`).
+  - Mavjud `openpyxl` yordamida BestWay zumrad uslubidagi 2 varaqli workbook yaratiladi: **Sheet 1 — Results** (`#`, `Student Name`, `Correct`, `Total Words`, `Score (Correct / Total)`, `Accuracy (%)`, `Points`, `Violations`, `Violation Details`, `Missed Words`) va **Sheet 2 — Summary** (`Battle PIN`, `Vocabulary Set`, `Date`, `Total Players`, `Average Accuracy (%)`, `Most-Missed Words`).
+- **Frontend Player Anti-Cheat Guard & Host Live Alerts + Excel Export (`VocabBattlePlayer.tsx`, `VocabBattleHost.tsx`, `VocabularyCatalogView.tsx`, `en.json`, `uz.json`)**:
+  - `VocabBattlePlayer.tsx`: faol savollar vaqtida to'liq ekran so'rovi va qayta kirish tugmasi, fon skrollini qulflash (`overflow-hidden`), matn belgilashni cheklash (`select-none`), o'ng tugma (`contextmenu`), `copy`/`cut` va `Ctrl+C`/`Ctrl+U`/`F12`/`Ctrl+Shift+I` tugmalarini bloklash, `fullscreenchange` (`Esc`), `visibilitychange` (tab almashish) va `window.blur` hodisalarini darhol serverga yuborish hamda qat'iy ogohlantirish banneri qo'shildi.
+  - `VocabBattleHost.tsx`: 1.5 soniyalik polling bilan jonli **Anti-Cheat Alert Toast / Feed**, o'yinchilar ro'yxatida qizil qoidabuzarlik nishonlari, yakuniy podium ostida barcha o'quvchilarning `Correct / Total` (masalan `8 / 10`), aniqlik % va qoidabuzarlik soni jadvali, **"Download Excel (.xlsx)"** tugmasi hamda bellashuv tugaganda avtomatik yuklab olish tugmachasi qo'shildi.
+  - `en.json` va `uz.json` ga barcha yangi kalitlar ICU plural qoidalariga muvofiq qo'shildi.
+- **Testlar va Tekshiruvlar**:
+  - Backend: `python manage.py makemigrations --check --dry-run` (`No changes detected`) + `pytest tests/test_vocab_battle_anticheat_export.py tests/test_vocab_battle_winners.py tests/test_vocab_battle_and_lookup.py tests/test_migration_graph.py tests/test_migration_safety.py tests/test_pure_django_migrations.py` (**29 passed, 0 failed**).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**180/180** test files, **1,227/1,227** tests passed — jumladan `VocabBattle.spec.ts`, `messages-parity.spec.ts`, `plural-messages.spec.ts`, `no-hardcoded-ui-text.spec.ts`, `design-system.spec.ts`).
+
 ### 73-BLOK: Wave 2 — Phase 4: Final Bug-Hunt, Contract Audit & Release Readiness (branch `chore/e2e-smoke-and-bug-hunt`)
 - **API Client, AbortController & Race-Condition Hardening (`api-client.ts`, `use-chat-unread.ts`, `command-palette.tsx`, `MessengerView.tsx`, `NewDmDialog.tsx`, `ShareCardDialog.tsx`, `messages/page.tsx`)**:
   - `api.get`/`post`/`put`/`patch`/`delete` ga ixtiyoriy `{ signal?: AbortSignal }`, `isAbortError()` va `fetchWithRefreshRetry` uchun abort-aware retry kutish qo'shildi.

@@ -262,6 +262,45 @@ class VocabBattleSession(models.Model):
         return f"Battle {self.pin} ({self.status}) - {self.set.title}"
 
 
+class BattleViolationType(models.TextChoices):
+    FULLSCREEN_EXIT = "fullscreen_exit", "Exited fullscreen"
+    TAB_SWITCH = "tab_switch", "Switched browser tab"
+    WINDOW_BLUR = "window_blur", "Left battle window"
+    COPY_ATTEMPT = "copy_attempt", "Attempted copy/cut"
+    CONTEXT_MENU = "context_menu", "Opened context menu"
+    DEVTOOLS_SHORTCUT = "devtools_shortcut", "Pressed DevTools shortcut"
+
+
+class VocabBattleViolation(models.Model):
+    id = models.CharField(primary_key=True, max_length=255, default=uuid4_str)
+    session = models.ForeignKey(
+        VocabBattleSession,
+        on_delete=models.CASCADE,
+        related_name="violation_logs",
+    )
+    student_id = models.CharField(max_length=255, db_index=True)
+    student_name = models.CharField(max_length=255, default="")
+    event_type = models.CharField(
+        max_length=40,
+        choices=BattleViolationType.choices,
+        db_index=True,
+    )
+    question_index = models.IntegerField(default=0)
+    detail = models.CharField(max_length=300, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "VocabBattleViolation"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["session", "-created_at"], name="idx_battle_viol_sess_time"),
+            models.Index(fields=["session", "student_id", "event_type"], name="idx_battle_viol_dedupe"),
+        ]
+
+    def __str__(self):
+        return f"Violation {self.event_type} by {self.student_name or self.student_id} in {self.session_id}"
+
+
 # ============================================================================
 # UNIFIED LMS & BAMBOOZLE ARENA MODELS
 # ============================================================================

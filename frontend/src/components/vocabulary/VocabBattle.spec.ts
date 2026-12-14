@@ -16,11 +16,16 @@ vi.mock("next-intl", async () => {
 });
 const apiPost = vi.fn();
 const apiGet = vi.fn();
+const apiDownloadBlob = vi.fn();
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   return {
     ...actual,
-    api: { post: (...a: unknown[]) => apiPost(...a), get: (...a: unknown[]) => apiGet(...a) },
+    api: {
+      post: (...a: unknown[]) => apiPost(...a),
+      get: (...a: unknown[]) => apiGet(...a),
+      downloadBlob: (...a: unknown[]) => apiDownloadBlob(...a),
+    },
   };
 });
 
@@ -158,5 +163,193 @@ describe("VocabBattle podium", () => {
       btn.textContent?.includes("mo'l-ko'l"),
     );
     expect(retryButtons).toHaveLength(1);
+  });
+
+  it("player anti-cheat guard locks scroll, blocks copy/devtools, and reports fullscreen exit & tab switch", async () => {
+    apiPost.mockReset();
+    apiPost.mockImplementation((path: string) => {
+      if (path === "/v1/vocabulary/battle/join") {
+        return Promise.resolve({
+          sessionId: "s",
+          pin: "123456",
+          setTitle: "Set",
+          status: "QUESTION",
+          currentQuestionIndex: 1,
+          totalQuestions: 5,
+          currentQuestion: {
+            questionId: "q-2",
+            english: "resilient",
+            prompt: "Translate resilient",
+            options: ["bardoshli", "zaif", "tez", "sekin"],
+            timeLimit: 15,
+          },
+          leaderboard: [],
+          myState: { id: "b", name: "Vali", score: 0, streak: 0, answers: {}, violationCount: 0 },
+        });
+      }
+      return Promise.resolve({ recorded: true, violationCount: 1 });
+    });
+
+    await mount(React.createElement(VocabBattlePlayer, { initialPin: "123456" }));
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(host.querySelector('[data-testid="vocab-battle-player-shell"]')?.className).toContain("select-none");
+
+    // Simulate fullscreen exit (Esc)
+    await act(async () => {
+      document.dispatchEvent(new Event("fullscreenchange"));
+      await Promise.resolve();
+    });
+    expect(apiPost).toHaveBeenCalledWith("/v1/vocabulary/battle/123456/violation", {
+      event_type: "fullscreen_exit",
+      question_index: 1,
+      detail: "Esc",
+    });
+    expect(host.querySelector('[data-testid="player-anticheat-warning"]')?.textContent).toContain("To'liq ekrandan chiqdi");
+
+    // Simulate tab switch
+    const hiddenDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    try {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await Promise.resolve();
+      });
+    } finally {
+      if (hiddenDescriptor) Object.defineProperty(document, "hidden", hiddenDescriptor);
+      else delete (document as unknown as Record<string, unknown>).hidden;
+    }
+    expect(apiPost).toHaveBeenCalledWith("/v1/vocabulary/battle/123456/violation", {
+      event_type: "tab_switch",
+      question_index: 1,
+      detail: "",
+    });
+
+    // Simulate F12 shortcut & contextmenu
+    await act(async () => {
+      const f12 = new KeyboardEvent("keydown", { key: "F12", cancelable: true });
+      window.dispatchEvent(f12);
+      expect(f12.defaultPrevented).toBe(true);
+      const ctx = new MouseEvent("contextmenu", { cancelable: true });
+      document.dispatchEvent(ctx);
+      expect(ctx.defaultPrevented).toBe(true);
+      await Promise.resolve();
+    });
+    expect(apiPost).toHaveBeenCalledWith("/v1/vocabulary/battle/123456/violation", {
+      event_type: "devtools_shortcut",
+      question_index: 1,
+      detail: "F12",
+    });
+    expect(apiPost).toHaveBeenCalledWith("/v1/vocabulary/battle/123456/violation", {
+      event_type: "context_menu",
+      question_index: 1,
+      detail: "",
+    });
+  });
+
+  it("host displays live anti-cheat alert toasts and roster violation badges", async () => {
+    const text = await hostText({
+      sessionId: "s",
+      pin: "123456",
+      setTitle: "Unit 4",
+      level: "B2",
+      status: "QUESTION",
+      currentQuestionIndex: 1,
+      totalQuestions: 10,
+      currentQuestion: {
+        questionId: "q_2",
+        english: "mitigate",
+        prompt: "Translate mitigate",
+        options: ["yumshatmoq", "buzmoq", "yopmoq", "ochmoq"],
+        timeLimit: 15,
+      },
+      answeredCount: 1,
+      totalParticipants: 2,
+      leaderboard: [
+        { id: "a", name: "Ali", score: 420, streak: 2, violationCount: 2 },
+        { id: "b", name: "Vali", score: 300, streak: 1, violationCount: 0 },
+      ],
+      totalViolations: 2,
+      violationAlerts: [
+        {
+          id: "v-1",
+          studentId: "a",
+          studentName: "Ali",
+          eventType: "fullscreen_exit",
+          questionIndex: 1,
+          timestamp: "2026-12-14T17:30:00Z",
+        },
+      ],
+    });
+    expect(text).toContain("Ali");
+    expect(text).toContain("To'liq ekrandan chiqdi (Esc)");
+    expect(host.querySelector('[data-testid="host-anticheat-toast"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="roster-violation-badge-a"]')?.textContent).toContain("2");
+  });
+
+  it("host finished screen displays Correct / Total, accuracy %, violations, and downloads Excel (.xlsx)", async () => {
+    apiDownloadBlob.mockReset();
+    apiDownloadBlob.mockResolvedValue({
+      blob: new Blob(["xlsx-binary"], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }),
+      filename: "vocab-battle-123456-results.xlsx",
+    });
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:vocab-battle-test");
+    URL.revokeObjectURL = vi.fn();
+    const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    try {
+      const text = await hostText(
+        finished({
+          winners: [{ rank: 1, studentId: "a", name: "Ali", score: 850, pointsAwarded: 10 }],
+          participantResults: [
+            {
+              rank: 1,
+              id: "a",
+              name: "Ali",
+              score: 850,
+              streak: 4,
+              correctCount: 8,
+              totalWords: 10,
+              scoreDisplay: "8 / 10",
+              accuracy: 80.0,
+              violationCount: 1,
+            },
+            {
+              rank: 2,
+              id: "b",
+              name: "Vali",
+              score: 620,
+              streak: 2,
+              correctCount: 6,
+              totalWords: 10,
+              scoreDisplay: "6 / 10",
+              accuracy: 60.0,
+              violationCount: 0,
+            },
+          ],
+        }),
+      );
+
+      expect(text).toContain("8 / 10");
+      expect(text).toContain("80%");
+      expect(text).toContain("6 / 10");
+      expect(text).toContain("60%");
+
+      const exportBtn = host.querySelector<HTMLButtonElement>('[data-testid="battle-export-xlsx-btn"]');
+      expect(exportBtn).not.toBeNull();
+      await act(async () => {
+        exportBtn?.click();
+        await Promise.resolve();
+      });
+      expect(apiDownloadBlob).toHaveBeenCalledWith("/v1/vocabulary/battle/123456/export-xlsx");
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      anchorClickSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+    }
   });
 });

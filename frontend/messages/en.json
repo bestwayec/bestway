@@ -3606,7 +3606,24 @@
       "podiumNote": "Final scores of this game.",
       "noPodium": "Nobody scored in this game, so there is no podium.",
       "place": "#{rank}",
-      "finishClose": "Close the battle"
+      "finishClose": "Close the battle",
+      "alertsTitle": "Live Anti-Cheat Alerts",
+      "alertsCount": "{count, plural, one {# alert} other {# alerts}}",
+      "alertQuestion": "Q{num}",
+      "dismissAlert": "Dismiss alert",
+      "violationsBadge": "{count, plural, one {# violation} other {# violations}}",
+      "downloadExcel": "Download Excel (.xlsx)",
+      "downloadingExcel": "Preparing Excel…",
+      "excelFailed": "Could not download the Excel report. Try again.",
+      "autoExportToggle": "Auto-download Excel when battle finishes",
+      "resultsTableTitle": "Full Battle Results",
+      "colRank": "#",
+      "colStudent": "Student",
+      "colCorrectTotal": "Correct / Total",
+      "colAccuracy": "Accuracy",
+      "colScore": "Score",
+      "colViolations": "Violations",
+      "noViolations": "Clean"
     },
     "player": {
       "joinTitle": "Join a Vocab Battle",
@@ -3634,7 +3651,21 @@
       "finishedTitle": "The game is over!",
       "finalScore": "Your final score in this game:",
       "yourPlace": "Your place: #{rank}",
-      "exit": "Exit"
+      "exit": "Exit",
+      "fullscreenRequired": "Fullscreen mode is required during active questions. Return to fullscreen to continue fairly.",
+      "enterFullscreen": "Enter fullscreen",
+      "reenterFullscreen": "Return to fullscreen",
+      "antiCheatWarningTitle": "Anti-cheat warning — reported to your teacher!",
+      "antiCheatWarningCount": "{count, plural, one {# warning recorded} other {# warnings recorded}}",
+      "scrollLockedHint": "Anti-cheat guard active: fullscreen, copy, and tab-switch monitoring is enabled."
+    },
+    "violations": {
+      "fullscreen_exit": "Exited fullscreen (Esc)",
+      "tab_switch": "Switched browser tab",
+      "window_blur": "Left battle window",
+      "copy_attempt": "Attempted to copy",
+      "context_menu": "Opened right-click menu",
+      "devtools_shortcut": "DevTools shortcut blocked"
     },
     "prompt": "Which is the correct translation of “{word}”?"
   },

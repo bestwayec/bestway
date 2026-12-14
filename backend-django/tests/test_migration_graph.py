@@ -14,7 +14,7 @@ class CoreMigrationGraph(SimpleTestCase):
 
     def test_no_conflicting_leaves(self):
         self.assertEqual(self.loader.detect_conflicts(), {})
-        self.assertEqual(self.loader.graph.leaf_nodes('core'), [('core', '0038_in_app_messenger')])
+        self.assertEqual(self.loader.graph.leaf_nodes('core'), [('core', '0039_vocab_battle_violations')])
         self.assertEqual(self.loader.graph.leaf_nodes('legacy_schema'), [('legacy_schema', '0002_digital_sat_enums')])
 
     def test_merge_node_joins_both_branches(self):

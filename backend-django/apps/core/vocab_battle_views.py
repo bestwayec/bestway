@@ -1,13 +1,16 @@
 """Vocab Battle REST API Views."""
+from django.http import HttpResponse
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from .views import require_authenticated, require_role, success
 from apps.core.vocab_battle import (
+    build_battle_results_xlsx,
     create_battle_session,
     finish_battle_and_award_points,
     get_battle_state,
     join_battle,
     next_battle_step,
+    record_battle_violation,
     submit_battle_answer,
 )
 from apps.core.models import VocabBattleSession
@@ -109,3 +112,43 @@ def battle_finish_view(request, pin):
         "status": "FINISHED",
         "winners": winners,
     })
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def battle_violation_view(request, pin):
+    """Player reports an anti-cheat violation (fullscreen exit, tab switch, blur, copy, etc.)."""
+    user = require_authenticated(request)
+    data = request.data if isinstance(request.data, dict) else {}
+    event_type = data.get("event_type") or data.get("eventType") or ""
+    raw_q_index = data.get("question_index")
+    if raw_q_index is None:
+        raw_q_index = data.get("questionIndex")
+    detail = data.get("detail") or ""
+
+    result = record_battle_violation(
+        pin,
+        user=user,
+        event_type=event_type,
+        question_index=raw_q_index,
+        detail=detail,
+    )
+    status_code = 201 if result.get("recorded") else 200
+    return success(result, status=status_code)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def battle_export_xlsx_view(request, pin):
+    """Host teacher or admin downloads battle results as a styled Excel (.xlsx) workbook."""
+    user = require_authenticated(request)
+    require_role(request, "teacher", "admin", "super_admin")
+
+    xlsx_bytes, filename = build_battle_results_xlsx(pin, actor=user)
+    response = HttpResponse(
+        xlsx_bytes,
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Cache-Control"] = "no-store"
+    return response

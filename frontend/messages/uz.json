@@ -3606,7 +3606,24 @@
       "podiumNote": "Shu o'yinning yakuniy ochkolari.",
       "noPodium": "Bu o'yinda hech kim ochko to'plamadi, shuning uchun podium yo'q.",
       "place": "{rank}-o'rin",
-      "finishClose": "Bellashuvni yopish"
+      "finishClose": "Bellashuvni yopish",
+      "alertsTitle": "Jonli anti-cheat ogohlantirishlari",
+      "alertsCount": "{count} ta ogohlantirish",
+      "alertQuestion": "{num}-savol",
+      "dismissAlert": "Ogohlantirishni yopish",
+      "violationsBadge": "{count} ta qoidabuzarlik",
+      "downloadExcel": "Excel (.xlsx) yuklab olish",
+      "downloadingExcel": "Excel tayyorlanmoqda…",
+      "excelFailed": "Excel hisobotini yuklab bo'lmadi. Qayta urinib ko'ring.",
+      "autoExportToggle": "Bellashuv tugaganda Excel avtomatik yuklansin",
+      "resultsTableTitle": "Bellashuvning to'liq natijalari",
+      "colRank": "#",
+      "colStudent": "O'quvchi",
+      "colCorrectTotal": "To'g'ri / Jami",
+      "colAccuracy": "Aniqlik",
+      "colScore": "Ochko",
+      "colViolations": "Qoidabuzarlik",
+      "noViolations": "Toza"
     },
     "player": {
       "joinTitle": "Vocab Battle o'yiniga kirish",
@@ -3634,7 +3651,21 @@
       "finishedTitle": "O'yin yakunlandi!",
       "finalScore": "Bu o'yindagi yakuniy ochkongiz:",
       "yourPlace": "O'rningiz: {rank}-o'rin",
-      "exit": "Chiqish"
+      "exit": "Chiqish",
+      "fullscreenRequired": "Savol vaqtida to'liq ekran rejimi majburiy. Halol davom etish uchun to'liq ekranga qayting.",
+      "enterFullscreen": "To'liq ekranga o'tish",
+      "reenterFullscreen": "To'liq ekranga qaytish",
+      "antiCheatWarningTitle": "Qoidabuzarlik aniqlandi — o'qituvchiga xabar yuborildi!",
+      "antiCheatWarningCount": "{count} ta ogohlantirish qayd etildi",
+      "scrollLockedHint": "Nazorat yoqilgan: to'liq ekran, nusxa olish va oyna almashish kuzatilmoqda."
+    },
+    "violations": {
+      "fullscreen_exit": "To'liq ekrandan chiqdi (Esc)",
+      "tab_switch": "Boshqa oynaga o'tdi",
+      "window_blur": "Bellashuv oynasidan chiqdi",
+      "copy_attempt": "Nusxa olishga urindi",
+      "context_menu": "Kontekst menyusini ochdi",
+      "devtools_shortcut": "Dasturchi tugmasi bloklandi"
     },
     "prompt": "'{word}' so'zining to'g'ri tarjimasi qaysi?"
   },
