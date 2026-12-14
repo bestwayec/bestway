@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import { ChevronRight, Clock, Crown, Flame, Play, RefreshCw, Trophy, Users, X, Volume2 } from "lucide-react";
-import { api } from "@/lib/api-client";
+import { api, isAbortError } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -77,39 +77,74 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
   const [timeLeft, setTimeLeft] = React.useState<number | null>(null);
   const [errorKey, setErrorKey] = React.useState<"createFailed" | "nextFailed" | null>(null);
   const errorMsg = errorKey ? t(errorKey) : null;
+  const stateGenRef = React.useRef(0);
+  const pollAbortRef = React.useRef<AbortController | null>(null);
 
   React.useEffect(() => {
-    let mounted = true;
+    const controller = new AbortController();
     async function initBattle() {
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
       setIsLoading(true);
       setErrorKey(null);
       try {
-        const createRes = await api.post<{ pin: string }>("/v1/vocabulary/battle/create", { setId });
-        if (!mounted) return;
-        const stateRes = await api.get<BattleStateResponse>(`/v1/vocabulary/battle/${createRes.pin}/state`);
-        if (mounted) setBattleState(stateRes);
-      } catch {
-        if (mounted) setErrorKey("createFailed");
+        const createRes = await api.post<{ pin: string }>(
+          "/v1/vocabulary/battle/create",
+          { setId },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        const stateRes = await api.get<BattleStateResponse>(
+          `/v1/vocabulary/battle/${createRes.pin}/state`,
+          undefined,
+          { signal: controller.signal },
+        );
+        if (!controller.signal.aborted) {
+          stateGenRef.current += 1;
+          setBattleState(stateRes);
+        }
+      } catch (err) {
+        if (!isAbortError(err) && !controller.signal.aborted) setErrorKey("createFailed");
       } finally {
-        if (mounted) setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     }
-    initBattle();
+    void initBattle();
     return () => {
-      mounted = false;
+      controller.abort();
     };
   }, [setId]);
 
   React.useEffect(() => {
-    if (!battleState?.pin || battleState.status === "FINISHED") return;
+    const pin = battleState?.pin;
+    if (!pin || battleState.status === "FINISHED") return;
+    let active = true;
     const interval = setInterval(async () => {
+      if (!active || pollAbortRef.current) return;
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
+      const genAtStart = stateGenRef.current;
       try {
-        setBattleState(await api.get<BattleStateResponse>(`/v1/vocabulary/battle/${battleState.pin}/state`));
+        const nextState = await api.get<BattleStateResponse>(
+          `/v1/vocabulary/battle/${pin}/state`,
+          undefined,
+          { signal: controller.signal },
+        );
+        if (active && !controller.signal.aborted && genAtStart === stateGenRef.current) {
+          setBattleState(nextState);
+        }
       } catch (e) {
-        console.error("Polling error", e);
+        if (!isAbortError(e)) console.error("Polling error", e);
+      } finally {
+        if (pollAbortRef.current === controller) pollAbortRef.current = null;
       }
     }, 2000);
-    return () => clearInterval(interval);
+    return () => {
+      active = false;
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
+      clearInterval(interval);
+    };
   }, [battleState?.pin, battleState?.status]);
 
   // Countdown from the question's own time limit (sent by the server), shown only while a question is open.
@@ -126,9 +161,15 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
 
   const handleNextStep = async () => {
     if (!battleState?.pin || isAdvancing) return;
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+    stateGenRef.current += 1;
     setIsAdvancing(true);
+    setErrorKey(null);
     try {
-      setBattleState(await api.post<BattleStateResponse>(`/v1/vocabulary/battle/${battleState.pin}/next`, {}));
+      const next = await api.post<BattleStateResponse>(`/v1/vocabulary/battle/${battleState.pin}/next`, {});
+      stateGenRef.current += 1;
+      setBattleState(next);
     } catch {
       setErrorKey("nextFailed");
     } finally {

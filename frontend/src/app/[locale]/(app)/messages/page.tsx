@@ -1,3 +1,4 @@
+import * as React from "react";
 import { setRequestLocale } from "next-intl/server";
 import { MessengerView } from "@/components/chat/MessengerView";
 
@@ -8,5 +9,9 @@ export default async function MessagesPage({
 }) {
   const { locale } = await params;
   setRequestLocale(locale);
-  return <MessengerView />;
+  return (
+    <React.Suspense fallback={null}>
+      <MessengerView />
+    </React.Suspense>
+  );
 }

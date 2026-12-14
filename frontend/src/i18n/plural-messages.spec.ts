@@ -24,6 +24,14 @@ describe("count messages with the real formatter", () => {
     expect(t("vocabularyReport.mistakesBadge", { count: 2 })).toBe("2 misses");
     expect(t("vocabularyReport.resultsCount", { count: 1 })).toBe("1 result");
     expect(t("vocabularyReport.resultsCount", { count: 3 })).toBe("3 results");
+    expect(t("chat.groupMembersCount", { count: 1 })).toBe("1 member");
+    expect(t("chat.groupMembersCount", { count: 5 })).toBe("5 members");
+    expect(t("commandPalette.wordsCount", { count: 1 })).toBe("1 word");
+    expect(t("commandPalette.wordsCount", { count: 12 })).toBe("12 words");
+    expect(t("commandPalette.membersCount", { count: 1 })).toBe("1 member");
+    expect(t("commandPalette.membersCount", { count: 4 })).toBe("4 members");
+    expect(t("commandPalette.questionsCount", { count: 1 })).toBe("1 question");
+    expect(t("commandPalette.questionsCount", { count: 40 })).toBe("40 questions");
   });
 
   it("a word target is text (150+, ~150, 150–250), never a plural", () => {

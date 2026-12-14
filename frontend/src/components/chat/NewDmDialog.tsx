@@ -12,7 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api-client";
+import { ApiError, api, isAbortError } from "@/lib/api-client";
 import type { ChatContact, ChatThread } from "@/lib/chat-types";
 
 interface NewDmDialogProps {
@@ -31,22 +31,27 @@ export function NewDmDialog({ open, onOpenChange, onThreadOpened }: NewDmDialogP
 
   React.useEffect(() => {
     if (!open) return;
-    let active = true;
-    setLoading(true);
-    api
-      .get<{ contacts: ChatContact[] }>("/chat/contacts")
-      .then((res) => {
-        if (!active) return;
+    const controller = new AbortController();
+    const load = async () => {
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
+      setLoading(true);
+      try {
+        const res = await api.get<{ contacts: ChatContact[] }>("/chat/contacts", undefined, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
         setContacts(Array.isArray(res?.contacts) ? res.contacts : []);
-      })
-      .catch(() => {
-        if (active) toast.error(t("loadContactsFailed"));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        toast.error(err instanceof ApiError && err.message ? err.message : t("loadContactsFailed"));
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+    void load();
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [open, t]);
 

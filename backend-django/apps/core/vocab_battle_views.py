@@ -21,9 +21,18 @@ def battle_create_view(request):
     user = require_authenticated(request)
     require_role(request, "teacher", "admin", "super_admin")
 
-    data = request.data or {}
+    data = request.data if isinstance(request.data, dict) else {}
     set_id = data.get("setId")
-    question_count = int(data.get("questionCount", 10))
+    raw_count = data.get("questionCount", 10)
+    if raw_count is None or raw_count == "":
+        question_count = 10
+    else:
+        try:
+            question_count = int(raw_count)
+        except (TypeError, ValueError):
+            raise ContractAPIException("VALIDATION_ERROR", "questionCount must be a positive integer", 400)
+    if question_count < 1 or question_count > 50:
+        raise ContractAPIException("VALIDATION_ERROR", "questionCount must be between 1 and 50", 400)
     if not set_id:
         raise ContractAPIException("SET_ID_REQUIRED", "Lug'at to'plami tanlanmadi", 400)
 

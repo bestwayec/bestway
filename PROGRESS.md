@@ -7,7 +7,27 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
-### 72-BLOK: Wave 2 — Phase 3: Global Command Palette, Mobile Responsive Polish & Skeleton/Optimistic UX (branch `feat/ux-polish-command-palette`)
+### 73-BLOK: Wave 2 — Phase 4: Final Bug-Hunt, Contract Audit & Release Readiness (branch `chore/e2e-smoke-and-bug-hunt`)
+- **API Client, AbortController & Race-Condition Hardening (`api-client.ts`, `use-chat-unread.ts`, `command-palette.tsx`, `MessengerView.tsx`, `NewDmDialog.tsx`, `ShareCardDialog.tsx`, `messages/page.tsx`)**:
+  - `api.get`/`post`/`put`/`patch`/`delete` ga ixtiyoriy `{ signal?: AbortSignal }`, `isAbortError()` va `fetchWithRefreshRetry` uchun abort-aware retry kutish qo'shildi.
+  - `use-chat-unread.ts`: `notifyChatUnreadRefresh()` eski in-flight so'rovni `AbortController` bilan bekor qilib yangi o'qilmagan sonni kafolatlaydi; `401`/`403` da hisoblagich `0` ga tushiriladi va polling to'xtatiladi; chiqishda/unmountda so'rov bekor qilinadi.
+  - `command-palette.tsx`: yopilganda/rol o'zgarganda barcha 4 ta dinamik qidiruv so'rovi `AbortController` orqali bekor qilinadi, barcha so'rovlar muvaffaqiyatsiz bo'lsa 60 soniyalik kesh bo'sh natija bilan zaharlanmaydi, chat natijalari `/messages?thread=<id>` chuqur havolasiga yo'naltiriladi va `scrollIntoView` xavfsiz chaqiriladi.
+  - `MessengerView.tsx`, `NewDmDialog.tsx`, `ShareCardDialog.tsx`: suhbat almashtirilganda `loadThreads`, boshlang'ich yuklash, inkremental polling va `handleLoadOlder` so'rovlari `AbortController` bilan bekor qilinadi (`activeThreadIdRef` tekshiruvi bilan boshqa suhbat xabarlari aralashishi bartaraf etildi), `?thread=` deep-link qo'llab-quvvatlandi va `400`/`403`/`404`/`409`/`413`/`429` xato xabarlari foydalanuvchiga aniq ko'rsatiladi.
+- **Exam Builder Auto-Save & Vocab Battle Reliability (`ExamBuilder.tsx`, `VocabBattleHost.tsx`, `VocabBattlePlayer.tsx`, `vocab_battle_views.py`)**:
+  - `ExamBuilder.tsx`: auto-save so'rovi tarmoqda ketayotgan paytda foydalanuvchi tahrirlashni davom ettirsa (`editSeqRef`), eski so'rov tugaganda `dirty` holati noto'g'ri tozalanib yangi o'zgarishlar yo'qolishining oldi olindi.
+  - `VocabBattleHost.tsx` & `VocabBattlePlayer.tsx`: polling so'rovlariga `AbortController` va avlod hisoblagichi (`stateGenRef`) qo'shilib, `Next` bosilganda eski poll javobi ekranni orqaga qaytarishi bartaraf etildi; o'quvchi javobi tarmoq xatosi bilan yuborilmasa tugmalar qayta bosish uchun ochiladi va xato xabari chiqadi.
+  - `vocab_battle_views.py`: `POST /v1/vocabulary/battle/create` da noto'g'ri yoki chegaradan tashqari `questionCount` qiymatlari 500 o'rniga toza `400 VALIDATION_ERROR` qaytaradi.
+- **Backend Chat RBAC, Digital SAT Result Card & i18n Plurals (`chat_service.py`, `messages/en.json`, `messages/uz.json`)**:
+  - `chat_service.list_shareables()` da ustoz DM suhbatida boshqa ustozning guruh vazifalarini ko'rib qolish (va ulashishda `403` olish) holati ustozning faol guruhlari kesishmasi bilan qat'iy yopildi.
+  - Digital SAT `result_card` va shareables javoblarida `scoreLabel` `"1420 / 1600"` ko'rinishida to'g'ri formatlandi.
+  - `en.json` dagi `chat.groupMembersCount`, `commandPalette.wordsCount`, `commandPalette.membersCount` va `commandPalette.questionsCount` kalitlari ICU plural (`1 member` / `5 members`) formatiga o'tkazildi; `vocabBattle.player.answerFailed` `en.json` va `uz.json` ga qo'shildi.
+- **Deploy & Migration Release Readiness (`docker-compose.yml`, `docker-compose.prod.yml`, `scripts/deploy-release.sh`)**:
+  - `docker-compose.yml`, `docker-compose.prod.yml` va `scripts/deploy-release.sh` da `db-migrator` va singan havolalar yo'qligi tasdiqlandi; `python manage.py makemigrations --check --dry-run` -> `No changes detected`.
+- **Regressiya Testlari va Yakuniy Tekshiruv**:
+  - Backend: `test_migration_graph.py`, `test_migration_safety.py`, `test_pure_django_migrations.py`, `test_security_audit_hardening.py`, `test_sat_exam_track.py`, `test_vocab_runner_groups.py`, `test_assessment_offtopic_and_delivery.py`, `test_chat_messenger.py` (**86 passed, 0 failed**).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**180/180** test files, **1,224/1,224** tests passed — jumladan `use-chat-unread.spec.ts`, `command-palette-ui.spec.ts`, `VocabBattle.spec.ts`, `plural-messages.spec.ts`, `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts`, `design-system.spec.ts`, `role-routing.spec.ts`).
+
+### 72-BLOK: Wave 2 — Phase 3: Global Command Palette, Mobile Responsive Polish & Skeleton/Optimistic UX (merged via PR #249)
 - **Global Command Palette (`Ctrl+K` / `Cmd+K`) (`src/lib/command-palette.ts`, `src/components/app/command-palette.tsx`, `src/components/app/app-topbar.tsx`, `src/components/app/app-layout-shell.tsx`)**:
   - Qo'shimcha og'ir kutubxonasiz, to'liq klaviatura boshqaruviga (`Ctrl+K`/`Cmd+K`, `ArrowUp`/`ArrowDown`/`Enter`/`Esc`) va ARIA `dialog`/`combobox`/`listbox` atributlariga ega tezkor buyruqlar oynasi yaratildi hamda topbarga ixcham qidiruv tugmasi qo'shildi.
   - Rolga mos lahzalik sahifa va tezkor amallar (`Dashboard`, `Exams`, `Exam Builder`, `Create New Exam`, `Vocabulary`, `Subway Vocab Runner`, `Messages`, `Groups`, `Teacher Workspace`, `Results`, `Leaderboard`) hamda 60 soniyalik kesh bilan yengil endpointlar (`Groups`, `Vocabulary Sets`, `Mock Exams`, `Chat Threads`) bo'yicha lahzalik qidiruv qo'shildi.
@@ -94,13 +114,15 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
   - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npx vitest run --maxWorkers=2` (**174/174** test files, **1,171/1,171** tests passed).
 
 ## Jarayonda
-- `feat/ux-polish-command-palette` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
+- `chore/e2e-smoke-and-bug-hunt` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
 
 ## Keyingi qadamlar
-- Wave 2 — Phase 3 (`feat/ux-polish-command-palette`) PR barcha CI tekshiruvlaridan o'tgach `main` ga birlashtirish va lokal `main` ni sinxronlash.
-- Wave 2 ning keyingi bosqichlariga o'tish.
+- Wave 2 — Phase 4 (`chore/e2e-smoke-and-bug-hunt`) PR barcha CI tekshiruvlaridan o'tgach `main` ga birlashtirish va lokal `main` ni sinxronlash.
+- Production Contabo VPS ga Wave 2 yakuniy relizini zero-downtime deploy qilish (`scripts/deploy-release.sh prepare` -> `activate` -> HTTP 200 OK tekshiruvi).
 
 ## Muhim qarorlar
+- `api-client.ts` orqali barcha GET/mutation metodlariga ixtiyoriy `{ signal?: AbortSignal }` qo'shilib, polling va qidiruv hooklarida (`use-chat-unread`, `CommandPalette`, `MessengerView`, `VocabBattle`) eskirgan javoblar (stale-response race) to'liq bekor qilinadigan qilindi.
+- `ExamBuilder` auto-save mexanizmi `editSeqRef` orqali saqlash boshlangandagi tahrir versiyasini qayd etadi, shuning uchun so'rov ketayotgan paytda kiritilgan yangi tahrirlar hech qachon `dirty=false` bo'lib yo'qolmaydi.
 - Global Command Palette tashqi og'ir kutubxonalarsiz (~300 qator toza React + pure helper) yozildi va ochilgandagina yengil endpointlarni 60 soniyalik kesh bilan yuklaydi (bundle va 4GB RAM uchun minimal yuklama).
 - Optimistic chat xabarlari `optimistic-` prefiksi bilan ajratiladi, shuning uchun inkremental polling (`?after=`) hech qachon vaqtinchalik ID ni serverga yubormaydi va server javobi kelganda dublikatsiz almashtiriladi.
 

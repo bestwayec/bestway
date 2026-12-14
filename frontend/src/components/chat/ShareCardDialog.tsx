@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api-client";
+import { ApiError, api, isAbortError } from "@/lib/api-client";
 import type {
   ChatShareableAssignment,
   ChatShareableResult,
@@ -45,27 +45,34 @@ export function ShareCardDialog({
 
   React.useEffect(() => {
     if (!open || !threadId) return;
-    let active = true;
-    setLoading(true);
-    api
-      .get<ChatShareables>("/chat/shareables", { threadId })
-      .then((res) => {
-        if (!active || !res) return;
+    const controller = new AbortController();
+    const load = async () => {
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
+      setLoading(true);
+      try {
+        const res = await api.get<ChatShareables>(
+          "/chat/shareables",
+          { threadId },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted || !res) return;
         const assignments = Array.isArray(res.assignments) ? res.assignments : [];
         const results = Array.isArray(res.results) ? res.results : [];
         setData({ assignments, results });
         if (assignments.length === 0 && results.length > 0) {
           setTab("results");
         }
-      })
-      .catch(() => {
-        if (active) toast.error(t("loadShareablesFailed"));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        toast.error(err instanceof ApiError && err.message ? err.message : t("loadShareablesFailed"));
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+    void load();
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [open, threadId, t]);
 

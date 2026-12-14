@@ -148,6 +148,36 @@ const REFRESH_RETRIES = 3;
  * anything, so retrying them after the rotation is safe and recovers the session
  * instead of surfacing an error (e.g. a failed exam autosave).
  */
+export function isAbortError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const name = (error as { name?: unknown }).name;
+  return name === "AbortError";
+}
+
+function waitWithSignal(delayMs: number, signal?: AbortSignal | null): Promise<void> {
+  if (!signal) {
+    return new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"),
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(
+        signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"),
+      );
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function fetchWithRefreshRetry(url: string, init: RequestInit): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url, init);
@@ -161,7 +191,7 @@ async function fetchWithRefreshRetry(url: string, init: RequestInit): Promise<Re
     if (code !== "REFRESH_IN_PROGRESS") return res;
     const seconds = Number(res.headers.get("retry-after"));
     const delayMs = Math.min(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 500, 2000);
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    await waitWithSignal(delayMs, init.signal);
   }
 }
 
@@ -236,21 +266,27 @@ async function requestPaged<T>(
   return { data: json.data, meta: json.meta };
 }
 
+type CallOptions = { signal?: AbortSignal };
+
 export const api = {
 
-  get: <T>(path: string, query?: RequestOptions["query"]) =>
-    request<T>(path, { method: "GET", query }),
+  get: <T>(path: string, query?: RequestOptions["query"], options?: CallOptions) =>
+    request<T>(path, { method: "GET", query, signal: options?.signal }),
 
-  getPaged: <T>(path: string, query?: RequestOptions["query"]) =>
-    requestPaged<T>(path, { method: "GET", query }),
+  getPaged: <T>(path: string, query?: RequestOptions["query"], options?: CallOptions) =>
+    requestPaged<T>(path, { method: "GET", query, signal: options?.signal }),
 
-  post: <T>(path: string, body?: unknown) => request<T>(path, { method: "POST", body }),
+  post: <T>(path: string, body?: unknown, options?: CallOptions) =>
+    request<T>(path, { method: "POST", body, signal: options?.signal }),
 
-  put: <T>(path: string, body?: unknown) => request<T>(path, { method: "PUT", body }),
+  put: <T>(path: string, body?: unknown, options?: CallOptions) =>
+    request<T>(path, { method: "PUT", body, signal: options?.signal }),
 
-  patch: <T>(path: string, body?: unknown) => request<T>(path, { method: "PATCH", body }),
+  patch: <T>(path: string, body?: unknown, options?: CallOptions) =>
+    request<T>(path, { method: "PATCH", body, signal: options?.signal }),
 
-  delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
+  delete: <T>(path: string, options?: CallOptions) =>
+    request<T>(path, { method: "DELETE", signal: options?.signal }),
 
   downloadBlob: async (
     path: string,
