@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   MessageCircle,
@@ -20,7 +21,7 @@ import { Skeleton } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { notifyChatUnreadRefresh } from "@/hooks/use-chat-unread";
 import { useMe } from "@/hooks/use-me";
-import { api } from "@/lib/api-client";
+import { ApiError, api, isAbortError } from "@/lib/api-client";
 import {
   createOptimisticTextMessage,
   filterChatThreads,
@@ -53,6 +54,8 @@ export function MessengerView() {
   const t = useTranslations("chat");
   const tr = useTranslations("roles");
   const locale = useLocale();
+  const searchParams = useSearchParams();
+  const requestedThreadId = searchParams.get("thread");
   const { data: me } = useMe();
 
   const [threads, setThreads] = React.useState<ChatThread[]>([]);
@@ -79,10 +82,28 @@ export function MessengerView() {
   const messagesEndRef = React.useRef<HTMLDivElement | null>(null);
   const latestMessageIdRef = React.useRef<string | null>(null);
   const activeThreadIdRef = React.useRef<string | null>(null);
+  const messagesLoadingRef = React.useRef(false);
+  const threadsAbortRef = React.useRef<AbortController | null>(null);
+  const olderAbortRef = React.useRef<AbortController | null>(null);
+  const appliedRequestedThreadRef = React.useRef<string | null>(null);
+
+  const resolveErrorToast = React.useCallback(
+    (err: unknown, fallback: string) => {
+      if (err instanceof ApiError && err.message && (err.status === 400 || err.status === 403 || err.status === 404 || err.status === 409 || err.status === 413 || err.status === 429)) {
+        return err.message;
+      }
+      return fallback;
+    },
+    [],
+  );
 
   React.useEffect(() => {
     activeThreadIdRef.current = activeThreadId;
   }, [activeThreadId]);
+
+  React.useEffect(() => {
+    messagesLoadingRef.current = messagesLoading;
+  }, [messagesLoading]);
 
   React.useEffect(() => {
     const confirmed = [...messages].reverse().find((m) => !isOptimisticMessageId(m.id));
@@ -104,7 +125,7 @@ export function MessengerView() {
 
   const scrollToBottom = React.useCallback((behavior: ScrollBehavior = "smooth") => {
     window.requestAnimationFrame(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior, block: "end" });
+      messagesEndRef.current?.scrollIntoView?.({ behavior, block: "end" });
     });
   }, []);
 
@@ -120,26 +141,67 @@ export function MessengerView() {
     }
   }, []);
 
-  const loadThreads = React.useCallback(async (initial = false) => {
-    if (initial) setThreadsLoading(true);
-    try {
-      const res = await api.get<{ threads: ChatThread[] }>("/chat/threads");
-      const list = Array.isArray(res?.threads) ? res.threads : [];
-      setThreads(list);
-      setActiveThreadId((prev) => {
-        if (prev && list.some((item) => item.id === prev)) return prev;
-        return list[0]?.id ?? null;
-      });
-    } catch {
-      if (initial) toast.error(t("loadThreadsFailed"));
-    } finally {
-      if (initial) setThreadsLoading(false);
-    }
-  }, [t]);
+  const loadThreads = React.useCallback(
+    async (initial = false) => {
+      threadsAbortRef.current?.abort();
+      const controller = new AbortController();
+      threadsAbortRef.current = controller;
+      if (initial) setThreadsLoading(true);
+      try {
+        const res = await api.get<{ threads: ChatThread[] }>("/chat/threads", undefined, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        const list = Array.isArray(res?.threads) ? res.threads : [];
+        setThreads(list);
+        setActiveThreadId((prev) => {
+          if (
+            requestedThreadId &&
+            appliedRequestedThreadRef.current !== requestedThreadId &&
+            list.some((item) => item.id === requestedThreadId)
+          ) {
+            appliedRequestedThreadRef.current = requestedThreadId;
+            return requestedThreadId;
+          }
+          if (prev && list.some((item) => item.id === prev)) return prev;
+          return list[0]?.id ?? null;
+        });
+      } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        if (initial) toast.error(resolveErrorToast(err, t("loadThreadsFailed")));
+      } finally {
+        if (threadsAbortRef.current === controller) {
+          threadsAbortRef.current = null;
+        }
+        if (initial && !controller.signal.aborted) setThreadsLoading(false);
+      }
+    },
+    [requestedThreadId, resolveErrorToast, t],
+  );
 
   React.useEffect(() => {
-    void loadThreads(true);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void loadThreads(true);
+    });
+    return () => {
+      active = false;
+      threadsAbortRef.current?.abort();
+      threadsAbortRef.current = null;
+    };
   }, [loadThreads]);
+
+  // Honor deep-link `?thread=<id>` changes when navigating from the Command Palette
+  React.useEffect(() => {
+    if (!requestedThreadId || appliedRequestedThreadRef.current === requestedThreadId) return;
+    if (threads.some((item) => item.id === requestedThreadId)) {
+      appliedRequestedThreadRef.current = requestedThreadId;
+      void Promise.resolve().then(() => {
+        setActiveThreadId(requestedThreadId);
+        setMobileShowChat(true);
+      });
+    }
+  }, [requestedThreadId, threads]);
 
   // Periodic background refresh of thread list when tab is visible
   React.useEffect(() => {
@@ -151,25 +213,44 @@ export function MessengerView() {
     return () => window.clearInterval(timer);
   }, [loadThreads]);
 
-  // Load messages when active thread changes
+  // Load messages when active thread changes (abort any prior load or older-page fetch)
   React.useEffect(() => {
+    olderAbortRef.current?.abort();
+    olderAbortRef.current = null;
+    latestMessageIdRef.current = null;
+
     if (!activeThreadId) {
-      setMessages([]);
-      setHasMore(false);
-      setNextCursor(null);
+      void Promise.resolve().then(() => {
+        setMessages([]);
+        setHasMore(false);
+        setNextCursor(null);
+        setLoadingOlder(false);
+      });
       return;
     }
-    let active = true;
-    setMessagesLoading(true);
-    setRecordingVoice(false);
 
-    api
-      .get<ChatMessagesPage>(`/chat/threads/${encodeURIComponent(activeThreadId)}/messages`, {
-        limit: 30,
-      })
-      .then((page) => {
-        if (!active || !page) return;
-        setMessages(Array.isArray(page.messages) ? page.messages : []);
+    const controller = new AbortController();
+    const threadId = activeThreadId;
+
+    const loadInitialMessages = async () => {
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
+      messagesLoadingRef.current = true;
+      setMessagesLoading(true);
+      setRecordingVoice(false);
+      setLoadingOlder(false);
+
+      try {
+        const page = await api.get<ChatMessagesPage>(
+          `/chat/threads/${encodeURIComponent(threadId)}/messages`,
+          { limit: 30 },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted || !page) return;
+        const list = Array.isArray(page.messages) ? page.messages : [];
+        const latest = [...list].reverse().find((m) => !isOptimisticMessageId(m.id));
+        latestMessageIdRef.current = latest ? latest.id : null;
+        setMessages(list);
         setHasMore(Boolean(page.hasMore));
         setNextCursor(page.nextCursor ?? null);
         if (page.thread) {
@@ -178,34 +259,51 @@ export function MessengerView() {
           );
         }
         scrollToBottom("auto");
-        void markThreadRead(activeThreadId);
-      })
-      .catch(() => {
-        if (active) toast.error(t("loadMessagesFailed"));
-      })
-      .finally(() => {
-        if (active) setMessagesLoading(false);
-      });
+        void markThreadRead(threadId);
+      } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        toast.error(resolveErrorToast(err, t("loadMessagesFailed")));
+      } finally {
+        if (!controller.signal.aborted) {
+          messagesLoadingRef.current = false;
+          setMessagesLoading(false);
+        }
+      }
+    };
+
+    void loadInitialMessages();
 
     return () => {
-      active = false;
+      controller.abort();
+      olderAbortRef.current?.abort();
+      olderAbortRef.current = null;
     };
-  }, [activeThreadId, markThreadRead, scrollToBottom, t]);
+  }, [activeThreadId, markThreadRead, resolveErrorToast, scrollToBottom, t]);
 
   // Lightweight incremental polling for active thread messages
   React.useEffect(() => {
     if (!activeThreadId) return;
+    let pollController: AbortController | null = null;
+    let authStopped = false;
+
     const poll = async () => {
+      if (authStopped) return;
       if (document.visibilityState !== "visible") return;
+      if (messagesLoadingRef.current) return;
       const currentId = activeThreadIdRef.current;
-      if (!currentId) return;
+      if (!currentId || currentId !== activeThreadId) return;
+      if (pollController) return;
+
+      const controller = new AbortController();
+      pollController = controller;
       const after = latestMessageIdRef.current;
       try {
         const page = await api.get<ChatMessagesPage>(
           `/chat/threads/${encodeURIComponent(currentId)}/messages`,
           after ? { after, limit: 50 } : { limit: 30 },
+          { signal: controller.signal },
         );
-        if (!page || activeThreadIdRef.current !== currentId) return;
+        if (controller.signal.aborted || !page || activeThreadIdRef.current !== currentId) return;
         const incoming = Array.isArray(page.messages) ? page.messages : [];
         if (incoming.length > 0) {
           setMessages((prev) => mergeUniqueMessages(prev, incoming, "append"));
@@ -213,8 +311,16 @@ export function MessengerView() {
           void markThreadRead(currentId);
           void loadThreads(false);
         }
-      } catch {
-        // silent retry next tick
+      } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+          authStopped = true;
+        }
+        // transient network / 429 hiccups silently retry next tick
+      } finally {
+        if (pollController === controller) {
+          pollController = null;
+        }
       }
     };
 
@@ -231,28 +337,41 @@ export function MessengerView() {
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
+      pollController?.abort();
+      pollController = null;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [activeThreadId, loadThreads, markThreadRead, scrollToBottom]);
 
   const handleLoadOlder = async () => {
-    if (!activeThreadId || !nextCursor || loadingOlder) return;
+    const requestThreadId = activeThreadId;
+    if (!requestThreadId || !nextCursor || loadingOlder) return;
+    olderAbortRef.current?.abort();
+    const controller = new AbortController();
+    olderAbortRef.current = controller;
     setLoadingOlder(true);
     try {
       const page = await api.get<ChatMessagesPage>(
-        `/chat/threads/${encodeURIComponent(activeThreadId)}/messages`,
+        `/chat/threads/${encodeURIComponent(requestThreadId)}/messages`,
         { before: nextCursor, limit: 30 },
+        { signal: controller.signal },
       );
-      if (!page) return;
+      if (controller.signal.aborted || !page || activeThreadIdRef.current !== requestThreadId) return;
       const older = Array.isArray(page.messages) ? page.messages : [];
       setMessages((prev) => mergeUniqueMessages(prev, older, "prepend"));
       setHasMore(Boolean(page.hasMore));
       setNextCursor(page.nextCursor ?? null);
-    } catch {
-      toast.error(t("loadMessagesFailed"));
+    } catch (err) {
+      if (isAbortError(err) || controller.signal.aborted) return;
+      toast.error(resolveErrorToast(err, t("loadMessagesFailed")));
     } finally {
-      setLoadingOlder(false);
+      if (olderAbortRef.current === controller) {
+        olderAbortRef.current = null;
+      }
+      if (!controller.signal.aborted && activeThreadIdRef.current === requestThreadId) {
+        setLoadingOlder(false);
+      }
     }
   };
 
@@ -290,9 +409,11 @@ export function MessengerView() {
 
   const appendSentMessage = React.useCallback(
     (msg: ChatMessage) => {
-      setMessages((prev) => mergeUniqueMessages(prev, [msg], "append"));
+      if (activeThreadIdRef.current === msg.threadId) {
+        setMessages((prev) => mergeUniqueMessages(prev, [msg], "append"));
+        scrollToBottom("smooth");
+      }
       updateThreadPreview(msg);
-      scrollToBottom("smooth");
       notifyChatUnreadRefresh();
     },
     [scrollToBottom, updateThreadPreview],
@@ -332,14 +453,14 @@ export function MessengerView() {
         }
         updateThreadPreview(sent);
         notifyChatUnreadRefresh();
-      } catch {
+      } catch (err) {
         if (activeThreadIdRef.current === threadId) {
           setMessages((prev) => markOptimisticMessageFailed(prev, tempId));
         }
-        toast.error(t("sendFailed"));
+        toast.error(resolveErrorToast(err, t("sendFailed")));
       }
     },
-    [me?.user?.id, me?.user?.name, me?.user?.role, scrollToBottom, t, updateThreadPreview],
+    [me?.user?.id, me?.user?.name, me?.user?.role, resolveErrorToast, scrollToBottom, t, updateThreadPreview],
   );
 
   const handleSendText = async () => {
@@ -426,8 +547,8 @@ export function MessengerView() {
         ),
       );
       toast.success(res.alreadyForwarded ? t("alreadyForwardedToast") : t("forwardedToast"));
-    } catch {
-      toast.error(t("forwardTelegramFailed"));
+    } catch (err) {
+      toast.error(resolveErrorToast(err, t("forwardTelegramFailed")));
     } finally {
       setForwardingId(null);
     }

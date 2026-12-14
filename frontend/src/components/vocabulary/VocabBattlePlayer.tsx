@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import { CheckCircle2, Crown, Flame, Gamepad2, Loader2, Trophy, X, XCircle } from "lucide-react";
-import { api } from "@/lib/api-client";
+import { ApiError, api, isAbortError } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -70,6 +70,7 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
 
   const [selectedAnswerIndex, setSelectedAnswerIndex] = React.useState<number | null>(null);
   const [answerResult, setAnswerResult] = React.useState<AnswerResult | null>(null);
+  const [answerError, setAnswerError] = React.useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [questionStartTime, setQuestionStartTime] = React.useState<number>(() => Date.now());
 
@@ -82,7 +83,9 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
     setIsJoining(true);
     setErrorMsg(null);
     try {
-      setState(await api.post<PlayerBattleState>("/v1/vocabulary/battle/join", { pin: targetPin }));
+      const joined = await api.post<PlayerBattleState>("/v1/vocabulary/battle/join", { pin: targetPin });
+      setPin(targetPin);
+      setState(joined);
       setHasJoined(true);
     } catch {
       setErrorMsg(t("player.joinFailed"));
@@ -98,20 +101,40 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
 
   React.useEffect(() => {
     if (!hasJoined || !pin || state?.status === "FINISHED") return;
+    let active = true;
+    let pollController: AbortController | null = null;
     const interval = setInterval(async () => {
+      if (!active || pollController) return;
+      const controller = new AbortController();
+      pollController = controller;
       try {
-        setState(await api.get<PlayerBattleState>(`/v1/vocabulary/battle/${pin}/state`));
+        const nextState = await api.get<PlayerBattleState>(
+          `/v1/vocabulary/battle/${pin}/state`,
+          undefined,
+          { signal: controller.signal },
+        );
+        if (active && !controller.signal.aborted) {
+          setState(nextState);
+        }
       } catch (err) {
-        console.error("Player poll error", err);
+        if (!isAbortError(err)) console.error("Player poll error", err);
+      } finally {
+        if (pollController === controller) pollController = null;
       }
     }, 1500);
-    return () => clearInterval(interval);
+    return () => {
+      active = false;
+      pollController?.abort();
+      pollController = null;
+      clearInterval(interval);
+    };
   }, [hasJoined, pin, state?.status]);
 
   React.useEffect(() => {
     if (state?.status !== "QUESTION") return;
     const currQId = state.currentQuestion?.questionId;
     const alreadyAns = currQId ? state.myState?.answers?.[currQId] : undefined;
+    setAnswerError(null);
     if (alreadyAns) {
       setSelectedAnswerIndex(alreadyAns.selectedIndex);
       setAnswerResult({ isCorrect: alreadyAns.isCorrect, pointsGained: alreadyAns.pointsGained });
@@ -126,6 +149,7 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
   const handleChooseOption = async (optionIndex: number) => {
     if (selectedAnswerIndex !== null || isSubmitting || !state?.currentQuestion) return;
     setSelectedAnswerIndex(optionIndex);
+    setAnswerError(null);
     setIsSubmitting(true);
     const elapsed = Math.max(0.1, (Date.now() - questionStartTime) / 1000);
     try {
@@ -137,7 +161,10 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
         }),
       );
     } catch (err) {
-      console.error("Answer error", err);
+      if (!(err instanceof ApiError && err.code === "ALREADY_ANSWERED")) {
+        setSelectedAnswerIndex(null);
+        setAnswerError(err instanceof ApiError && err.message ? err.message : t("player.answerFailed"));
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -239,6 +266,11 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
             </span>
             <h2 className="text-2xl sm:text-3xl font-black text-fg leading-tight">{state.currentQuestion.english}</h2>
             <p className="text-xs sm:text-sm text-fg-muted">{t("prompt", { word: state.currentQuestion.english })}</p>
+            {answerError && (
+              <p role="alert" className="mx-auto max-w-md rounded-xl border border-danger-border bg-danger-bg px-3 py-1.5 text-xs font-medium text-danger">
+                {answerError}
+              </p>
+            )}
           </div>
 
           {selectedAnswerIndex !== null ? (

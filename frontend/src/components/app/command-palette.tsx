@@ -40,6 +40,7 @@ const OPEN_EVENT = "bw-open-command-palette";
 const CACHE_TTL_MS = 60_000;
 
 interface DynamicSearchData {
+  role: Role;
   groups: GroupListItem[];
   vocabSets: Array<{ id: string; title: string; level?: string; wordCount?: number }>;
   exams: MockExamListItem[];
@@ -93,6 +94,7 @@ export function CommandPalette({ role }: { role: Role }) {
   const [activeIndex, setActiveIndex] = React.useState(0);
   const [loadingDynamic, setLoadingDynamic] = React.useState(false);
   const [dynamicData, setDynamicData] = React.useState<DynamicSearchData | null>(null);
+  const dynamicDataRef = React.useRef<DynamicSearchData | null>(null);
 
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const listRef = React.useRef<HTMLDivElement | null>(null);
@@ -142,42 +144,73 @@ export function CommandPalette({ role }: { role: Role }) {
       inputRef.current?.focus();
     });
 
-    const isFresh = dynamicData && Date.now() - dynamicData.fetchedAt < CACHE_TTL_MS;
+    const cached = dynamicDataRef.current;
+    const isFresh =
+      cached !== null &&
+      cached.role === role &&
+      Date.now() - cached.fetchedAt < CACHE_TTL_MS;
     if (!canSearchWorkspace || isFresh) {
       return () => window.cancelAnimationFrame(focusTimer);
     }
 
-    let cancelled = false;
-    setLoadingDynamic(true);
+    const controller = new AbortController();
+    const { signal } = controller;
 
-    Promise.allSettled([
-      isStaff ? api.get<GroupListItem[]>("/groups") : Promise.resolve([]),
-      api.get<Array<{ id: string; title: string; level?: string; wordCount?: number }>>("/v1/vocabulary/sets"),
-      api.get<MockExamListItem[]>("/mock/exams"),
-      api.get<{ threads: ChatThread[] }>("/chat/threads"),
-    ])
-      .then(([groupsRes, vocabRes, examsRes, threadsRes]) => {
-        if (cancelled) return;
-        setDynamicData({
-          groups: groupsRes.status === "fulfilled" && Array.isArray(groupsRes.value) ? groupsRes.value : [],
-          vocabSets: vocabRes.status === "fulfilled" && Array.isArray(vocabRes.value) ? vocabRes.value : [],
-          exams: examsRes.status === "fulfilled" && Array.isArray(examsRes.value) ? examsRes.value : [],
-          threads:
-            threadsRes.status === "fulfilled" && Array.isArray(threadsRes.value?.threads)
-              ? threadsRes.value.threads
-              : [],
-          fetchedAt: Date.now(),
-        });
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDynamic(false);
-      });
+    const load = async () => {
+      await Promise.resolve();
+      if (signal.aborted) return;
+      setLoadingDynamic(true);
+
+      try {
+        const [groupsRes, vocabRes, examsRes, threadsRes] = await Promise.allSettled([
+          isStaff ? api.get<GroupListItem[]>("/groups", undefined, { signal }) : Promise.resolve([]),
+          api.get<Array<{ id: string; title: string; level?: string; wordCount?: number }>>(
+            "/v1/vocabulary/sets",
+            undefined,
+            { signal },
+          ),
+          api.get<MockExamListItem[]>("/mock/exams", undefined, { signal }),
+          api.get<{ threads: ChatThread[] }>("/chat/threads", undefined, { signal }),
+        ]);
+
+        if (signal.aborted) return;
+
+        // Avoid poisoning the 60s cache if every network request failed (e.g. offline/401/429).
+        const anyNetworkSucceeded =
+          (isStaff && groupsRes.status === "fulfilled") ||
+          vocabRes.status === "fulfilled" ||
+          examsRes.status === "fulfilled" ||
+          threadsRes.status === "fulfilled";
+
+        if (anyNetworkSucceeded) {
+          const next: DynamicSearchData = {
+            role,
+            groups: groupsRes.status === "fulfilled" && Array.isArray(groupsRes.value) ? groupsRes.value : [],
+            vocabSets: vocabRes.status === "fulfilled" && Array.isArray(vocabRes.value) ? vocabRes.value : [],
+            exams: examsRes.status === "fulfilled" && Array.isArray(examsRes.value) ? examsRes.value : [],
+            threads:
+              threadsRes.status === "fulfilled" && Array.isArray(threadsRes.value?.threads)
+                ? threadsRes.value.threads
+                : [],
+            fetchedAt: Date.now(),
+          };
+          dynamicDataRef.current = next;
+          setDynamicData(next);
+        }
+      } finally {
+        if (!signal.aborted) {
+          setLoadingDynamic(false);
+        }
+      }
+    };
+
+    void load();
 
     return () => {
-      cancelled = true;
+      controller.abort();
       window.cancelAnimationFrame(focusTimer);
     };
-  }, [open, canSearchWorkspace, isStaff, dynamicData]);
+  }, [open, role, canSearchWorkspace, isStaff]);
 
   const allItems = React.useMemo<ResolvedCommandItem[]>(() => {
     const pages: ResolvedCommandItem[] = buildRoleCommandPages(role).map((item) => {
@@ -194,7 +227,7 @@ export function CommandPalette({ role }: { role: Role }) {
       return { ...item, resolvedTitle, resolvedSubtitle };
     });
 
-    if (!dynamicData) return pages;
+    if (!dynamicData || dynamicData.role !== role) return pages;
 
     const groupItems: ResolvedCommandItem[] = dynamicData.groups.map((g) => ({
       id: `group:${g.id}`,
@@ -241,7 +274,7 @@ export function CommandPalette({ role }: { role: Role }) {
       title: th.title,
       resolvedTitle: th.title,
       resolvedSubtitle: th.lastMessage?.preview || th.subtitle || undefined,
-      href: "/messages",
+      href: `/messages?thread=${encodeURIComponent(th.id)}`,
       keywords: ["chat", "message", th.type, th.subtitle ?? ""],
       iconKey: "messages",
     }));
@@ -278,7 +311,7 @@ export function CommandPalette({ role }: { role: Role }) {
   React.useEffect(() => {
     if (!open || safeActiveIndex < 0) return;
     const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-cmd-index="${safeActiveIndex}"]`);
-    activeEl?.scrollIntoView({ block: "nearest" });
+    activeEl?.scrollIntoView?.({ block: "nearest" });
   }, [safeActiveIndex, open]);
 
   const selectItem = React.useCallback(

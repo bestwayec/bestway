@@ -3614,6 +3614,7 @@
       "pinPlaceholder": "6-digit PIN",
       "enterPin": "Enter the PIN.",
       "joinFailed": "Could not join. Check the PIN.",
+      "answerFailed": "Could not send your answer. Tap an option to try again.",
       "joining": "Joining…",
       "join": "Join the game",
       "player": "Player",
@@ -5010,7 +5011,7 @@
     "selectThreadTitle": "Select a conversation",
     "selectThreadHint": "Pick a group chat or direct message from the left to start talking.",
     "backToThreads": "Back to conversations",
-    "groupMembersCount": "{count} members",
+    "groupMembersCount": "{count, plural, one {# member} other {# members}}",
     "loadOlder": "Load older messages",
     "noMessagesTitle": "No messages yet",
     "noMessagesHint": "Send a text message, a 60-second voice note, or share an assignment.",
@@ -5084,8 +5085,8 @@
     "hintNavigate": "Navigate",
     "hintSelect": "Open",
     "hintClose": "Close",
-    "wordsCount": "{count} words",
-    "membersCount": "{count} members",
-    "questionsCount": "{count} questions"
+    "wordsCount": "{count, plural, one {# word} other {# words}}",
+    "membersCount": "{count, plural, one {# member} other {# members}}",
+    "questionsCount": "{count, plural, one {# question} other {# questions}}"
   }
 }

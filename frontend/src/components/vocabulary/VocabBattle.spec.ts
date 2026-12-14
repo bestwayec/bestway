@@ -16,7 +16,13 @@ vi.mock("next-intl", async () => {
 });
 const apiPost = vi.fn();
 const apiGet = vi.fn();
-vi.mock("@/lib/api-client", () => ({ api: { post: (...a: unknown[]) => apiPost(...a), get: (...a: unknown[]) => apiGet(...a) } }));
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-client")>();
+  return {
+    ...actual,
+    api: { post: (...a: unknown[]) => apiPost(...a), get: (...a: unknown[]) => apiGet(...a) },
+  };
+});
 
 import { VocabBattlePlayer } from "./VocabBattlePlayer";
 import { VocabBattleHost } from "./VocabBattleHost";
@@ -111,5 +117,46 @@ describe("VocabBattle podium", () => {
       await act(async () => root.unmount());
       host.remove();
     }
+  });
+
+  it("unlocks answer buttons and shows an error alert if submitting a battle answer fails", async () => {
+    apiPost.mockReset();
+    apiPost
+      .mockResolvedValueOnce({
+        sessionId: "s",
+        pin: "123456",
+        setTitle: "Set",
+        status: "QUESTION",
+        currentQuestionIndex: 0,
+        totalQuestions: 5,
+        currentQuestion: {
+          questionId: "q-1",
+          english: "abundant",
+          prompt: "Translate abundant",
+          options: ["mo'l-ko'l", "kam", "eski", "yangi"],
+          timeLimit: 20,
+        },
+        leaderboard: [],
+        myState: { id: "b", name: "Vali", score: 0, streak: 0, answers: {} },
+      })
+      .mockRejectedValueOnce(new Error("Network error"));
+
+    await mount(React.createElement(VocabBattlePlayer, { initialPin: "123456" }));
+    const optionButtons = Array.from(host.querySelectorAll("button")).filter((btn) =>
+      btn.textContent?.includes("mo'l-ko'l"),
+    );
+    expect(optionButtons).toHaveLength(1);
+
+    await act(async () => {
+      optionButtons[0].click();
+      await Promise.resolve();
+    });
+
+    // Error is shown and option buttons remain clickable for retry
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Javob yuborilmadi");
+    const retryButtons = Array.from(host.querySelectorAll("button")).filter((btn) =>
+      btn.textContent?.includes("mo'l-ko'l"),
+    );
+    expect(retryButtons).toHaveLength(1);
   });
 });

@@ -274,6 +274,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
   const [splitPreview, setSplitPreview] = React.useState(false);
   const [liveDraft, setLiveDraft] = React.useState<LivePreviewDraft | null>(null);
   const [editSeq, setEditSeq] = React.useState(0);
+  const editSeqRef = React.useRef(0);
   const saveRef = React.useRef<((opts?: SaveDraftOptions) => Promise<boolean>) | null>(null);
   const savingRef = React.useRef(false);
   const savePromiseRef = React.useRef<Promise<boolean> | null>(null);
@@ -384,7 +385,8 @@ export function ExamBuilder({ examId }: { examId: string }) {
   }, []);
 
   const bumpActivity = React.useCallback(() => {
-    setEditSeq((n) => n + 1);
+    editSeqRef.current += 1;
+    setEditSeq(editSeqRef.current);
   }, []);
 
   const handleDirty = React.useCallback(
@@ -392,7 +394,8 @@ export function ExamBuilder({ examId }: { examId: string }) {
       setDirty(d);
       if (d) {
         setSaveError(null);
-        setEditSeq((n) => n + 1);
+        editSeqRef.current += 1;
+        setEditSeq(editSeqRef.current);
       }
     },
     [],
@@ -401,7 +404,8 @@ export function ExamBuilder({ examId }: { examId: string }) {
   const handleDraftChange = React.useCallback((draft: LivePreviewDraft | null) => {
     setLiveDraft(draft);
     if (draft) {
-      setEditSeq((n) => n + 1);
+      editSeqRef.current += 1;
+      setEditSeq(editSeqRef.current);
     }
   }, []);
 
@@ -419,6 +423,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
         if (!silent) toast.success(tx(t, "draftSavedIdle", "Draft saved — nothing pending."));
         return true;
       }
+      const seqAtStart = editSeqRef.current;
       savingRef.current = true;
       setSaving(true);
       setSaveError(null);
@@ -426,17 +431,19 @@ export function ExamBuilder({ examId }: { examId: string }) {
         try {
           const ok = await saveRef.current!({ silent });
           if (ok) {
-            setDirty(false);
             setLastSavedAt(new Date());
+            // Only clear dirty when no newer edits arrived while this save was in flight.
+            if (editSeqRef.current === seqAtStart) {
+              setDirty(false);
+            }
             if (!silent) toast.success(tx(t, "draftSaved", "Draft saved."));
-            return true;
+            return editSeqRef.current === seqAtStart;
           }
           // Validation or server rejection: edits stay intact in the panel, the
           // indicator switches to the failure state with a Retry action.
           setSaveError(tx(t, "saveFailedDetail", "Changes could not be saved."));
           return false;
         } catch (e) {
-          const { ApiError } = await import("@/lib/api-client");
           const raw = e instanceof ApiError ? e.message : e instanceof Error ? e.message : null;
           // Never surface raw fetch/network strings to the user as primary copy.
           const looksTechnical =

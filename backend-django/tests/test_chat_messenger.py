@@ -467,3 +467,96 @@ class ChatMessengerTests(TestCase):
         self.assertTrue(d2["alreadyForwarded"])
         self.assertEqual(d2["outboxId"], d1["outboxId"])
         self.assertEqual(TelegramOutbox.objects.filter(group_id=self.group_a.id).count(), 1)
+
+    def test_dm_shareables_never_leak_other_teachers_assignments_and_formats_sat_scores(self):
+        # Student A is also enrolled in Teacher B's group B
+        _enroll(self.group_b, self.student_a)
+
+        cohort_a = Cohort.objects.create(
+            id=str(uuid4()),
+            teacher=self.teacher_a,
+            classroom_id=self.group_a.id,
+            name="Cohort A",
+            invite_code="BW-A101",
+        )
+        cohort_b = Cohort.objects.create(
+            id=str(uuid4()),
+            teacher=self.teacher_b,
+            classroom_id=self.group_b.id,
+            name="Cohort B",
+            invite_code="BW-B202",
+        )
+        hw_a = HomeworkAssignment.objects.create(
+            id=str(uuid4()),
+            cohort=cohort_a,
+            title="Teacher A Homework",
+            deadline=timezone.now() + timedelta(days=2),
+        )
+        hw_b = HomeworkAssignment.objects.create(
+            id=str(uuid4()),
+            cohort=cohort_b,
+            title="Teacher B Private Homework",
+            deadline=timezone.now() + timedelta(days=2),
+        )
+
+        client_ta = _client_for(self.teacher_a)
+        dm_id = client_ta.post(
+            "/v1/chat/threads/direct", {"targetUserId": self.student_a.id}, format="json",
+        ).json()["data"]["id"]
+
+        # Create a completed Digital SAT attempt for Student A
+        now = timezone.now()
+        sat_exam = MockExam.objects.create(
+            id=str(uuid4()),
+            title="Digital SAT Practice #1",
+            type=MockExamType.SAT,
+            is_published=True,
+            is_demo=False,
+            price=0,
+            is_free_for_approved=True,
+            created_by_id=self.teacher_a.id,
+            profile="sat",
+            content_version=1,
+            created_at=now,
+            updated_at=now,
+        )
+        sat_attempt = MockAttempt.objects.create(
+            id=str(uuid4()),
+            student_id=self.student_a.id,
+            exam=sat_exam,
+            status="completed",
+            mode="timed",
+            overall_band=None,
+            overall_score=1420.0,
+            started_at=now - timedelta(hours=2),
+            finished_at=now,
+            anti_cheat_count=0,
+        )
+
+        shareables = client_ta.get(f"/v1/chat/shareables?threadId={dm_id}").json()["data"]
+        assignment_ids = [a["assignmentId"] for a in shareables["assignments"]]
+        self.assertIn(hw_a.id, assignment_ids)
+        self.assertNotIn(hw_b.id, assignment_ids)
+
+        sat_items = [r for r in shareables["results"] if r["attemptId"] == sat_attempt.id]
+        self.assertEqual(len(sat_items), 1)
+        self.assertEqual(sat_items[0]["scoreLabel"], "1420 / 1600")
+
+        res_sat_card = client_ta.post(
+            f"/v1/chat/threads/{dm_id}/messages",
+            {"kind": "result_card", "metadata": {"attemptId": sat_attempt.id}},
+            format="json",
+        )
+        self.assertEqual(res_sat_card.status_code, 201)
+        self.assertEqual(res_sat_card.json()["data"]["metadata"]["scoreLabel"], "1420 / 1600")
+
+    def test_battle_create_rejects_invalid_question_count_with_400(self):
+        client_ta = _client_for(self.teacher_a)
+        for bad_count in ("abc", 0, -5, 99):
+            res = client_ta.post(
+                "/v1/vocabulary/battle/create",
+                {"setId": "set-1", "questionCount": bad_count},
+                format="json",
+            )
+            self.assertEqual(res.status_code, 400)
+            self.assertEqual(res.json()["error"]["code"], "VALIDATION_ERROR")

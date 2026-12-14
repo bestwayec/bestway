@@ -347,7 +347,10 @@ def _sanitize_card_metadata(actor, kind: str, raw_meta) -> dict:
                     if attempt.overall_band is not None:
                         score_label = f"Band {round(float(attempt.overall_band), 1)}"
                     elif attempt.overall_score is not None:
-                        score_label = str(round(float(attempt.overall_score), 1))
+                        if program == "sat":
+                            score_label = f"{int(round(float(attempt.overall_score)))} / 1600"
+                        else:
+                            score_label = str(round(float(attempt.overall_score), 1))
                 if not cefr_level and getattr(attempt, "cefr_level", None):
                     cefr_level = str(attempt.cefr_level)
 
@@ -1054,6 +1057,10 @@ def list_shareables(actor, *, thread_id: str | None = None) -> dict:
     group_filter_ids: list[str] | None = None
     student_filter_ids: list[str] | None = None
 
+    own_teacher_group_ids: set[str] | None = None
+    if actor.role == "teacher":
+        own_teacher_group_ids = set(active_user_groups(actor).values_list("id", flat=True))
+
     if thread_id:
         thread = get_thread(thread_id)
         assert_thread_access(actor, thread)
@@ -1071,19 +1078,35 @@ def list_shareables(actor, *, thread_id: str | None = None) -> dict:
             )
             if other and other.user.role == "student":
                 student_filter_ids = [other.user_id]
-                group_filter_ids = list(
+                student_groups = list(
                     active_enrollments(student_id=other.user_id).values_list("group_id", flat=True)
                 )
+                if own_teacher_group_ids is not None:
+                    # Teachers may only see assignments for groups they actually manage.
+                    group_filter_ids = [gid for gid in student_groups if gid in own_teacher_group_ids]
+                else:
+                    group_filter_ids = student_groups
 
     if group_filter_ids is None:
-        group_filter_ids = list(active_user_groups(actor).values_list("id", flat=True))
+        group_filter_ids = (
+            list(own_teacher_group_ids)
+            if own_teacher_group_ids is not None
+            else list(active_user_groups(actor).values_list("id", flat=True))
+        )
 
     # Assignments
     assignments_qs = HomeworkAssignment.objects.select_related("cohort", "vocabulary_set").order_by("-created_at")
     if actor.role == "teacher":
-        assignments_qs = assignments_qs.filter(
-            Q(cohort__teacher_id=actor.id) | Q(cohort__classroom_id__in=group_filter_ids)
-        )
+        # Scope strictly to this teacher's managed groups (and if thread-scoped, only matching groups/cohorts).
+        if thread_id:
+            assignments_qs = assignments_qs.filter(
+                Q(cohort__classroom_id__in=group_filter_ids)
+                | Q(cohort__teacher_id=actor.id, cohort__classroom_id__in=group_filter_ids)
+            )
+        else:
+            assignments_qs = assignments_qs.filter(
+                Q(cohort__teacher_id=actor.id) | Q(cohort__classroom_id__in=group_filter_ids)
+            )
     elif actor.role == "student":
         assignments_qs = assignments_qs.filter(cohort__classroom_id__in=group_filter_ids)
     elif group_filter_ids:
@@ -1125,11 +1148,15 @@ def list_shareables(actor, *, thread_id: str | None = None) -> dict:
     for att in attempts_qs[:15]:
         score_label = ""
         band = None
+        exam_program = str(getattr(att.exam, "type", "") or "")
         if att.overall_band is not None:
             band = round(float(att.overall_band), 1)
             score_label = f"Band {band}"
         elif att.overall_score is not None:
-            score_label = str(round(float(att.overall_score), 1))
+            if exam_program == "sat":
+                score_label = f"{int(round(float(att.overall_score)))} / 1600"
+            else:
+                score_label = str(round(float(att.overall_score), 1))
         student_user = getattr(att.student, "user", None) if att.student_id else None
         results.append({
             "attemptId": att.id,
@@ -1137,7 +1164,7 @@ def list_shareables(actor, *, thread_id: str | None = None) -> dict:
             "scoreLabel": score_label,
             "band": band,
             "cefrLevel": str(getattr(att, "cefr_level", "") or ""),
-            "program": str(getattr(att.exam, "type", "") or ""),
+            "program": exam_program,
             "studentName": student_user.name if student_user else "",
             "href": f"/mock/attempt/{att.id}",
         })

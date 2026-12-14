@@ -3614,6 +3614,7 @@
       "pinPlaceholder": "6 xonali PIN",
       "enterPin": "PIN-kodni kiriting.",
       "joinFailed": "Xonaga ulanib bo'lmadi. PIN-kodni tekshiring.",
+      "answerFailed": "Javob yuborilmadi. Qaytadan bosib urinib ko'ring.",
       "joining": "Ulanmoqda…",
       "join": "O'yinga kirish",
       "player": "O'yinchi",
