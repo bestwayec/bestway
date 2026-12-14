@@ -1,6 +1,7 @@
 "use client";
 
 import type { useTranslations } from "next-intl";
+import { ApiError } from "@/lib/api-client";
 import type { MockExamType, MockQuestionType, MockSkill } from "@/lib/types";
 
 /** All UI strings go through this: English fallback, no messages-file churn. */
@@ -27,6 +28,50 @@ function fill(template: string, values?: Record<string, string | number>): strin
     (s, [k, val]) => s.split(`{${k}}`).join(String(val)),
     template,
   );
+}
+
+export function questionCountLabel(
+  t: ReturnType<typeof useTranslations>,
+  count: number,
+): string {
+  return `${count} ${count === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}`;
+}
+
+export function formatMediaUploadError(
+  error: unknown,
+  t: ReturnType<typeof useTranslations>,
+  tc: ReturnType<typeof useTranslations>,
+): { message: string; detail: string | null } {
+  if (error instanceof ApiError) {
+    const raw = error.message?.trim() || "";
+    const mappedByCode: Record<string, [string, string]> = {
+      NO_FILE: ["uploadNoFile", "No audio or image file was received."],
+      INVALID_FILE_TYPE: ["uploadInvalidType", "Unsupported or corrupted media file format."],
+      FILE_TOO_LARGE: ["uploadFileTooLarge", "File exceeds the maximum allowed upload size."],
+      UPLOAD_ERROR: ["uploadError", "Upload failed — check the file and try again."],
+    };
+    const mapped = mappedByCode[error.code];
+    if (mapped) {
+      const localized = tx(t, mapped[0], mapped[1]);
+      const normalizedRaw = raw.replace(/\.$/, "").toLowerCase();
+      const normalizedLoc = localized.replace(/\.$/, "").toLowerCase();
+      const showDetail =
+        raw.length > 0 &&
+        normalizedRaw !== normalizedLoc &&
+        !raw.includes("Fayl yuklanmadi");
+      return {
+        message: showDetail ? `${localized} (${raw})` : localized,
+        detail: raw || error.code,
+      };
+    }
+    if (raw) {
+      return { message: raw, detail: raw };
+    }
+    const fallback = tx(t, "uploadFailed", "Media upload failed — text changes were saved.");
+    return { message: fallback, detail: error.code || null };
+  }
+  const fallback = error instanceof Error && error.message ? error.message : tc("unknownError");
+  return { message: fallback, detail: fallback };
 }
 
 export type Selection =

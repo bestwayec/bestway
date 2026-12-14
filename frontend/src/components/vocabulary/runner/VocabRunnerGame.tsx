@@ -242,6 +242,26 @@ const EXAM_TRACK_CARDS: ReadonlyArray<{ id: ExamTrackId; titleKey: string; descK
   { id: "sat", titleKey: "trackSat", descKey: "trackSatDesc" },
 ];
 
+/** Shorten long dictionary definitions (e.g. "term: long explanation...") to a scannable lane label. */
+export function conciseRunnerLabel(text: string, maxLen = 32): string {
+  let clean = (text ?? "").trim().replace(/\s+/g, " ");
+  if (!clean) return "";
+  for (const sep of [":", " — ", " – ", " | ", ";", " - "]) {
+    const idx = clean.indexOf(sep);
+    if (idx > 0) {
+      const head = clean.slice(0, idx).trim();
+      if (head) clean = head;
+    }
+  }
+  if (clean.length <= maxLen) return clean;
+  let trimmed = clean.slice(0, maxLen - 1).trimEnd();
+  const lastSpace = trimmed.lastIndexOf(" ");
+  if (lastSpace >= Math.max(8, Math.floor(maxLen / 2))) {
+    trimmed = trimmed.slice(0, lastSpace).replace(/[,;\-]+$/, "");
+  }
+  return `${trimmed}…`;
+}
+
 /** Render text neatly inside a perspective gate box, wrapping up to 2 lines and shrinking if needed. */
 function drawFittedGateLabel(
   ctx: CanvasRenderingContext2D,
@@ -251,11 +271,14 @@ function drawFittedGateLabel(
   maxWidth: number,
   baseFontPx: number,
 ) {
-  const clean = text.trim();
+  const clean = conciseRunnerLabel(text, 32);
   if (!clean || maxWidth < 12) return;
 
-  let fontSize = Math.max(9, Math.floor(baseFontPx));
-  ctx.font = `700 ${fontSize}px Inter, system-ui, sans-serif`;
+  const minFont = maxWidth >= 90 ? 11 : 9;
+  let fontSize = Math.max(minFont, Math.min(24, Math.floor(baseFontPx)));
+  ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+  ctx.shadowColor = "rgba(2, 6, 23, 0.9)";
+  ctx.shadowBlur = 4;
 
   if (ctx.measureText(clean).width <= maxWidth) {
     ctx.fillText(clean, centerX, centerY);
@@ -265,22 +288,32 @@ function drawFittedGateLabel(
   // Try splitting onto two balanced lines if there is whitespace
   const words = clean.split(/\s+/);
   if (words.length >= 2) {
-    const mid = Math.ceil(words.length / 2);
-    const line1 = words.slice(0, mid).join(" ");
-    const line2 = words.slice(mid).join(" ");
-    while (fontSize > 9 && (ctx.measureText(line1).width > maxWidth || ctx.measureText(line2).width > maxWidth)) {
-      fontSize -= 1;
-      ctx.font = `700 ${fontSize}px Inter, system-ui, sans-serif`;
+    let bestSplit = Math.ceil(words.length / 2);
+    let bestMax = Infinity;
+    for (let i = 1; i < words.length; i++) {
+      const l1 = words.slice(0, i).join(" ");
+      const l2 = words.slice(i).join(" ");
+      const m = Math.max(l1.length, l2.length);
+      if (m < bestMax) {
+        bestMax = m;
+        bestSplit = i;
+      }
     }
-    const lineGap = fontSize * 1.12;
+    const line1 = words.slice(0, bestSplit).join(" ");
+    const line2 = words.slice(bestSplit).join(" ");
+    while (fontSize > minFont && (ctx.measureText(line1).width > maxWidth || ctx.measureText(line2).width > maxWidth)) {
+      fontSize -= 1;
+      ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+    }
+    const lineGap = fontSize * 1.16;
     ctx.fillText(line1, centerX, centerY - lineGap * 0.5, maxWidth);
     ctx.fillText(line2, centerX, centerY + lineGap * 0.5, maxWidth);
     return;
   }
 
-  while (fontSize > 9 && ctx.measureText(clean).width > maxWidth) {
+  while (fontSize > minFont && ctx.measureText(clean).width > maxWidth) {
     fontSize -= 1;
-    ctx.font = `700 ${fontSize}px Inter, system-ui, sans-serif`;
+    ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
   }
   ctx.fillText(clean, centerX, centerY, maxWidth);
 }
@@ -661,6 +694,7 @@ export function VocabRunnerGame() {
           xp_earned: number;
           total_xp: number | null;
           saved: boolean;
+          daily_cap_reached?: boolean;
           assignmentCompleted?: boolean;
           assignmentPassed?: boolean | null;
           message?: string;
@@ -674,9 +708,18 @@ export function VocabRunnerGame() {
           mistakes: recordedMistakes,
         });
         if (res) {
-          setXpEarned(res.saved ? res.xp_earned : 0);
+          const earnedXp = res.saved ? res.xp_earned : 0;
+          setXpEarned(earnedXp);
           if (res.total_xp != null) setTotalXp(res.total_xp);
-          setSaveMessage(res.message ?? null);
+          if (res.saved) {
+            setSaveMessage(
+              res.daily_cap_reached
+                ? t("xpAddedCapped", { xp: earnedXp })
+                : t("xpAdded", { xp: earnedXp }),
+            );
+          } else {
+            setSaveMessage(t("xpStudentOnly"));
+          }
           setAssignmentCompleted(Boolean(res.assignmentCompleted));
           setAssignmentPassed(res.assignmentPassed ?? null);
         }
@@ -1180,8 +1223,8 @@ export function VocabRunnerGame() {
               optText,
               rect.centerX,
               rect.y + rect.height * 0.5,
-              rect.width - 12,
-              rect.width * 0.13,
+              rect.width - 10,
+              Math.max(12, rect.width * 0.165),
             );
             ctx.restore();
           }
@@ -1336,7 +1379,7 @@ export function VocabRunnerGame() {
   return (
     <div className="relative mx-auto flex w-full max-w-5xl flex-col items-center select-none" data-testid="vocab-runner-game">
       {/* Compact Game HUD */}
-      <div className="mb-2.5 flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface/95 px-3 py-2 sm:px-4 shadow-md backdrop-blur-md">
+      <div className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface/95 px-3 py-1.5 sm:px-4 shadow-md backdrop-blur-md">
         <div className="flex items-center gap-2.5 sm:gap-3">
           <Link
             href={backHref}
@@ -1416,7 +1459,7 @@ export function VocabRunnerGame() {
       {/* Prompt Card (High-contrast, Compact & Anti-Spoiler Audio) */}
       {isPlaying && !isGameOver && currentQuestion && (
         <div
-          className="mb-2.5 w-full rounded-2xl border border-sky-500/35 bg-surface/95 px-4 py-2.5 text-center shadow-md backdrop-blur-md"
+          className="mb-2 w-full rounded-2xl border border-sky-500/35 bg-surface/95 px-4 py-2 text-center shadow-md backdrop-blur-md"
           data-testid="runner-prompt-card"
         >
           <div className="flex items-center justify-center gap-2 mb-0.5">
@@ -1456,7 +1499,11 @@ export function VocabRunnerGame() {
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         onClick={handleViewportClick}
-        className="relative w-full aspect-[16/9] max-h-[66dvh] sm:max-h-[560px] overflow-hidden rounded-2xl sm:rounded-3xl border border-border-strong shadow-2xl bg-slate-950 touch-none select-none cursor-pointer"
+        className={`relative mx-auto w-full aspect-[16/9] overflow-hidden rounded-2xl sm:rounded-3xl border border-border-strong shadow-2xl bg-slate-950 touch-none select-none cursor-pointer ${
+          isPlaying && !isGameOver
+            ? "max-h-[min(520px,calc(100dvh-230px))] max-w-[min(100%,calc((100dvh-230px)*16/9))]"
+            : "max-h-[min(560px,calc(100dvh-160px))]"
+        }`}
       >
         <canvas
           ref={canvasRef}
@@ -1782,15 +1829,16 @@ export function VocabRunnerGame() {
             </div>
           </div>
         )}
+      </div>
 
-        {/* End-of-Run Summary Overlay */}
-        {isGameOver && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/92 backdrop-blur-md p-4 sm:p-6 text-center overflow-y-auto cursor-default"
-            data-testid="runner-summary"
-          >
-            <div className="w-full max-w-lg rounded-3xl border border-border-strong bg-surface p-5 sm:p-6 shadow-2xl text-center text-fg">
+      {/* End-of-Run Summary Modal */}
+      {isGameOver && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4 text-center cursor-default"
+          data-testid="runner-summary"
+        >
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-border-strong bg-surface p-5 sm:p-6 shadow-2xl text-center text-fg">
               <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/15 border border-amber-500/30">
                 <Trophy className="h-6 w-6 text-amber-500" />
               </div>
@@ -1932,7 +1980,6 @@ export function VocabRunnerGame() {
             </div>
           </div>
         )}
-      </div>
     </div>
   );
 }

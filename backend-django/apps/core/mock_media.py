@@ -116,11 +116,11 @@ def validate_upload(upload, field='file', *, staged=False):
             extension = '.webm'
         elif mime in ('audio/wav', 'audio/x-wav'):
             extension = '.wav'
-        elif mime in ('audio/mpeg', 'audio/mp3'):
+        elif mime in ('audio/mpeg', 'audio/mp3', 'audio/x-mpeg', 'audio/x-mp3'):
             extension = '.mp3'
         elif mime in ('audio/ogg', 'audio/opus'):
             extension = '.ogg'
-        elif mime in ('audio/m4a', 'audio/mp4'):
+        elif mime in ('audio/m4a', 'audio/x-m4a', 'audio/mp4', 'video/mp4', 'audio/aac'):
             extension = '.m4a'
         elif mime in ('image/jpeg', 'image/jpg'):
             extension = '.jpg'
@@ -128,11 +128,22 @@ def validate_upload(upload, field='file', *, staged=False):
             extension = '.png'
         elif mime == 'image/webp':
             extension = '.webp'
+        elif mime == 'image/gif':
+            extension = '.gif'
         if extension:
             stem = Path(upload.name).stem or 'upload'
             upload.name = f"{stem}{extension}"
-    audio = (mime.startswith('audio/') or mime == 'video/webm') and (extension in AUDIO_EXTENSIONS or extension == '.webm')
-    image = mime.startswith('image/') and extension in IMAGE_EXTENSIONS
+    generic_mime = mime in ('', 'application/octet-stream')
+    audio = (
+        mime.startswith('audio/')
+        or mime == 'video/webm'
+        or (mime == 'video/mp4' and extension in ('.mp4', '.m4a'))
+        or (generic_mime and extension in AUDIO_EXTENSIONS)
+    ) and (extension in AUDIO_EXTENSIONS or extension == '.webm')
+    image = (
+        mime.startswith('image/')
+        or (generic_mime and extension in IMAGE_EXTENSIONS)
+    ) and extension in IMAGE_EXTENSIONS
     if staged and not (audio or image):
         raise ContractAPIException('INVALID_FILE_TYPE', 'Audio yoki rasm yuklang', 400)
     if not staged and field == 'audio' and not audio:
@@ -143,6 +154,10 @@ def validate_upload(upload, field='file', *, staged=False):
     if upload.size > limit:
         raise ContractAPIException('FILE_TOO_LARGE', 'Fayl hajmi ruxsat etilganidan katta', 400)
     header = read_header(upload)
+    try:
+        upload.seek(0)
+    except Exception:
+        pass
     if audio and not matches_audio_signature(header, extension):
         raise ContractAPIException('INVALID_FILE_TYPE', 'Audio fayl imzosi noto\'g\'ri yoki buzilgan', 400)
     if image and not matches_image_signature(header, extension):
@@ -151,6 +166,10 @@ def validate_upload(upload, field='file', *, staged=False):
 
 def store_upload(upload, field='file', *, staged=False, folder='mock'):
     validate_upload(upload, field, staged=staged)
+    try:
+        upload.seek(0)
+    except Exception:
+        pass
     ext = Path(upload.name).suffix.lower() or ('.webm' if field == 'audio' else '.jpg')
     key = f'{folder}/{uuid4()}{ext}'
     path = resolve_key(key)
@@ -181,7 +200,7 @@ def set_group_media(actor, group_id, files, *, _validated=False):
             assert_mutable(exam)
             group = MockQuestionGroup.objects.select_for_update().get(id=group_id)
             if not files.get('audio') and not files.get('image'):
-                raise ContractAPIException('NO_FILE', 'Fayl yuklanmadi (audio yoki image)', 400)
+                raise ContractAPIException('NO_FILE', 'No audio or image file was received', 400)
             old = []
             changed = []
             for kind in ('audio', 'image'):

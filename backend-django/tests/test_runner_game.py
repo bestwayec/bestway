@@ -5,6 +5,8 @@ from rest_framework.test import APIClient
 
 from apps.core.runner_game_service import (
     RUNNER_QUESTION_BANK,
+    _primary_meaning,
+    _questions_from_words,
     get_runner_leaderboard,
     get_runner_questions,
     submit_runner_score,
@@ -68,6 +70,57 @@ class TestRunnerGameService(TestCase):
         self.assertTrue(len(leaderboard) > 0)
         self.assertIn("rank", leaderboard[0])
         self.assertIn("name", leaderboard[0])
+
+    def test_primary_meaning_and_runner_option_labels_are_concise(self):
+        self.assertEqual(
+            _primary_meaning("buzib ko'rsatmoq: to describe something in a way that is not accurate"),
+            "buzib ko'rsatmoq",
+        )
+        self.assertEqual(
+            _primary_meaning("yumshatmoq — make less severe or painful"),
+            "yumshatmoq",
+        )
+        long_single = _primary_meaning("juda uzun tushuntirish bilan berilgan murakkab tarjima matni")
+        self.assertLessEqual(len(long_single), 32)
+        self.assertTrue(long_single.endswith("…"))
+
+        words = [
+            SimpleNamespace(
+                id="w1",
+                english="distort",
+                uzbek="buzib ko'rsatmoq: to describe something in a way that is not accurate",
+                context_sentence="",
+                synonyms=[],
+                audio_url="",
+                pronunciation="",
+            ),
+            SimpleNamespace(
+                id="w2",
+                english="mitigate",
+                uzbek="yumshatmoq: to make something less harmful or bad",
+                context_sentence="",
+                synonyms=[],
+                audio_url="",
+                pronunciation="",
+            ),
+            SimpleNamespace(
+                id="w3",
+                english="sustain",
+                uzbek="barqaror saqlamoq: to keep something going over a long time",
+                context_sentence="",
+                synonyms=[],
+                audio_url="",
+                pronunciation="",
+            ),
+        ]
+        questions = _questions_from_words(words, category="IELTS", limit=3)
+        self.assertEqual(len(questions), 3)
+        for q in questions:
+            self.assertNotIn(":", q["correct"])
+            self.assertLessEqual(len(q["correct"]), 32)
+            for opt in q["options"]:
+                self.assertNotIn(":", opt)
+                self.assertLessEqual(len(opt), 32)
 
 
 class TestRunnerGameEndpoints(TestCase):

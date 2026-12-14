@@ -65,6 +65,10 @@ def save_upload(file, directory, limit=10*1024*1024):
         raise ContractAPIException('INVALID_FILE_TYPE', message, 400)
     if file.size > limit: raise ContractAPIException('PAYLOAD_TOO_LARGE', 'File too large', 413)
     header = read_header(file)
+    try:
+        file.seek(0)
+    except Exception:
+        pass
     if image and not matches_image_signature(header, ext):
         raise ContractAPIException('INVALID_FILE_TYPE', message, 400)
     if not image and not matches_video_signature(header, ext):

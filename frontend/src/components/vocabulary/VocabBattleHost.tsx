@@ -53,6 +53,17 @@ export interface BattleWinner {
   pointsAwarded: number;
 }
 
+function conciseBattleOption(text: string): string {
+  const clean = (text ?? "").trim().replace(/\s+/g, " ");
+  if (!clean) return "";
+  const colonIdx = clean.indexOf(":");
+  if (colonIdx > 0) {
+    const head = clean.slice(0, colonIdx).trim();
+    if (head) return head;
+  }
+  return clean;
+}
+
 /**
  * Host screen. Scores shown here are the battle's own game score. Platform points appear on the podium only
  * when the FINISHED state lists them in `winners` with `pointsAwarded` above zero: nothing is claimed that the
@@ -158,8 +169,8 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
   const isLastQuestion = battleState.currentQuestionIndex + 1 >= battleState.totalQuestions;
 
   return (
-    <div className="relative rounded-3xl border border-border bg-surface text-fg p-6 md:p-8 shadow-2xl overflow-hidden min-h-[550px] flex flex-col justify-between">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+    <div className="relative rounded-3xl border border-border bg-surface text-fg p-4 md:p-6 shadow-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div className="flex min-w-0 items-center gap-3">
           <Badge variant="brand" className="text-xs px-2.5 py-1">{t("badge")}</Badge>
           <span className="truncate text-sm font-semibold text-fg-muted">{battleState.setTitle}</span>
@@ -221,7 +232,7 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
       )}
 
       {battleState.status === "QUESTION" && battleState.currentQuestion && (
-        <div className="py-6 space-y-6 flex-1 flex flex-col justify-between">
+        <div className="py-3 space-y-4 flex-1 flex flex-col justify-between">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Badge variant="neutral" className="text-sm">
               {t("question", { current: battleState.currentQuestionIndex + 1, total: battleState.totalQuestions })}
@@ -239,9 +250,9 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
             </div>
           </div>
 
-          <div className="text-center py-6 space-y-2">
+          <div className="text-center py-2 space-y-1">
             <div className="inline-flex items-center gap-3">
-              <h2 className="text-4xl md:text-5xl font-black text-fg">{battleState.currentQuestion.english}</h2>
+              <h2 className="text-3xl md:text-4xl font-black text-fg leading-tight">{battleState.currentQuestion.english}</h2>
               <button
                 type="button"
                 onClick={() => handlePlayAudio(battleState.currentQuestion?.english || "")}
@@ -249,25 +260,26 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
                 aria-label={t("listen")}
                 title={t("listen")}
               >
-                <Volume2 className="h-6 w-6" />
+                <Volume2 className="h-5 w-5" />
               </button>
             </div>
-            <p className="text-sm text-fg-muted">{t("prompt", { word: battleState.currentQuestion.english })}</p>
+            <p className="text-xs sm:text-sm text-fg-muted">{t("prompt", { word: battleState.currentQuestion.english })}</p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {battleState.currentQuestion.options.map((opt, idx) => {
               const col = BATTLE_ANSWER_STYLES[idx % BATTLE_ANSWER_STYLES.length];
+              const label = conciseBattleOption(opt);
               return (
-                <div key={idx} className={cn(col.bg, col.text, "p-5 rounded-2xl flex items-center gap-3 shadow-lg")}>
-                  <span className="text-2xl" aria-hidden="true">{col.shape}</span>
-                  <span className="text-xl font-bold">{opt}</span>
+                <div key={idx} title={opt} className={cn(col.bg, col.text, "px-4 py-3.5 rounded-2xl flex items-center gap-3 shadow-lg")}>
+                  <span className="shrink-0 text-xl" aria-hidden="true">{col.shape}</span>
+                  <span className="text-base md:text-lg font-bold leading-snug line-clamp-2 break-words">{label}</span>
                 </div>
               );
             })}
           </div>
 
-          <div className="flex justify-end pt-4">
+          <div className="flex justify-end pt-2">
             <Button type="button" onClick={handleNextStep} disabled={isAdvancing} className="font-bold">
               {t("host.showLeaderboard")}
               <ChevronRight className="ml-2 h-4 w-4" />

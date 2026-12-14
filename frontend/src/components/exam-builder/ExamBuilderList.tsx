@@ -423,7 +423,7 @@ export function ExamBuilderList() {
               </div>
               <p className="mt-2 text-xs text-fg-muted tabular-nums">
                 {e.skills.length} {tx(t, "sections", "sections")} · {e.questionCount}{" "}
-                {tx(t, "questions", "questions")}
+                {e.questionCount === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}
                 {e.durationMinutes != null && <span> · {e.durationMinutes} min</span>}
                 <span> · {e.price > 0 ? formatMoney(e.price) : tx(t, "free", "Free")}</span>
               </p>
@@ -582,7 +582,7 @@ export function ExamBuilderList() {
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-xs text-fg-muted tabular-nums">
                     {e.skills.length} {tx(t, "sections", "sections")} · {e.questionCount}{" "}
-                    {tx(t, "questions", "questions")}
+                    {e.questionCount === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}
                     {e.durationMinutes != null && <span> · {e.durationMinutes} min</span>}
                     <span> · {e.price > 0 ? formatMoney(e.price) : tx(t, "free", "Free")}</span>
                   </td>

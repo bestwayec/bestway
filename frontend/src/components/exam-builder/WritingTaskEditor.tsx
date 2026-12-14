@@ -17,7 +17,7 @@ import { ApiError } from "@/lib/api-client";
 import type { MockExamDetail, MockQuestionType } from "@/lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { StudentPreview } from "./StudentPreview";
-import { nextQuestionNumber, tx, type Selection } from "./types";
+import { formatMediaUploadError, nextQuestionNumber, tx, type Selection } from "./types";
 
 type TaskKind = "task1" | "task2" | "informalLetter" | "formalLetter" | "publication";
 
@@ -216,7 +216,14 @@ export function WritingTaskEditor({
       if (imageFile) {
         const form = new FormData();
         form.append("image", imageFile);
-        await setMedia.mutateAsync({ groupId: group.id, form });
+        try {
+          await setMedia.mutateAsync({ groupId: group.id, form });
+        } catch (e) {
+          const { message } = formatMediaUploadError(e, t, tc);
+          setErrors([message]);
+          toast.error(message);
+          return false;
+        }
       }
       toast.success(tc("saved"));
       setErrors([]);

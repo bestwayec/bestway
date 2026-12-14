@@ -500,3 +500,96 @@ def test_part2_media_uploads_enforce_magic_byte_signatures():
     )
     with pytest.raises(ContractAPIException):
         _extract_uploaded_images(bad_b64)
+
+
+def test_part2_multipart_group_media_upload_and_magic_byte_seek_preservation(pg_sec_tables, settings):
+    teacher = _make_user("teacher", "Media Author")
+    now = timezone.now()
+    exam = MockExam.objects.create(
+        id=str(uuid4()),
+        type="ielts_academic",
+        title="Media Upload Regression Exam",
+        is_published=False,
+        is_demo=False,
+        price=0,
+        is_free_for_approved=True,
+        created_by_id=teacher.id,
+        created_at=now,
+        updated_at=now,
+        profile="practice",
+        content_version=1,
+    )
+    sec = MockSection.objects.create(
+        id=str(uuid4()),
+        exam=exam,
+        skill="writing",
+        title="Writing",
+        sort_order=1,
+        duration_minutes=60,
+    )
+    group = MockQuestionGroup.objects.create(
+        id=str(uuid4()),
+        section=sec,
+        sort_order=1,
+        title="Task 1",
+        audio_play_limit=1,
+        created_at=now,
+    )
+    client = _auth(teacher)
+
+    valid_images = [
+        ("chart.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + b"PNG-BODY-BYTES" * 4, "image/png"),
+        ("photo.jpg", b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"JPEG-BODY-BYTES" * 4, "image/jpeg"),
+        ("diagram.webp", b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"WEBP-BODY-BYTES" * 4, "image/webp"),
+        ("anim.gif", b"GIF89a\x01\x00\x01\x00" + b"GIF-BODY-BYTES" * 4, "image/gif"),
+    ]
+    valid_audios = [
+        ("id3.mp3", b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"MP3-ID3-BODY" * 4, "audio/mpeg"),
+        ("raw.mp3", b"\xff\xfb\x90\x00" + b"MP3-RAW-SYNC-BODY" * 4, "audio/mpeg"),
+        ("clip.wav", b"RIFF\x24\x00\x00\x00WAVEfmt " + b"WAV-BODY-BYTES" * 4, "audio/wav"),
+        ("voice.ogg", b"OggS\x00\x02\x00\x00" + b"OGG-BODY-BYTES" * 4, "audio/ogg"),
+        ("rec.m4a", b"\x00\x00\x00\x18ftypM4A \x00\x00" + b"M4A-BODY-BYTES" * 4, "audio/mp4"),
+        ("track.mp4", b"\x00\x00\x00\x18ftypmp42\x00\x00" + b"MP4-BODY-BYTES" * 4, "video/mp4"),
+        ("note.webm", b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81" + b"WEBM-BODY-BYTES" * 4, "audio/webm"),
+    ]
+
+    with TemporaryDirectory() as tmp_dir, patch.dict("os.environ", {"STORAGE_DIR": tmp_dir}):
+        settings.MEDIA_ROOT = tmp_dir
+
+        # Multipart image uploads preserve exact leading magic bytes + body after seek(0)
+        for filename, payload, mime in valid_images:
+            upload = SimpleUploadedFile(filename, payload, content_type=mime)
+            resp = client.post(
+                f"/v1/mock/groups/{group.id}/media",
+                {"image": upload},
+                format="multipart",
+            )
+            assert resp.status_code == 201, f"{filename} failed: {resp.content}"
+            group.refresh_from_db()
+            stored = mock_media.resolve_key(group.image_key)
+            assert stored.read_bytes() == payload, f"Byte corruption / missing seek(0) for {filename}"
+
+        # Multipart audio uploads (all supported formats) preserve exact bytes after seek(0)
+        for filename, payload, mime in valid_audios:
+            upload = SimpleUploadedFile(filename, payload, content_type=mime)
+            resp = client.post(
+                f"/v1/mock/groups/{group.id}/media",
+                {"audio": upload},
+                format="multipart",
+            )
+            assert resp.status_code == 201, f"{filename} failed: {resp.content}"
+            group.refresh_from_db()
+            stored = mock_media.resolve_key(group.audio_key)
+            assert stored.read_bytes() == payload, f"Byte corruption / missing seek(0) for {filename}"
+
+        # content_media.save_upload also preserves full byte stream after read_header
+        png_payload = valid_images[0][1]
+        saved_key = content_media.save_upload(SimpleUploadedFile("g.png", png_payload, content_type="image/png"), "gallery")
+        assert content_media.storage_path(saved_key).read_bytes() == png_payload
+
+        # Missing file returns NO_FILE without hardcoded Uzbek message
+        empty_resp = client.post(f"/v1/mock/groups/{group.id}/media", {}, format="multipart")
+        assert empty_resp.status_code == 400
+        err = empty_resp.json()["error"]
+        assert err["code"] == "NO_FILE"
+        assert "Fayl yuklanmadi" not in err["message"]

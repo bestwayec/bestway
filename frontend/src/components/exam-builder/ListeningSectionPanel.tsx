@@ -184,7 +184,7 @@ export function ListeningSectionPanel({
         <h3 className="text-sm font-bold text-fg">
           {tx(t, "parts", "Parts")} ({parts.length})
           <span className="ml-2 font-normal text-fg-muted">
-            {questionCount} {tx(t, "questions", "questions")}
+            {questionCount} {questionCount === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}
           </span>
         </h3>
         <div className="ml-auto">

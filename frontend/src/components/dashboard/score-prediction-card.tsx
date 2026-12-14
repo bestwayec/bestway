@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   Compass,
   Flame,
   Pencil,
@@ -475,87 +476,100 @@ export function ScorePredictionCard({
 
         {/* Zaif Nuqtalar Xaritasi (Weak Points Map) */}
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-fg-muted flex items-center gap-1.5">
-              <Flame className="size-3.5 text-brand" />
-              {tp("weak_points_map")}
-            </h4>
-            {data.weakModules && data.weakModules.length > 0 && (
-              <span className="text-[11px] text-fg-muted">
-                {tp("weak_points_sub")}
-              </span>
-            )}
-          </div>
-
           {(() => {
-            const displayList = (data.weakModules ?? []).slice(0, 6);
-            if (displayList.length === 0) {
-              return (
-                <p className="rounded-xl border border-dashed border-border bg-bg-subtle/40 p-4 text-xs text-fg-muted" data-testid="weak-points-empty">
-                  {ti("weakPointsEmpty")}
-                </p>
-              );
-            }
+            const allModules = data.weakModules ?? [];
+            const actualWeak = allModules.filter(
+              (wm) => wm.errorRatePercent > 0 && wm.accuracyPercent < 80,
+            );
+            const displayList = actualWeak.slice(0, 6);
 
             return (
-              <div className="space-y-2.5">
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  {displayList.map((wm, idx) => {
-                    const isHigh = wm.severity === "high" || wm.errorRatePercent >= 50;
-                    const isMed = !isHigh && (wm.severity === "medium" || wm.errorRatePercent >= 30);
-                    return (
-                      <div
-                        key={`${wm.module}-${idx}`}
-                        className="rounded-xl border border-border/80 bg-surface/60 p-3.5 space-y-2 backdrop-blur-sm  transition hover:border-border-strong"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-bold text-fg">{wm.module}</p>
-                            <p className="text-[11px] text-fg-muted">
-                              {tp("accuracy")}: <strong className="text-brand">{Math.round(wm.accuracyPercent)}%</strong> ({wm.correctCount}/{wm.totalQuestions} {tp("correct")})
-                            </p>
-                          </div>
-                          <Badge
-                            variant={isHigh ? "danger" : isMed ? "warning" : "info"}
-                            className="shrink-0 text-[10px]"
-                          >
-                            {Math.round(wm.errorRatePercent)}% {tp("error_rate")}
-                          </Badge>
-                        </div>
-
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-hover">
-                          <div
-                            className={cn(
-                              "h-full rounded-full transition-all",
-                              isHigh ? "bg-danger" : isMed ? "bg-brand" : "bg-brand",
-                            )}
-                            style={{
-                              width: `${Math.min(100, Math.max(6, Math.round(wm.errorRatePercent)))}%`,
-                            }}
-                          />
-                        </div>
-
-                        {wm.recommendation && (
-                          <p className="text-[11px] text-fg-muted leading-relaxed flex items-start gap-1.5">
-                            <AlertTriangle className="size-3.5 shrink-0 text-brand mt-0.5" />
-                            <span>{wm.recommendation}</span>
-                          </p>
-                        )}
-
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => setActiveDrill({ module: wm.module, categoryId: resolveCategory(wm.module) })}
-                          className="w-full mt-2 h-8 rounded-lg bg-brand/15 hover:bg-brand-hover/25 text-brand-subtle-fg border border-brand/30 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all "
-                        >
-                          <Zap className="size-3.5 fill-brand text-brand" />
-                          <span>{ti("workOnMistakes")}</span>
-                        </Button>
-                      </div>
-                    );
-                  })}
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-fg-muted flex items-center gap-1.5">
+                    <Flame className="size-3.5 text-brand" />
+                    {tp("weak_points_map")}
+                  </h4>
+                  {displayList.length > 0 && (
+                    <span className="text-[11px] text-fg-muted">
+                      {tp("weak_points_sub")}
+                    </span>
+                  )}
                 </div>
-              </div>
+
+                {allModules.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-border bg-bg-subtle/40 p-4 text-xs text-fg-muted" data-testid="weak-points-empty">
+                    {ti("weakPointsEmpty")}
+                  </p>
+                ) : displayList.length === 0 ? (
+                  <div
+                    className="flex items-center gap-2.5 rounded-xl border border-success/30 bg-success/5 p-4 text-xs text-fg"
+                    data-testid="weak-points-strong"
+                  >
+                    <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden />
+                    <span>{ti("weakPointsAllStrong")}</span>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      {displayList.map((wm, idx) => {
+                        const isHigh = wm.severity === "high" || wm.errorRatePercent >= 50;
+                        const isMed = !isHigh && (wm.severity === "medium" || wm.errorRatePercent >= 30);
+                        return (
+                          <div
+                            key={`${wm.module}-${idx}`}
+                            className="rounded-xl border border-border/80 bg-surface/60 p-3.5 space-y-2 backdrop-blur-sm transition hover:border-border-strong"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-bold text-fg">{wm.module}</p>
+                                <p className="text-[11px] text-fg-muted">
+                                  {tp("accuracy")}: <strong className="text-brand">{Math.round(wm.accuracyPercent)}%</strong> ({wm.correctCount}/{wm.totalQuestions} {tp("correct")})
+                                </p>
+                              </div>
+                              <Badge
+                                variant={isHigh ? "danger" : isMed ? "warning" : "info"}
+                                className="shrink-0 text-[10px]"
+                              >
+                                {Math.round(wm.errorRatePercent)}% {tp("error_rate")}
+                              </Badge>
+                            </div>
+
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-hover">
+                              <div
+                                className={cn(
+                                  "h-full rounded-full transition-all",
+                                  isHigh ? "bg-danger" : isMed ? "bg-brand" : "bg-brand",
+                                )}
+                                style={{
+                                  width: `${Math.min(100, Math.max(6, Math.round(wm.errorRatePercent)))}%`,
+                                }}
+                              />
+                            </div>
+
+                            {wm.recommendation && (
+                              <p className="text-[11px] text-fg-muted leading-relaxed flex items-start gap-1.5">
+                                <AlertTriangle className="size-3.5 shrink-0 text-brand mt-0.5" />
+                                <span>{wm.recommendation}</span>
+                              </p>
+                            )}
+
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => setActiveDrill({ module: wm.module, categoryId: resolveCategory(wm.module) })}
+                              className="w-full mt-2 h-8 rounded-lg bg-brand/15 hover:bg-brand-hover/25 text-brand-subtle-fg border border-brand/30 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all"
+                            >
+                              <Zap className="size-3.5 fill-brand text-brand" />
+                              <span>{ti("workOnMistakes")}</span>
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
             );
           })()}
         </div>

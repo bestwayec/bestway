@@ -555,7 +555,7 @@ function PublishRelease({
               {detail.isPublished ? tx(t, "published", "Published") : tx(t, "draft", "Draft")}
             </Badge>
             <span className="text-sm text-fg-muted">
-              {detail.title} · {totalQ} {tx(t, "questions", "questions")}
+              {detail.title} · {totalQ} {totalQ === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}
             </span>
           </div>
 

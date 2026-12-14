@@ -235,7 +235,7 @@ function BankRow({
           <p className="truncate text-sm font-medium text-fg">{group.title || tx(t, "bankUntitled", "Untitled group")}</p>
           <p className="truncate text-xs text-fg-muted">
             {group.examTitle} · <span className="capitalize">{group.skill}</span>
-            {group.partNumber != null && ` · Part ${group.partNumber}`} · {group.questionCount} {tx(t, "questions", "questions")}
+            {group.partNumber != null && ` · Part ${group.partNumber}`} · {group.questionCount} {group.questionCount === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}
             {numbers.length > 0 && ` · Q${Math.min(...numbers)}–${Math.max(...numbers)}`}
           </p>
           <div className="mt-1 flex flex-wrap gap-1">

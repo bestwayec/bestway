@@ -17,7 +17,7 @@ import { ApiError } from "@/lib/api-client";
 import type { MockQuestionType, MockExamDetail } from "@/lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { StudentPreview } from "./StudentPreview";
-import { nextQuestionNumber, tx, type Selection } from "./types";
+import { formatMediaUploadError, nextQuestionNumber, tx, type Selection } from "./types";
 
 interface LocalQ {
   clientKey: string;
@@ -147,7 +147,14 @@ export function SpeakingTaskEditor({
       if (multilevel && partIndex === 1 && imageFile) {
         const form = new FormData();
         form.append("image", imageFile);
-        await setMedia.mutateAsync({ groupId: group.id, form });
+        try {
+          await setMedia.mutateAsync({ groupId: group.id, form });
+        } catch (e) {
+          const { message } = formatMediaUploadError(e, t, tc);
+          setErrors([message]);
+          toast.error(message);
+          return false;
+        }
         setImageFile(null);
       }
       const savedQuestions = questions.map((q, index) => ({ ...q, savedId: saved.questions[index].id }));

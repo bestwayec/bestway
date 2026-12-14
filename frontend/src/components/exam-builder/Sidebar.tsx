@@ -162,7 +162,7 @@ export function Sidebar({
             {tx(t, "outline", "Exam outline")}
           </p>
           <p className="mt-0.5 text-xs text-fg-muted">
-            {totalQuestions} {tx(t, "questions", "questions")} · {detail.sections.length}{" "}
+            {totalQuestions} {totalQuestions === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")} · {detail.sections.length}{" "}
             {tx(t, "sections", "sections")}
           </p>
         </div>
@@ -229,9 +229,9 @@ export function Sidebar({
                 : qCount === 0
                   ? `${unitCount} ${meta.units.toLowerCase()} · ${tx(t, "noQuestionsYet", "No questions yet")}`
                   : skill === "reading"
-                    ? `${unitCount} ${tx(t, "passages", "passages")} · ${qCount} ${tx(t, "questions", "questions")}`
-                    : skill === "listening" ? `${unitCount} ${meta.units.toLowerCase()} · ${qCount} ${tx(t, "questions", "questions")}`
-                    : `${qCount} ${tx(t, "questions", "questions")}`;
+                    ? `${unitCount} ${tx(t, "passages", "passages")} · ${qCount} ${qCount === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}`
+                    : skill === "listening" ? `${unitCount} ${meta.units.toLowerCase()} · ${qCount} ${qCount === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}`
+                    : `${qCount} ${qCount === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}`;
             return (
               <div key={skill} className="pt-1">
                 <div className="flex items-start gap-0.5">
@@ -330,7 +330,7 @@ export function Sidebar({
                                       <span className="min-w-0 flex-1">
                                         <span className="block truncate">{taskLabel}</span>
                                         <span className="block truncate text-[10px] font-normal text-fg-subtle">
-                                          {g.questions.length} {tx(t, "questions", "questions")}
+                                          {g.questions.length} {g.questions.length === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}
                                         </span>
                                       </span>
                                     </OutlineButton>

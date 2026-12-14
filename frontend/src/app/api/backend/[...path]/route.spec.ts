@@ -132,4 +132,84 @@ describe("backend proxy streaming & bounded buffering", () => {
     expect(attempts).toBe(2);
     expect(res.cookies.get(COOKIE.access)?.value).toBe("new-token");
   });
+
+  it("preserves content-length and multipart boundary while stripping transfer-encoding on streamed uploads", async () => {
+    const payload = new TextEncoder().encode(
+      "--my-boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"chart.png\"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n--my-boundary--\r\n",
+    );
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("content-type")).toBe("multipart/form-data; boundary=my-boundary");
+      expect(headers.get("content-length")).toBe(String(payload.byteLength));
+      expect(headers.get("transfer-encoding")).toBeNull();
+      expect(init?.body).toBeInstanceOf(ReadableStream);
+      expect((init as RequestInit & { duplex?: string })?.duplex).toBe("half");
+      return new Response(JSON.stringify({ success: true, data: { id: "g1" } }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const req = new NextRequest("http://localhost:3000/api/backend/v1/mock/groups/g1/media", {
+      method: "POST",
+      headers: {
+        "content-type": "multipart/form-data; boundary=my-boundary",
+        "content-length": String(payload.byteLength),
+        "transfer-encoding": "chunked",
+        cookie: `${COOKIE.access}=valid-access`,
+      },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(payload);
+          controller.close();
+        },
+      }),
+      duplex: "half",
+    } as ConstructorParameters<typeof NextRequest>[1]);
+
+    const res = await POST(req, { params: Promise.resolve({ path: ["v1", "mock", "groups", "g1", "media"] }) });
+    expect(res.status).toBe(201);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("proactively refreshes an expired JWT access cookie before streaming multipart upload", async () => {
+    const expiredPayload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 })).toString("base64url");
+    const expiredJwt = `eyJhbGciOiJIUzI1NiJ9.${expiredPayload}.sig`;
+
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith("/auth/refresh")) {
+        return new Response(
+          JSON.stringify({ success: true, data: { accessToken: "refreshed-access", refreshToken: "refreshed-rt" } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBe("Bearer refreshed-access");
+      expect(headers.get("content-length")).toBe("5");
+      return new Response(JSON.stringify({ success: true }), { status: 201 });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const req = new NextRequest("http://localhost:3000/api/backend/v1/mock/groups/g1/media", {
+      method: "POST",
+      headers: {
+        "content-type": "multipart/form-data; boundary=abc",
+        "content-length": "5",
+        cookie: `${COOKIE.access}=${expiredJwt}; ${COOKIE.refresh}=valid-rt`,
+      },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2, 3, 4, 5]));
+          controller.close();
+        },
+      }),
+      duplex: "half",
+    } as ConstructorParameters<typeof NextRequest>[1]);
+
+    const res = await POST(req, { params: Promise.resolve({ path: ["v1", "mock", "groups", "g1", "media"] }) });
+    expect(res.status).toBe(201);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(res.cookies.get(COOKIE.access)?.value).toBe("refreshed-access");
+  });
 });

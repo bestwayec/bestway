@@ -48,6 +48,17 @@ interface AnswerResult {
 
 const PIN_LENGTH = 6; // the server issues 6-digit PINs (vocab_battle.create_battle)
 
+function conciseBattleOption(text: string): string {
+  const clean = (text ?? "").trim().replace(/\s+/g, " ");
+  if (!clean) return "";
+  const colonIdx = clean.indexOf(":");
+  if (colonIdx > 0) {
+    const head = clean.slice(0, colonIdx).trim();
+    if (head) return head;
+  }
+  return clean;
+}
+
 /** Student screen. "Points" here are this game's score, not platform points. */
 export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlayerProps) {
   const t = useTranslations("vocabBattle");
@@ -191,8 +202,8 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
   const myPlace = state?.myState ? state.winners?.find((w) => w.studentId === state.myState?.id) : undefined;
 
   return (
-    <div className="rounded-3xl border border-border bg-surface p-6 text-fg shadow-2xl max-w-lg mx-auto min-h-[500px] flex flex-col justify-between">
-      <div className="flex items-center justify-between gap-3 border-b border-border pb-4">
+    <div className="rounded-3xl border border-border bg-surface p-4 sm:p-5 text-fg shadow-2xl w-full max-w-3xl mx-auto max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col justify-between">
+      <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
         <div className="min-w-0">
           <span className="text-sm text-fg-muted">{t("player.player")}</span>
           <p className="truncate text-sm font-bold text-fg">{state?.myState?.name || t("player.you")}</p>
@@ -221,30 +232,30 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
       )}
 
       {state?.status === "QUESTION" && state.currentQuestion && (
-        <div className="py-4 space-y-6 flex-1 flex flex-col justify-between">
-          <div className="text-center space-y-2">
-            <span className="text-sm text-fg-muted">
+        <div className="py-3 space-y-4 flex-1 flex flex-col justify-between">
+          <div className="text-center space-y-1">
+            <span className="text-xs sm:text-sm font-medium text-fg-muted">
               {t("question", { current: state.currentQuestionIndex + 1, total: state.totalQuestions })}
             </span>
-            <h2 className="text-3xl font-black text-fg">{state.currentQuestion.english}</h2>
-            <p className="text-sm text-fg-muted">{t("prompt", { word: state.currentQuestion.english })}</p>
+            <h2 className="text-2xl sm:text-3xl font-black text-fg leading-tight">{state.currentQuestion.english}</h2>
+            <p className="text-xs sm:text-sm text-fg-muted">{t("prompt", { word: state.currentQuestion.english })}</p>
           </div>
 
           {selectedAnswerIndex !== null ? (
-            <div className="p-6 rounded-2xl bg-bg-subtle border border-border text-center space-y-3 my-auto" aria-live="polite">
+            <div className="p-5 rounded-2xl bg-bg-subtle border border-border text-center space-y-2.5 my-auto" aria-live="polite">
               {answerResult ? (
                 answerResult.isCorrect ? (
                   <>
-                    <CheckCircle2 className="h-14 w-14 text-success mx-auto" aria-hidden="true" />
-                    <h3 className="text-2xl font-black text-success">{t("player.correct")}</h3>
+                    <CheckCircle2 className="h-12 w-12 text-success mx-auto" aria-hidden="true" />
+                    <h3 className="text-xl sm:text-2xl font-black text-success">{t("player.correct")}</h3>
                     {answerResult.pointsGained > 0 && (
                       <p className="text-sm font-semibold text-fg">{t("player.gained", { points: answerResult.pointsGained })}</p>
                     )}
                   </>
                 ) : (
                   <>
-                    <XCircle className="h-14 w-14 text-danger mx-auto" aria-hidden="true" />
-                    <h3 className="text-2xl font-black text-danger">{t("player.wrong")}</h3>
+                    <XCircle className="h-12 w-12 text-danger mx-auto" aria-hidden="true" />
+                    <h3 className="text-xl sm:text-2xl font-black text-danger">{t("player.wrong")}</h3>
                     <p className="text-sm text-fg-muted">{t("player.nextLuck")}</p>
                   </>
                 )
@@ -256,25 +267,27 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
               {state.currentQuestion.options.map((opt, idx) => {
                 const shape = BATTLE_ANSWER_STYLES[idx % BATTLE_ANSWER_STYLES.length];
+                const label = conciseBattleOption(opt);
                 return (
                   <button
                     key={idx}
                     type="button"
+                    title={opt}
                     onClick={() => handleChooseOption(idx)}
-                    className={cn(shape.bg, shape.text, "min-h-[56px] p-5 rounded-2xl flex items-center justify-between gap-3 font-bold text-lg shadow-lg hover:brightness-110 active:scale-95 transition-all text-left")}
+                    className={cn(shape.bg, shape.text, "min-h-[54px] px-4 py-3 rounded-2xl flex items-center justify-between gap-2.5 font-bold text-sm sm:text-base leading-snug shadow-lg hover:brightness-110 active:scale-95 transition-all text-left")}
                   >
-                    <span>{opt}</span>
-                    <span className="text-xl" aria-hidden="true">{shape.shape}</span>
+                    <span className="line-clamp-2 break-words">{label}</span>
+                    <span className="shrink-0 text-lg" aria-hidden="true">{shape.shape}</span>
                   </button>
                 );
               })}
             </div>
           )}
 
-          <div className="text-center text-sm text-fg-muted">{t("player.teacherAdvances")}</div>
+          <div className="text-center text-xs sm:text-sm text-fg-muted">{t("player.teacherAdvances")}</div>
         </div>
       )}
 

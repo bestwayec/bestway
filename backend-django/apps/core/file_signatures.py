@@ -65,12 +65,16 @@ def matches_audio_signature(header: bytes, extension: str | None = None) -> bool
     is_wav = len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE"
     is_ogg = len(header) >= 4 and header[:4] == b"OggS"
     is_ebml = len(header) >= 4 and header[:4] == b"\x1a\x45\xdf\xa3"
-    is_ftyp = len(header) >= 8 and header[4:8] == b"ftyp"
+    is_isobmff = len(header) >= 8 and header[4:8] in _ISOBMFF_BOXES
     is_id3 = len(header) >= 3 and header[:3] == b"ID3"
     is_adif = len(header) >= 4 and header[:4] == b"ADIF"
-    is_mpeg_or_adts = header[0] == 0xFF and (header[1] & 0xE0) == 0xE0
+    stripped = header.lstrip(b"\x00")
+    is_mpeg_or_adts = (
+        (header[0] == 0xFF and (header[1] & 0xE0) == 0xE0)
+        or (len(stripped) >= 2 and stripped[0] == 0xFF and (stripped[1] & 0xE0) == 0xE0)
+    )
 
-    if not (is_wav or is_ogg or is_ebml or is_ftyp or is_id3 or is_adif or is_mpeg_or_adts):
+    if not (is_wav or is_ogg or is_ebml or is_isobmff or is_id3 or is_adif or is_mpeg_or_adts):
         return False
     if extension and extension.lower() not in (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".webm", ".mp4"):
         return False

@@ -64,7 +64,7 @@ vi.mock("@/lib/pronunciation/engine", () => ({
   }),
 }));
 
-import { VocabRunnerGame } from "./VocabRunnerGame";
+import { VocabRunnerGame, conciseRunnerLabel } from "./VocabRunnerGame";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -168,6 +168,15 @@ describe("Milestone 5: Subway Vocab Runner engine invariants", () => {
     expect(nextDifficultySpeed(0, "relaxed")).toBeLessThan(nextDifficultySpeed(0, "standard"));
     expect(nextDifficultySpeed(0, "standard")).toBeLessThan(nextDifficultySpeed(0, "turbo"));
     expect(nextDifficultySpeed(10, "standard")).toBeGreaterThan(nextDifficultySpeed(0, "standard"));
+  });
+
+  it("trims long dictionary explanations to concise scannable gate labels", () => {
+    expect(
+      conciseRunnerLabel("buzib ko'rsatmoq: to describe something in a way that is not accurate"),
+    ).toBe("buzib ko'rsatmoq");
+    const trimmed = conciseRunnerLabel("juda uzun tushuntirish bilan berilgan murakkab tarjima matni", 32);
+    expect(trimmed.length).toBeLessThanOrEqual(32);
+    expect(trimmed.endsWith("…")).toBe(true);
   });
 });
 

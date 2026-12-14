@@ -27,6 +27,7 @@ const STRIPPED_REQUEST_HEADERS = new Set([
   "host",
   "connection",
   "content-length",
+  "transfer-encoding",
   "accept-encoding",
   "cookie",
 ]);
@@ -122,10 +123,36 @@ function buildTargetUrl(path: string[], search: string): string {
   return `${API_URL}/${suffix}${search}`;
 }
 
-function forwardHeaders(req: NextRequest, accessToken?: string): Headers {
+function isJwtExpiringSoon(token: string | undefined, skewSec = 10): boolean {
+  if (!token) return true;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as { exp?: unknown };
+    if (typeof payload.exp !== "number") return false;
+    return payload.exp <= Math.floor(Date.now() / 1000) + skewSec;
+  } catch {
+    return false;
+  }
+}
+
+function forwardHeaders(
+  req: NextRequest,
+  accessToken?: string,
+  options?: { preserveContentLength?: boolean },
+): Headers {
   const headers = new Headers();
+  const hasContentEncoding = req.headers.has("content-encoding");
   req.headers.forEach((value, key) => {
-    if (!STRIPPED_REQUEST_HEADERS.has(key.toLowerCase())) headers.set(key, value);
+    const lower = key.toLowerCase();
+    if (lower === "content-length" && options?.preserveContentLength) {
+      const trimmed = value.trim();
+      if (/^\d+$/.test(trimmed) && !hasContentEncoding) {
+        headers.set("content-length", trimmed);
+      }
+      return;
+    }
+    if (!STRIPPED_REQUEST_HEADERS.has(lower)) headers.set(key, value);
   });
   if (accessToken) headers.set("authorization", `Bearer ${accessToken}`);
   return applyClientIp(headers, req.headers);
@@ -212,8 +239,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   let effectiveAccessToken = accessToken;
 
   // Streamed uploads cannot be replayed after a 401, so refresh proactively if the
-  // short-lived access cookie already expired while the refresh cookie is present.
-  if (!prepared.replayable && !effectiveAccessToken && refreshToken) {
+  // short-lived access cookie is missing or about to expire while the refresh cookie is present.
+  if (!prepared.replayable && isJwtExpiringSoon(effectiveAccessToken) && refreshToken) {
     const preRefresh = await refreshSession(refreshToken);
     if (preRefresh === "pending") {
       return NextResponse.json(
@@ -236,12 +263,12 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   const send = (token?: string) =>
     fetch(target, {
       method: req.method,
-      headers: forwardHeaders(req, token),
+      headers: forwardHeaders(req, token, { preserveContentLength: !prepared.replayable }),
       body: prepared.body as BodyInit | undefined,
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      ...(prepared.body !== undefined ? { duplex: "half" as const } : {}),
+      ...(!prepared.replayable && prepared.body !== undefined ? { duplex: "half" as const } : {}),
     } as RequestInit & { duplex?: "half"; signal?: AbortSignal });
 
   let upstream: Response;
