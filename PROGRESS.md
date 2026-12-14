@@ -7,7 +7,24 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
-### 71-BLOK: Wave 2 — Phase 2: In-App Messenger for Groups & Teacher-Student Communication (branch `feat/in-app-messenger`)
+### 72-BLOK: Wave 2 — Phase 3: Global Command Palette, Mobile Responsive Polish & Skeleton/Optimistic UX (branch `feat/ux-polish-command-palette`)
+- **Global Command Palette (`Ctrl+K` / `Cmd+K`) (`src/lib/command-palette.ts`, `src/components/app/command-palette.tsx`, `src/components/app/app-topbar.tsx`, `src/components/app/app-layout-shell.tsx`)**:
+  - Qo'shimcha og'ir kutubxonasiz, to'liq klaviatura boshqaruviga (`Ctrl+K`/`Cmd+K`, `ArrowUp`/`ArrowDown`/`Enter`/`Esc`) va ARIA `dialog`/`combobox`/`listbox` atributlariga ega tezkor buyruqlar oynasi yaratildi hamda topbarga ixcham qidiruv tugmasi qo'shildi.
+  - Rolga mos lahzalik sahifa va tezkor amallar (`Dashboard`, `Exams`, `Exam Builder`, `Create New Exam`, `Vocabulary`, `Subway Vocab Runner`, `Messages`, `Groups`, `Teacher Workspace`, `Results`, `Leaderboard`) hamda 60 soniyalik kesh bilan yengil endpointlar (`Groups`, `Vocabulary Sets`, `Mock Exams`, `Chat Threads`) bo'yicha lahzalik qidiruv qo'shildi.
+  - Faol imtihon urinishi (exam attempt) vaqtida tasodifiy chalg'ishning oldini olish uchun `AppLayoutShell` da imtihon fullscreen rejimidan tashqarida ulandi.
+- **Mobile Responsive Polish (360px – 430px Viewports)**:
+  - **In-App Messenger (`MessengerView.tsx`)**: mobil bir panelli almashish, pastda qotirilgan (`sticky bottom-0`) yozish paneli, barmoqqa qulay (`44px`) ovozli xabar va ulashish tugmalari hamda `min-w-0` cheklovlari qo'shildi.
+  - **Subway Vocab Runner (`VocabRunnerGame.tsx`)**: portret mobil ekranlarda kesilmaydigan start oynasi va savol kartasi, shuningdek kanvas ostida 3 yo'lakka to'g'ridan-to'g'ri bosiladigan (`min-h-[52px]`, faol yo'lak ajratmasi bilan) teginish tugmalari qo'shildi.
+  - **Live Vocab Battle (`VocabBattlePlayer.tsx`, `VocabBattleHost.tsx`)**: mobil ekranlarda gorizontal skroll va matn kesilishisiz sig'adigan ixcham 2x2 javob panjarasi (`grid-cols-2`, `line-clamp-2 break-words`) joriy etildi.
+  - **Profile / Results & Vocabulary Group Report (`results-progress-card.tsx`, `profile-view.tsx`, `VocabularyGroupReport.tsx`)**: barcha natija jadvallari `overflow-x-auto` bilan o'raldi, KPI kartalari (`grid-cols-2 sm:grid-cols-3 lg:grid-cols-6`) va tablar 360px ekranlarda toshib ketmaydigan qilindi.
+- **Skeleton Loaders & Optimistic Chat UI (`VocabularyCatalogView.tsx`, `ExamBuilderList.tsx`, `profile-view.tsx`, `VocabularyGroupReport.tsx`, `MessengerView.tsx`, `MessageBubble.tsx`, `chat-types.ts`)**:
+  - Oddiy spinner / `"Loading..."` o'rniga `/messages` (suhbatlar ro'yxati va xabar pufakchalari), `/vocabulary` (katalog panjarasi va guruh hisoboti), `/profile` (ball kartalari va urinishlar) hamda `/exam-builder` (mobil kartalar va desktop qatorlar) uchun semantik `<Skeleton />` yuklanish shablonlari qo'shildi.
+  - `MessengerView.tsx` da matnli xabarlar uchun **Optimistic UI** qo'shildi: xabar darhol `"Sending…"` holati bilan paydo bo'ladi, server javobi bilan dublikatsiz uyg'unlashadi (`reconcileOptimisticMessage`), xatolikda esa bir bosishda **Retry** yoki toza **Dismiss** (rollback) imkonini beradi.
+- **i18n, Dizayn Tokenlari va Testlar (`en.json`, `uz.json`, `command-palette.spec.ts`, `chat-messenger.spec.ts`, `design-system.spec.ts`, `no-hardcoded-ui-text.spec.ts`)**:
+  - `commandPalette` va `chat` yangi kalitlari `en.json` va `uz.json` ga to'liq qo'shildi; `command-palette.tsx` va `app-topbar.tsx` dizayn-tizim va hardcode-siz i18n testlariga qo'shildi.
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**178/178** test files, **1,219/1,219** tests passed).
+
+### 71-BLOK: Wave 2 — Phase 2: In-App Messenger for Groups & Teacher-Student Communication (merged via PR #248)
 - **Backend Models & Additive Pure Django Migration (`apps/core/models.py`, `migrations/0038_in_app_messenger.py`, `test_migration_graph.py`)**:
   - `ChatThread` (`group` | `direct`, 1:1 `Group` bilan avtomatik bog'lanish va deterministik `direct_key`), `ChatParticipant` (`last_read_at`, `muted`, `unique_chat_participant`) va `ChatMessage` (`text` | `voice` | `result_card` | `assignment_card` | `system`, `audio_key`/`audio_url`/`audio_duration_sec`, `metadata`, `edited_at`, `deleted_at`) faqat qo'shimcha (additive, zero destructive SQL) migratsiya bilan qo'shildi.
 - **Backend REST API, RBAC, Voice Notes & Telegram Forward (`chat_service.py`, `chat_views.py`, `urls.py`)**:
@@ -77,16 +94,15 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
   - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npx vitest run --maxWorkers=2` (**174/174** test files, **1,171/1,171** tests passed).
 
 ## Jarayonda
-- `feat/in-app-messenger` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
+- `feat/ux-polish-command-palette` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
 
 ## Keyingi qadamlar
-- Wave 2 — Phase 2 (`In-App Messenger`) PR barcha CI tekshiruvlaridan o'tgach `main` ga birlashtirish va lokal `main` ni sinxronlash.
+- Wave 2 — Phase 3 (`feat/ux-polish-command-palette`) PR barcha CI tekshiruvlaridan o'tgach `main` ga birlashtirish va lokal `main` ni sinxronlash.
 - Wave 2 ning keyingi bosqichlariga o'tish.
 
 ## Muhim qarorlar
-- Ovozli xabarlar `private/chat_voice/` papkasida saqlanib, `GET /v1/chat/messages/<id>/audio` orqali qat'iy ishtirokchi RBAC va HTTP Range oqimi bilan uzatiladi (ommaviy `/media/` orqali hech qachon ochilmaydi).
-- Yengil arxitektura (4 GB RAM / Contabo VPS): qo'shimcha og'ir broker/WebSocket servislarisiz tab ko'rinishiga bog'liq (`document.visibilityState === "visible"`) 20 soniyalik unread polling va 8 soniyalik inkremental (`?after=`) xabar pollingi qo'llandi.
-- Telegramga yo'naltirish `telegram_outbox` orqali `chat_forward:<message_id>:<chat_id>` deterministik kaliti bilan to'liq idempotent va `html.escape` orqali xavfsiz qilindi.
+- Global Command Palette tashqi og'ir kutubxonalarsiz (~300 qator toza React + pure helper) yozildi va ochilgandagina yengil endpointlarni 60 soniyalik kesh bilan yuklaydi (bundle va 4GB RAM uchun minimal yuklama).
+- Optimistic chat xabarlari `optimistic-` prefiksi bilan ajratiladi, shuning uchun inkremental polling (`?after=`) hech qachon vaqtinchalik ID ni serverga yubormaydi va server javobi kelganda dublikatsiz almashtiriladi.
 
 ### 67-BLOK: Phase 4 — Set-Based Subway Vocab Runner, Group Assignments & Exam Vocabulary (merged via PR #244)
 - **Backend Models & Additive Pure Django Migration (`apps/core/models.py`, `migrations/0037_vocab_runner_groups_and_exam_tracks.py`, `test_migration_graph.py`)**:

@@ -133,24 +133,26 @@ function PointsChart({
       </div>
       <details className="text-sm">
         <summary className="cursor-pointer text-fg-muted hover:text-fg">{t("showTable")}</summary>
-        <table className="mt-2 w-full text-left text-sm">
-          <thead>
-            <tr className="border-b border-border text-xs text-fg-muted">
-              <th className="py-1.5 pr-2 font-medium">{t("colDate")}</th>
-              <th className="py-1.5 pr-2 font-medium">{t("colExam")}</th>
-              <th className="py-1.5 text-right font-medium">{t("colResult")}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/60">
-            {points.map((p) => (
-              <tr key={p.id}>
-                <td className="py-1.5 pr-2 whitespace-nowrap text-fg-muted">{date(p.at)}</td>
-                <td className="py-1.5 pr-2 text-fg">{p.examTitle}</td>
-                <td className="py-1.5 text-right whitespace-nowrap tabular-nums text-fg">{p.text}</td>
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full min-w-[320px] text-left text-sm">
+            <thead>
+              <tr className="border-b border-border text-xs text-fg-muted">
+                <th className="py-1.5 pr-2 font-medium">{t("colDate")}</th>
+                <th className="py-1.5 pr-2 font-medium">{t("colExam")}</th>
+                <th className="py-1.5 text-right font-medium">{t("colResult")}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {points.map((p) => (
+                <tr key={p.id}>
+                  <td className="py-1.5 pr-2 whitespace-nowrap text-fg-muted">{date(p.at)}</td>
+                  <td className="py-1.5 pr-2 text-fg">{p.examTitle}</td>
+                  <td className="py-1.5 text-right whitespace-nowrap tabular-nums text-fg">{p.text}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </details>
     </section>
   );

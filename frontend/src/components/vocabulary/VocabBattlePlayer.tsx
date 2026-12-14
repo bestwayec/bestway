@@ -151,7 +151,7 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
 
   if (!hasJoined) {
     return (
-      <div className="rounded-3xl border border-border bg-surface p-8 text-fg shadow-2xl max-w-md mx-auto space-y-6">
+      <div className="rounded-3xl border border-border bg-surface p-5 sm:p-8 text-fg shadow-2xl w-full max-w-md mx-auto space-y-6">
         <div className="flex items-center justify-between border-b border-border pb-4">
           <div className="flex items-center gap-2">
             <Gamepad2 className="h-5 w-5 text-brand" aria-hidden="true" />
@@ -267,7 +267,7 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+            <div className="grid grid-cols-2 gap-2 sm:gap-3" data-testid="battle-answer-grid">
               {state.currentQuestion.options.map((opt, idx) => {
                 const shape = BATTLE_ANSWER_STYLES[idx % BATTLE_ANSWER_STYLES.length];
                 const label = conciseBattleOption(opt);
@@ -277,10 +277,10 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
                     type="button"
                     title={opt}
                     onClick={() => handleChooseOption(idx)}
-                    className={cn(shape.bg, shape.text, "min-h-[54px] px-4 py-3 rounded-2xl flex items-center justify-between gap-2.5 font-bold text-sm sm:text-base leading-snug shadow-lg hover:brightness-110 active:scale-95 transition-all text-left")}
+                    className={cn(shape.bg, shape.text, "min-h-[60px] min-w-0 px-2.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl flex items-center justify-between gap-1.5 sm:gap-2.5 font-bold text-xs sm:text-base leading-snug shadow-lg hover:brightness-110 active:scale-95 transition-all text-left")}
                   >
-                    <span className="line-clamp-2 break-words">{label}</span>
-                    <span className="shrink-0 text-lg" aria-hidden="true">{shape.shape}</span>
+                    <span className="min-w-0 flex-1 line-clamp-2 break-words">{label}</span>
+                    <span className="shrink-0 text-base sm:text-lg" aria-hidden="true">{shape.shape}</span>
                   </button>
                 );
               })}

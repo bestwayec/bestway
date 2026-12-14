@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  createOptimisticTextMessage,
   filterChatThreads,
   formatUnreadBadge,
   formatVoiceDuration,
+  isOptimisticMessageId,
+  markOptimisticMessageFailed,
   MAX_VOICE_BYTES,
   mergeUniqueMessages,
+  reconcileOptimisticMessage,
+  removeOptimisticMessage,
   resolveChatAudioSrc,
   resolveSafeCardHref,
   validateVoiceBlobSize,
@@ -160,5 +165,44 @@ describe("chat-messenger helpers", () => {
         .sections.find((s) => s.id === "learning")
         ?.items.some((i) => i.href === "/messages"),
     ).toBe(true);
+  });
+
+  it("handles optimistic text message send, server reconciliation, failure marking, and rollback", () => {
+    const tempId = "optimistic-1700000000-abc";
+    const optimistic = createOptimisticTextMessage({
+      tempId,
+      threadId: "t-group-1",
+      senderId: "u-1",
+      senderName: "Teacher Ali",
+      senderRole: "teacher",
+      body: "Great job today!",
+      createdAt: "2026-12-14T10:05:00Z",
+    });
+
+    expect(isOptimisticMessageId(optimistic.id)).toBe(true);
+    expect(optimistic.deliveryStatus).toBe("sending");
+    expect(optimistic.isOwn).toBe(true);
+
+    const serverMsg: ChatMessage = {
+      ...optimistic,
+      id: "msg-server-42",
+      deliveryStatus: undefined,
+    };
+
+    // Reconcile replaces optimistic placeholder with server-confirmed message
+    const reconciled = reconcileOptimisticMessage([optimistic], tempId, serverMsg);
+    expect(reconciled).toHaveLength(1);
+    expect(reconciled[0].id).toBe("msg-server-42");
+    expect(reconciled[0].deliveryStatus).toBeUndefined();
+
+    // Deduplicates cleanly if background polling already appended serverMsg before reconcile ran
+    const deduped = reconcileOptimisticMessage([optimistic, serverMsg], tempId, serverMsg);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].id).toBe("msg-server-42");
+
+    // Marks failed on error and rolls back cleanly on dismiss
+    const failed = markOptimisticMessageFailed([optimistic], tempId);
+    expect(failed[0].deliveryStatus).toBe("failed");
+    expect(removeOptimisticMessage(failed, tempId)).toEqual([]);
   });
 });

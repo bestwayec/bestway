@@ -16,16 +16,23 @@ import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { notifyChatUnreadRefresh } from "@/hooks/use-chat-unread";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/api-client";
 import {
+  createOptimisticTextMessage,
   filterChatThreads,
   formatMessageTimestamp,
   formatUnreadBadge,
+  isOptimisticMessageId,
+  markOptimisticMessageFailed,
   MAX_CHAT_MESSAGE_LENGTH,
   mergeUniqueMessages,
+  OPTIMISTIC_MESSAGE_PREFIX,
+  reconcileOptimisticMessage,
+  removeOptimisticMessage,
   type ChatMessage,
   type ChatMessagesPage,
   type ChatShareableAssignment,
@@ -78,7 +85,8 @@ export function MessengerView() {
   }, [activeThreadId]);
 
   React.useEffect(() => {
-    latestMessageIdRef.current = messages.length > 0 ? messages[messages.length - 1].id : null;
+    const confirmed = [...messages].reverse().find((m) => !isOptimisticMessageId(m.id));
+    latestMessageIdRef.current = confirmed ? confirmed.id : null;
   }, [messages]);
 
   const activeThread = React.useMemo(
@@ -248,9 +256,8 @@ export function MessengerView() {
     }
   };
 
-  const appendSentMessage = React.useCallback(
+  const updateThreadPreview = React.useCallback(
     (msg: ChatMessage) => {
-      setMessages((prev) => mergeUniqueMessages(prev, [msg], "append"));
       setThreads((prev) => {
         const updated = prev.map((item) =>
           item.id === msg.threadId
@@ -277,29 +284,84 @@ export function MessengerView() {
           (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt),
         );
       });
+    },
+    [t],
+  );
+
+  const appendSentMessage = React.useCallback(
+    (msg: ChatMessage) => {
+      setMessages((prev) => mergeUniqueMessages(prev, [msg], "append"));
+      updateThreadPreview(msg);
       scrollToBottom("smooth");
       notifyChatUnreadRefresh();
     },
-    [scrollToBottom, t],
+    [scrollToBottom, updateThreadPreview],
+  );
+
+  const sendTextOptimistically = React.useCallback(
+    async (threadId: string, text: string, retryTempId?: string) => {
+      const tempId =
+        retryTempId ??
+        `${OPTIMISTIC_MESSAGE_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+      const optimistic = createOptimisticTextMessage({
+        tempId,
+        threadId,
+        senderId: me?.user?.id ?? "me",
+        senderName: me?.user?.name ?? "",
+        senderRole: me?.user?.role ?? "student",
+        body: text,
+      });
+
+      if (retryTempId) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === retryTempId ? { ...m, deliveryStatus: "sending" } : m)),
+        );
+      } else {
+        setMessages((prev) => [...prev, optimistic]);
+        scrollToBottom("smooth");
+      }
+
+      try {
+        const sent = await api.post<ChatMessage>(
+          `/chat/threads/${encodeURIComponent(threadId)}/messages`,
+          { kind: "text", body: text },
+        );
+        if (activeThreadIdRef.current === threadId) {
+          setMessages((prev) => reconcileOptimisticMessage(prev, tempId, sent));
+        }
+        updateThreadPreview(sent);
+        notifyChatUnreadRefresh();
+      } catch {
+        if (activeThreadIdRef.current === threadId) {
+          setMessages((prev) => markOptimisticMessageFailed(prev, tempId));
+        }
+        toast.error(t("sendFailed"));
+      }
+    },
+    [me?.user?.id, me?.user?.name, me?.user?.role, scrollToBottom, t, updateThreadPreview],
   );
 
   const handleSendText = async () => {
     if (!activeThreadId || sending) return;
     const text = draft.trim();
     if (!text) return;
+    setDraft("");
     setSending(true);
     try {
-      const sent = await api.post<ChatMessage>(
-        `/chat/threads/${encodeURIComponent(activeThreadId)}/messages`,
-        { kind: "text", body: text },
-      );
-      setDraft("");
-      appendSentMessage(sent);
-    } catch {
-      toast.error(t("sendFailed"));
+      await sendTextOptimistically(activeThreadId, text);
     } finally {
       setSending(false);
     }
+  };
+
+  const handleRetryMessage = (failedMsg: ChatMessage) => {
+    if (!activeThreadId || !failedMsg.body.trim()) return;
+    void sendTextOptimistically(activeThreadId, failedMsg.body.trim(), failedMsg.id);
+  };
+
+  const handleDismissFailedMessage = (tempId: string) => {
+    setMessages((prev) => removeOptimisticMessage(prev, tempId));
   };
 
   const handleSendVoice = async (blob: Blob, durationSec: number, ext: string) => {
@@ -397,13 +459,13 @@ export function MessengerView() {
   );
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-10.5rem)] max-w-6xl flex-col lg:h-[calc(100dvh-7rem)]">
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-card border border-border bg-surface lg:grid-cols-[320px_minmax(0,1fr)]">
+    <div className="mx-auto flex h-[calc(100dvh-10.5rem)] w-full max-w-6xl min-w-0 flex-col lg:h-[calc(100dvh-7rem)]">
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 overflow-hidden rounded-card border border-border bg-surface lg:grid-cols-[320px_minmax(0,1fr)]">
         {/* LEFT PANE: Thread List */}
         <section
           aria-label={t("threadsHeading")}
           className={cn(
-            "flex min-h-0 flex-col border-border lg:border-r",
+            "flex min-h-0 min-w-0 flex-col border-border lg:border-r",
             mobileShowChat ? "hidden lg:flex" : "flex",
           )}
         >
@@ -452,9 +514,18 @@ export function MessengerView() {
 
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {threadsLoading ? (
-              <div className="space-y-2 p-2">
-                {[1, 2, 3].map((n) => (
-                  <div key={n} className="h-16 animate-pulse rounded-card bg-bg-subtle" />
+              <div className="space-y-2 p-2" role="status" aria-label={t("loading")} data-testid="chat-threads-skeleton">
+                {[1, 2, 3, 4].map((n) => (
+                  <div key={n} className="flex items-center gap-3 rounded-card p-2.5">
+                    <Skeleton className="size-10 shrink-0 rounded-full" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <Skeleton className="h-3.5 w-28" />
+                        <Skeleton className="h-3 w-10" />
+                      </div>
+                      <Skeleton className="h-3 w-44 max-w-full" />
+                    </div>
+                  </div>
                 ))}
               </div>
             ) : filteredThreads.length === 0 ? (
@@ -540,7 +611,7 @@ export function MessengerView() {
         <section
           aria-label={t("conversationHeading")}
           className={cn(
-            "flex min-h-0 flex-col bg-bg",
+            "flex min-h-0 min-w-0 flex-col bg-bg",
             mobileShowChat ? "flex" : "hidden lg:flex",
           )}
         >
@@ -616,10 +687,19 @@ export function MessengerView() {
                 )}
 
                 {messagesLoading ? (
-                  <div className="space-y-3">
-                    {[1, 2, 3].map((n) => (
-                      <div key={n} className="h-14 w-2/3 animate-pulse rounded-card bg-surface" />
-                    ))}
+                  <div className="space-y-3" role="status" aria-label={t("loading")} data-testid="chat-messages-skeleton">
+                    <div className="flex justify-start">
+                      <Skeleton className="h-14 w-3/4 max-w-xs rounded-card" />
+                    </div>
+                    <div className="flex justify-end">
+                      <Skeleton className="h-12 w-2/3 max-w-xs rounded-card" />
+                    </div>
+                    <div className="flex justify-start">
+                      <Skeleton className="h-16 w-4/5 max-w-sm rounded-card" />
+                    </div>
+                    <div className="flex justify-end">
+                      <Skeleton className="h-10 w-1/2 max-w-[200px] rounded-card" />
+                    </div>
                   </div>
                 ) : messages.length === 0 ? (
                   <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
@@ -636,6 +716,8 @@ export function MessengerView() {
                       canForwardToTelegram={canForwardInActive}
                       forwarding={forwardingId === msg.id}
                       onForwardTelegram={(id) => void handleForwardTelegram(id)}
+                      onRetryMessage={handleRetryMessage}
+                      onDismissMessage={handleDismissFailedMessage}
                     />
                   ))
                 )}
@@ -643,7 +725,7 @@ export function MessengerView() {
               </div>
 
               {/* Composer */}
-              <footer className="border-t border-border bg-surface p-3">
+              <footer className="sticky bottom-0 z-10 border-t border-border bg-surface p-2.5 sm:p-3">
                 {recordingVoice ? (
                   <VoiceRecorderBar
                     disabled={sending}
@@ -651,7 +733,7 @@ export function MessengerView() {
                     onCancel={() => setRecordingVoice(false)}
                   />
                 ) : (
-                  <div className="flex items-end gap-2">
+                  <div className="flex items-end gap-1.5 sm:gap-2">
                     <Button
                       type="button"
                       variant="ghost"
@@ -659,7 +741,7 @@ export function MessengerView() {
                       onClick={() => setShareOpen(true)}
                       title={t("shareCardButton")}
                       aria-label={t("shareCardButton")}
-                      className="size-10 shrink-0 p-0"
+                      className="size-11 shrink-0 p-0 sm:size-10"
                     >
                       <Share2 className="size-4" />
                     </Button>
@@ -671,7 +753,7 @@ export function MessengerView() {
                       onClick={() => setRecordingVoice(true)}
                       title={t("recordVoiceButton")}
                       aria-label={t("recordVoiceButton")}
-                      className="size-10 shrink-0 p-0"
+                      className="size-11 shrink-0 p-0 sm:size-10"
                     >
                       <Mic className="size-4" />
                     </Button>
@@ -688,7 +770,7 @@ export function MessengerView() {
                       rows={1}
                       placeholder={t("composerPlaceholder")}
                       aria-label={t("composerPlaceholder")}
-                      className="max-h-32 min-h-[40px] flex-1 resize-none rounded-field border border-border bg-bg px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus:border-brand focus:outline-none"
+                      className="max-h-32 min-h-[44px] sm:min-h-[40px] min-w-0 flex-1 resize-none rounded-field border border-border bg-bg px-3 py-2.5 sm:py-2 text-sm text-fg placeholder:text-fg-subtle focus:border-brand focus:outline-none"
                     />
 
                     <Button
@@ -697,7 +779,7 @@ export function MessengerView() {
                       disabled={sending || !draft.trim()}
                       onClick={() => void handleSendText()}
                       aria-label={t("send")}
-                      className="h-10 shrink-0 px-3.5"
+                      className="h-11 sm:h-10 shrink-0 px-3.5"
                     >
                       <Send className="size-4" />
                       <span className="hidden sm:inline">{t("send")}</span>

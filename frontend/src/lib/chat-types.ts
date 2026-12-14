@@ -60,6 +60,8 @@ export interface ChatResultCardMeta {
   href?: string;
 }
 
+export type ChatDeliveryStatus = "sending" | "failed";
+
 export interface ChatMessage {
   id: string;
   threadId: string;
@@ -77,6 +79,8 @@ export interface ChatMessage {
   createdAt: string;
   editedAt: string | null;
   deletedAt: string | null;
+  /** Client-only optimistic delivery indicator (absent on server-confirmed messages). */
+  deliveryStatus?: ChatDeliveryStatus;
 }
 
 export interface ChatMessagesPage {
@@ -219,4 +223,75 @@ export function formatMessageTimestamp(iso: string | null | undefined, locale = 
     month: "short",
     day: "numeric",
   });
+}
+
+export const OPTIMISTIC_MESSAGE_PREFIX = "optimistic-";
+
+export function isOptimisticMessageId(id: string): boolean {
+  return id.startsWith(OPTIMISTIC_MESSAGE_PREFIX);
+}
+
+export function createOptimisticTextMessage(params: {
+  tempId: string;
+  threadId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: string;
+  body: string;
+  createdAt?: string;
+}): ChatMessage {
+  return {
+    id: params.tempId,
+    threadId: params.threadId,
+    senderId: params.senderId,
+    senderName: params.senderName,
+    senderRole: params.senderRole,
+    isOwn: true,
+    kind: "text",
+    body: params.body,
+    audioUrl: null,
+    audioDurationSec: null,
+    metadata: {},
+    telegramForwardedAt: null,
+    telegramChatTitle: null,
+    createdAt: params.createdAt ?? new Date().toISOString(),
+    editedAt: null,
+    deletedAt: null,
+    deliveryStatus: "sending",
+  };
+}
+
+/**
+ * Replaces an optimistic placeholder with the server-confirmed message,
+ * deduplicating cleanly if background polling already delivered the confirmed ID.
+ */
+export function reconcileOptimisticMessage(
+  messages: ChatMessage[],
+  tempId: string,
+  confirmed: ChatMessage,
+): ChatMessage[] {
+  const withoutDuplicate = messages.filter((m) => m.id !== confirmed.id || m.id === tempId);
+  let replaced = false;
+  const next = withoutDuplicate.map((m) => {
+    if (m.id === tempId) {
+      replaced = true;
+      return confirmed;
+    }
+    return m;
+  });
+  return replaced ? next : mergeUniqueMessages(next, [confirmed], "append");
+}
+
+export function markOptimisticMessageFailed(
+  messages: ChatMessage[],
+  tempId: string,
+): ChatMessage[] {
+  return messages.map((m) => (m.id === tempId ? { ...m, deliveryStatus: "failed" } : m));
+}
+
+export function removeOptimisticMessage(
+  messages: ChatMessage[],
+  tempId: string,
+): ChatMessage[] {
+  return messages.filter((m) => m.id !== tempId);
 }
