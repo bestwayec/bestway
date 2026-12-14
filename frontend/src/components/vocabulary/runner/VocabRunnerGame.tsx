@@ -414,6 +414,7 @@ export function VocabRunnerGame() {
   // Questions
   const [questions, setQuestions] = React.useState<RunnerQuestion[]>(FALLBACK_QUESTIONS);
   const [currentQIndex, setCurrentQIndex] = React.useState(0);
+  const [activeLane, setActiveLane] = React.useState<LaneIndex>(0);
   const currentQuestion = questions[currentQIndex] ?? null;
 
   // Mutable simulation refs (keep 60 FPS animation loop decoupled from React re-renders!)
@@ -657,6 +658,7 @@ export function VocabRunnerGame() {
     if (!isPlayingRef.current || isPausedRef.current || isGameOverRef.current) return;
     if (playerLaneRef.current !== lane) {
       playerLaneRef.current = lane;
+      setActiveLane(lane);
       sounds.playShift();
     }
   }, []);
@@ -666,6 +668,7 @@ export function VocabRunnerGame() {
     const next = Math.max(-1, Math.min(1, playerLaneRef.current + dir)) as LaneIndex;
     if (next !== playerLaneRef.current) {
       playerLaneRef.current = next;
+      setActiveLane(next);
       sounds.playShift();
     }
   }, []);
@@ -810,6 +813,7 @@ export function VocabRunnerGame() {
     setWrongFlashBanner(null);
     setIsNewHighScore(false);
     setCurrentQIndex(0);
+    setActiveLane(0);
     setIsPaused(false);
     setIsGameOver(false);
     setIsPlaying(true);
@@ -1377,9 +1381,9 @@ export function VocabRunnerGame() {
         : t("backToVocab");
 
   return (
-    <div className="relative mx-auto flex w-full max-w-5xl flex-col items-center select-none" data-testid="vocab-runner-game">
+    <div className="relative mx-auto flex w-full max-w-5xl min-w-0 flex-col items-center select-none" data-testid="vocab-runner-game">
       {/* Compact Game HUD */}
-      <div className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface/95 px-3 py-1.5 sm:px-4 shadow-md backdrop-blur-md">
+      <div className="mb-2 flex w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface/95 px-3 py-1.5 sm:px-4 shadow-md backdrop-blur-md">
         <div className="flex items-center gap-2.5 sm:gap-3">
           <Link
             href={backHref}
@@ -1473,8 +1477,8 @@ export function VocabRunnerGame() {
               <span className="text-[10px] font-mono text-fg-muted">{currentQuestion.pronunciation}</span>
             )}
           </div>
-          <div className="flex items-center justify-center gap-2">
-            <h2 className="text-base sm:text-xl font-black text-fg tracking-tight truncate max-w-2xl">
+          <div className="flex items-center justify-center gap-2 min-w-0">
+            <h2 className="text-sm sm:text-xl font-black text-fg tracking-tight line-clamp-2 break-words max-w-2xl">
               {currentQuestion.questionType === "audio" ? t("listenPrompt") : currentQuestion.prompt}
             </h2>
             {canSpeakPrompt && (
@@ -1501,8 +1505,8 @@ export function VocabRunnerGame() {
         onClick={handleViewportClick}
         className={`relative mx-auto w-full aspect-[16/9] overflow-hidden rounded-2xl sm:rounded-3xl border border-border-strong shadow-2xl bg-slate-950 touch-none select-none cursor-pointer ${
           isPlaying && !isGameOver
-            ? "max-h-[min(520px,calc(100dvh-230px))] max-w-[min(100%,calc((100dvh-230px)*16/9))]"
-            : "max-h-[min(560px,calc(100dvh-160px))]"
+            ? "max-h-[min(520px,calc(100dvh-290px))] max-w-[min(100%,calc((100dvh-290px)*16/9))]"
+            : "min-h-[430px] sm:min-h-0 max-h-[min(560px,calc(100dvh-160px))]"
         }`}
       >
         <canvas
@@ -1830,6 +1834,42 @@ export function VocabRunnerGame() {
           </div>
         )}
       </div>
+
+      {/* Touch & Tap 3-Lane Controls (Portrait Mobile & Desktop Direct Jump) */}
+      {isPlaying && !isGameOver && currentQuestion && (
+        <div
+          className="mt-2 grid w-full max-w-2xl grid-cols-3 gap-1.5 sm:gap-2"
+          role="group"
+          aria-label={t("controlsHint")}
+          data-testid="runner-lane-controls"
+        >
+          {([-1, 0, 1] as LaneIndex[]).map((lane, idx) => {
+            const rawOpt = currentQuestion.options[idx] ?? "";
+            const label = conciseRunnerLabel(rawOpt, 24);
+            const selected = activeLane === lane;
+            return (
+              <button
+                key={lane}
+                type="button"
+                disabled={isPaused}
+                onClick={() => setLaneDirect(lane)}
+                data-testid={`runner-lane-btn-${idx + 1}`}
+                aria-pressed={selected}
+                className={`flex min-h-[52px] min-w-0 flex-col items-center justify-center rounded-xl border px-2 py-2 text-center transition active:scale-95 ${
+                  selected
+                    ? "border-brand bg-brand-subtle text-brand-subtle-fg font-bold"
+                    : "border-border bg-surface text-fg hover:bg-surface-hover font-semibold"
+                }`}
+              >
+                <span className="text-[10px] font-mono uppercase text-fg-muted">{idx + 1}</span>
+                <span className="line-clamp-2 break-words text-xs sm:text-sm leading-tight">
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* End-of-Run Summary Modal */}
       {isGameOver && (

@@ -364,11 +364,42 @@ export function ExamBuilderList() {
           }
         />
       ) : examsQ.isLoading ? (
-        <div className="overflow-hidden rounded-card border border-border" aria-label={tx(t, "loading", "Loading")}>
-          <div className="space-y-px bg-border/40" role="status">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="h-14 rounded-none" />
+        <div role="status" aria-label={tx(t, "loading", "Loading")} data-testid="exam-builder-skeleton">
+          <div className="space-y-3 md:hidden">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="space-y-3 rounded-card border border-border bg-surface p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Skeleton className="h-4 w-3/4" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
+                  <Skeleton className="h-5 w-16 rounded-full" />
+                </div>
+                <Skeleton className="h-3 w-2/3" />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Skeleton className="h-9 w-full rounded-field" />
+                  <Skeleton className="h-9 w-full rounded-field" />
+                </div>
+              </div>
             ))}
+          </div>
+          <div className="hidden overflow-hidden rounded-card border border-border bg-surface md:block">
+            <div className="divide-y divide-border">
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <div key={n} className="flex items-center justify-between gap-4 px-4 py-3.5">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Skeleton className="h-4 w-56" />
+                    <Skeleton className="h-3 w-36" />
+                  </div>
+                  <Skeleton className="h-5 w-20 rounded-full" />
+                  <Skeleton className="h-4 w-24" />
+                  <div className="flex items-center gap-1.5">
+                    <Skeleton className="h-8 w-16 rounded-field" />
+                    <Skeleton className="h-8 w-8 rounded-field" />
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       ) : all.length === 0 ? (

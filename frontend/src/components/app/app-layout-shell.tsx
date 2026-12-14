@@ -4,6 +4,7 @@ import * as React from "react";
 import { usePathname } from "next/navigation";
 import { AppSidebar } from "@/components/app/app-sidebar";
 import { AppTopbar } from "@/components/app/app-topbar";
+import { CommandPalette } from "@/components/app/command-palette";
 import { MobileNav } from "@/components/app/mobile-nav";
 import { TeacherGuardAlertsProvider } from "@/components/app/teacher-guard-alerts";
 import type { Role } from "@/lib/types";
@@ -55,6 +56,7 @@ export function AppLayoutShell({
           <main className="flex-1 px-4 pt-6 pb-32 sm:px-6 sm:pb-36 lg:pb-8">{children}</main>
         </div>
         <MobileNav role={role} />
+        <CommandPalette role={role} />
       </div>
     </TeacherGuardAlertsProvider>
   );

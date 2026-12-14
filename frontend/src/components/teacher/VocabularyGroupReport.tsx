@@ -16,6 +16,7 @@ import {
 import { api } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/feedback";
 
 export interface VocabularyGroupReportProps {
   setId: string;
@@ -144,10 +145,10 @@ export function VocabularyGroupReport({ setId, onClose }: VocabularyGroupReportP
   );
 
   return (
-    <div className="rounded-2xl border border-border bg-surface p-6 shadow-xl space-y-6" data-testid="vocabulary-group-report">
+    <div className="max-w-full min-w-0 rounded-2xl border border-border bg-surface p-4 sm:p-6 shadow-xl space-y-6" data-testid="vocabulary-group-report">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-border pb-4">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-xl font-bold text-fg">
               {report?.title || t("defaultTitle")}
@@ -166,7 +167,7 @@ export function VocabularyGroupReport({ setId, onClose }: VocabularyGroupReportP
           <p className="text-sm text-fg-muted mt-0.5">{t("subtitle")}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -197,9 +198,20 @@ export function VocabularyGroupReport({ setId, onClose }: VocabularyGroupReportP
       </div>
 
       {isLoading && (
-        <div className="py-16 text-center text-fg-muted flex flex-col items-center gap-3">
-          <RefreshCw className="h-8 w-8 animate-spin text-brand" />
-          <span>{t("loading")}</span>
+        <div className="space-y-5" role="status" aria-label={t("loading")}>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <div key={n} className="space-y-2 rounded-xl border border-border bg-bg-subtle/40 p-3.5">
+                <Skeleton className="h-3 w-16" />
+                <Skeleton className="h-6 w-12" />
+              </div>
+            ))}
+          </div>
+          <div className="space-y-2 rounded-xl border border-border p-3">
+            {[1, 2, 3, 4].map((n) => (
+              <Skeleton key={n} className="h-10 w-full" />
+            ))}
+          </div>
         </div>
       )}
 
@@ -298,7 +310,8 @@ export function VocabularyGroupReport({ setId, onClose }: VocabularyGroupReportP
           )}
 
           {/* Switch between Subway Vocab Runner & Vocabulary Quiz Results */}
-          <div className="inline-flex rounded-xl border border-border bg-bg-subtle p-1" role="tablist">
+          <div className="max-w-full overflow-x-auto">
+            <div className="inline-flex rounded-xl border border-border bg-bg-subtle p-1" role="tablist">
             <button
               type="button"
               role="tab"
@@ -325,6 +338,7 @@ export function VocabularyGroupReport({ setId, onClose }: VocabularyGroupReportP
               <Users className="h-3.5 w-3.5 text-brand" />
               {t("tabQuiz", { count: quizRoster.length })}
             </button>
+            </div>
           </div>
 
           {/* Runner Roster Table */}

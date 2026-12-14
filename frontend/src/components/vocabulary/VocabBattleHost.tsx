@@ -266,14 +266,14 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
             <p className="text-xs sm:text-sm text-fg-muted">{t("prompt", { word: battleState.currentQuestion.english })}</p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-2 sm:gap-3">
             {battleState.currentQuestion.options.map((opt, idx) => {
               const col = BATTLE_ANSWER_STYLES[idx % BATTLE_ANSWER_STYLES.length];
               const label = conciseBattleOption(opt);
               return (
-                <div key={idx} title={opt} className={cn(col.bg, col.text, "px-4 py-3.5 rounded-2xl flex items-center gap-3 shadow-lg")}>
-                  <span className="shrink-0 text-xl" aria-hidden="true">{col.shape}</span>
-                  <span className="text-base md:text-lg font-bold leading-snug line-clamp-2 break-words">{label}</span>
+                <div key={idx} title={opt} className={cn(col.bg, col.text, "min-w-0 px-3 py-2.5 sm:px-4 sm:py-3.5 rounded-2xl flex items-center gap-2 sm:gap-3 shadow-lg")}>
+                  <span className="shrink-0 text-lg sm:text-xl" aria-hidden="true">{col.shape}</span>
+                  <span className="min-w-0 flex-1 text-xs sm:text-base md:text-lg font-bold leading-snug line-clamp-2 break-words">{label}</span>
                 </div>
               );
             })}

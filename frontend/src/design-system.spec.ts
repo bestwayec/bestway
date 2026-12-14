@@ -95,6 +95,9 @@ const MIGRATED: Record<string, { neutralOnly?: boolean }> = {
   "src/components/chat/NewDmDialog.tsx": {},
   "src/components/chat/ShareCardDialog.tsx": {},
   "src/app/[locale]/(app)/messages/page.tsx": {},
+  // Global Command Palette & Topbar (Wave 2 — Phase 3)
+  "src/components/app/command-palette.tsx": {},
+  "src/components/app/app-topbar.tsx": {},
 };
 
 const root = path.resolve(__dirname, "..");

@@ -20,6 +20,7 @@ import {
 import { api } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { Link } from "@/i18n/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -407,9 +408,34 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
 
       {/* Loading & Error States */}
       {isLoading && (
-        <div className="py-20 text-center text-fg-muted flex flex-col items-center gap-3">
-          <RefreshCw className="h-8 w-8 animate-spin text-brand" />
-          <span>{tc("loading")}</span>
+        <div
+          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+          role="status"
+          aria-label={tc("loading")}
+          data-testid="vocab-catalog-skeleton"
+        >
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <div
+              key={n}
+              className="flex flex-col justify-between space-y-5 rounded-card border border-border bg-surface p-5 sm:p-6"
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Skeleton className="h-5 w-16 rounded-full" />
+                  <Skeleton className="h-4 w-14" />
+                </div>
+                <div className="space-y-2">
+                  <Skeleton className="h-5 w-3/4" />
+                  <Skeleton className="h-3.5 w-full" />
+                  <Skeleton className="h-3.5 w-2/3" />
+                </div>
+              </div>
+              <div className="flex items-center gap-2 pt-2 border-t border-border/60">
+                <Skeleton className="h-9 flex-1 rounded-field" />
+                <Skeleton className="h-9 w-24 rounded-field" />
+              </div>
+            </div>
+          ))}
         </div>
       )}
 

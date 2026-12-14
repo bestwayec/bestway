@@ -2,12 +2,16 @@
 
 import * as React from "react";
 import {
+  AlertCircle,
   ArrowUpRight,
   Award,
   BookOpenCheck,
   Check,
+  Loader2,
   Mic,
+  RotateCcw,
   Send,
+  X,
 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
@@ -29,6 +33,8 @@ interface MessageBubbleProps {
   canForwardToTelegram: boolean;
   forwarding?: boolean;
   onForwardTelegram?: (messageId: string) => void;
+  onRetryMessage?: (message: ChatMessage) => void;
+  onDismissMessage?: (messageId: string) => void;
 }
 
 export function MessageBubble({
@@ -37,6 +43,8 @@ export function MessageBubble({
   canForwardToTelegram,
   forwarding,
   onForwardTelegram,
+  onRetryMessage,
+  onDismissMessage,
 }: MessageBubbleProps) {
   const t = useTranslations("chat");
   const tr = useTranslations("roles");
@@ -184,6 +192,8 @@ export function MessageBubble({
   };
 
   const alreadyForwarded = Boolean(message.telegramForwardedAt);
+  const isSending = message.deliveryStatus === "sending";
+  const isFailed = message.deliveryStatus === "failed";
 
   return (
     <div className={cn("flex flex-col gap-1", isOwn ? "items-end" : "items-start")}>
@@ -199,11 +209,14 @@ export function MessageBubble({
       )}
 
       <div
+        data-delivery-status={message.deliveryStatus ?? "sent"}
         className={cn(
-          "max-w-[85%] rounded-card px-3.5 py-2.5 sm:max-w-[75%]",
+          "max-w-[85%] rounded-card px-3.5 py-2.5 sm:max-w-[75%] transition-opacity",
           isOwn
             ? "bg-brand text-brand-fg"
             : "border border-border bg-surface text-fg",
+          isSending && "opacity-75",
+          isFailed && "border border-danger-border bg-danger-bg text-danger",
         )}
       >
         {message.kind === "voice" && renderVoice()}
@@ -223,15 +236,52 @@ export function MessageBubble({
 
         <div
           className={cn(
-            "mt-1.5 flex items-center justify-end gap-2 text-[11px]",
-            isOwn ? "text-brand-fg/75" : "text-fg-subtle",
+            "mt-1.5 flex items-center justify-end gap-1.5 text-[11px]",
+            isFailed
+              ? "text-danger"
+              : isOwn
+                ? "text-brand-fg/75"
+                : "text-fg-subtle",
           )}
         >
+          {isSending && (
+            <span className="inline-flex items-center gap-1">
+              <Loader2 className="size-3 animate-spin" aria-hidden />
+              <span>{t("sending")}</span>
+            </span>
+          )}
+          {isFailed && (
+            <span className="inline-flex items-center gap-1 font-medium">
+              <AlertCircle className="size-3" aria-hidden />
+              <span>{t("failedToSend")}</span>
+            </span>
+          )}
           <span className="tabular-nums">{timeLabel}</span>
         </div>
       </div>
 
-      {canForwardToTelegram && isGroupThread && (
+      {isFailed && (
+        <div className="flex items-center gap-2 px-1">
+          <button
+            type="button"
+            onClick={() => onRetryMessage?.(message)}
+            className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 text-[11px] font-semibold text-brand transition-colors hover:bg-surface-hover"
+          >
+            <RotateCcw className="size-3" aria-hidden />
+            <span>{t("retrySend")}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onDismissMessage?.(message.id)}
+            className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 text-[11px] font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-danger"
+          >
+            <X className="size-3" aria-hidden />
+            <span>{t("dismissFailed")}</span>
+          </button>
+        </div>
+      )}
+
+      {!isSending && !isFailed && canForwardToTelegram && isGroupThread && (
         <div className="flex items-center gap-1 px-1">
           {alreadyForwarded ? (
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-brand">

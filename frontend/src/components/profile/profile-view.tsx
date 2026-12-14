@@ -111,9 +111,31 @@ export function ProfileView() {
 
   if (isLoading || !me) {
     return (
-      <div className="mx-auto max-w-xl">
+      <div className="mx-auto max-w-3xl space-y-4">
         <PageHeader title={t("title")} />
-        <Skeleton className="h-40" />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="space-y-2 rounded-card border border-border bg-surface p-4">
+              <Skeleton className="h-3.5 w-20" />
+              <Skeleton className="h-7 w-16" />
+              <Skeleton className="h-3 w-28" />
+            </div>
+          ))}
+        </div>
+        <div className="space-y-3 rounded-card border border-border bg-surface p-5">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-28 w-full rounded-field" />
+        </div>
+        <div className="space-y-3 rounded-card border border-border bg-surface p-5">
+          <Skeleton className="h-5 w-32" />
+          <div className="flex items-center gap-3">
+            <Skeleton className="size-12 rounded-full" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-4 w-44" />
+              <Skeleton className="h-3.5 w-28" />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -158,7 +180,7 @@ export function ProfileView() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="outline" className="border-brand/40 text-brand bg-brand-subtle font-semibold px-2.5 py-1">
                   <CheckCircle2 className="size-3.5 mr-1" />
                   {completedCount} {t("completedTests").toLowerCase()}
@@ -175,8 +197,18 @@ export function ProfileView() {
             <div className="mt-4">
               {attemptsQ.isLoading ? (
                 <div className="space-y-2.5 py-2">
-                  <Skeleton className="h-12 w-full rounded-lg" />
-                  <Skeleton className="h-12 w-full rounded-lg" />
+                  {[1, 2, 3].map((n) => (
+                    <div
+                      key={n}
+                      className="flex items-center justify-between gap-3 rounded-field border border-border bg-bg-subtle/40 px-3.5 py-3"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <Skeleton className="h-4 w-48 max-w-full" />
+                        <Skeleton className="h-3 w-32" />
+                      </div>
+                      <Skeleton className="h-6 w-16 rounded-full" />
+                    </div>
+                  ))}
                 </div>
               ) : attempts.length === 0 ? (
                 <div className="text-center py-8">

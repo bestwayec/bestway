@@ -96,6 +96,8 @@ const FILES = [
   "src/components/chat/NewDmDialog.tsx",
   "src/components/chat/ShareCardDialog.tsx",
   "src/app/[locale]/(app)/messages/page.tsx",
+  "src/components/app/command-palette.tsx",
+  "src/components/app/app-topbar.tsx",
 ];
 
 /** Microphone and recording screens: every message the student reads comes from the catalogue (no literal in either language). */
