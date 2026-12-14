@@ -118,8 +118,17 @@ export function examClientChecks(sections: MockSection[], profile = "practice", 
       continue;
     }
     // Timed listening needs no duration (audio-derived) and speaking is
-    // untimed — only reading/writing warn when unset.
-    if ((s.skill === "reading" || s.skill === "writing") && s.durationMinutes == null) {
+    // untimed in IELTS — warn when reading/writing (IELTS), any Multilevel section,
+    // or any Digital SAT module has no configured duration.
+    const needsDurationWarning =
+      s.durationMinutes == null &&
+      (s.skill === "reading" ||
+        s.skill === "writing" ||
+        type === "multilevel" ||
+        type === "sat" ||
+        s.skill.startsWith("rw_module_") ||
+        s.skill.startsWith("math_module_"));
+    if (needsDurationWarning) {
       checks.push({
         level: "warning",
         label: `${cap(s.skill)} has no duration`,
@@ -267,6 +276,14 @@ export function publicationChecks(sections: MockSection[], type = "ielts_academi
         if (q.type === "multi_select" && options.length >= 2 && keys.length > options.length) {
           checks.push({ level: "error", label: `${gLabel} · Q${q.number}: more answers than options`, target });
         }
+        if (OPTION_TYPES.has(q.type) && Array.isArray(q.options) && q.options.some((o) => o.trim() === "")) {
+          checks.push({
+            level: "warning",
+            label: `${gLabel} · Q${q.number}: empty option label`,
+            detail: "Contains blank or whitespace-only options that appear empty to students.",
+            target,
+          });
+        }
       }
       // A gapped document and its questions must agree, or a gap shows no box (or a box has no question).
       if (g.contentHtml && g.questions.length > 0) {
@@ -289,7 +306,12 @@ export function publicationChecks(sections: MockSection[], type = "ielts_academi
         checks.push({ level: "warning", label: `${gLabel}: Task 1 has no chart, map or diagram`, detail: "Academic Task 1 normally describes a visual. Upload it, or ignore this for General Training letters.", target });
       }
     }
-    if (s.skill === "listening" || s.skill === "reading") {
+    if (
+      s.skill === "listening" ||
+      s.skill === "reading" ||
+      s.skill.startsWith("rw_module_") ||
+      s.skill.startsWith("math_module_")
+    ) {
       const sorted = [...new Set(numbers)].sort((a, b) => a - b);
       const holes: number[] = [];
       for (let i = 1; i < sorted.length; i += 1) for (let n = sorted[i - 1] + 1; n < sorted[i] && holes.length < 10; n += 1) holes.push(n);

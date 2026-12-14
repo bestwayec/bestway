@@ -2,7 +2,8 @@
 
 import { UnitGroupActions } from "./unit-group-actions";
 import * as React from "react";
-import { CheckCircle2, FileText, Plus, Save, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, FileText, GripVertical, Plus, Save, Trash2, XCircle } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -22,7 +23,11 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { partRangeLabel } from "./ReadingPassageEditor";
 import { QTYPE_LABEL } from "@/components/mock/exam-builder/types";
 import { clusterReadingPassages } from "./reading-passage-clusters";
-import { tx, type Selection } from "./types";
+import { UndoRedoBar } from "./UndoRedoBar";
+import { useUndoableState } from "./undo-history";
+import { reorderList, remapGapNumbersInHtml } from "./reorder";
+import { persistExamPatches } from "./persist";
+import { tx, type RegisterSaveFn, type SaveDraftOptions, type Selection } from "./types";
 
 function wordCount(text: string): number {
   const t = (text ?? "").trim();
@@ -43,28 +48,36 @@ export function ReadingSectionPanel({
   onSelect,
   registerSave,
   onDirty,
+  onActivity,
 }: {
   examId: string;
   detail: MockExamDetail;
   sectionId: string;
   onSelect: (s: Selection) => void;
-  registerSave: (fn: (() => Promise<boolean>) | null) => void;
+  registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
+  onActivity?: () => void;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
+  const qc = useQueryClient();
   const section = detail.sections.find((s) => s.id === sectionId);
   const update = useUpdateMockSection(examId);
   const delSection = useDeleteMockSection(examId);
   const createGroup = useCreateMockGroup(examId);
   const updateGroup = useUpdateMockGroup(examId);
 
-  const [title, setTitle] = React.useState(section?.title ?? "");
-  const [duration, setDuration] = React.useState(
-    section?.durationMinutes != null ? String(section.durationMinutes) : "",
-  );
-  const [instructions, setInstructions] = React.useState(section?.instructions ?? "");
+  const formHistory = useUndoableState(() => ({
+    title: section?.title ?? "",
+    duration: section?.durationMinutes != null ? String(section.durationMinutes) : "",
+    instructions: section?.instructions ?? "",
+  }));
+  const { title, duration, instructions } = formHistory.value;
+  const setForm = formHistory.set;
   const [saving, setSaving] = React.useState(false);
+  const [reordering, setReordering] = React.useState(false);
+  const [dragIndex, setDragIndex] = React.useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = React.useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
 
   const dirty = React.useMemo(() => {
@@ -76,12 +89,16 @@ export function ReadingSectionPanel({
     );
   }, [title, duration, instructions, section]);
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  React.useEffect(() => {
+    if (dirty) onActivity?.();
+  }, [dirty, title, duration, instructions, onActivity]);
 
-  const save = React.useCallback(async () => {
+  const save = React.useCallback(async (opts?: SaveDraftOptions) => {
+    const silent = opts?.silent === true;
     if (!section) return false;
     const dur = duration === "" ? undefined : Number(duration);
     if (dur !== undefined && (!Number.isFinite(dur) || dur < 1 || dur > 300)) {
-      toast.error(tx(t, "durationInvalid", "Duration must be 1–300 minutes."));
+      if (!silent) toast.error(tx(t, "durationInvalid", "Duration must be 1–300 minutes."));
       return false;
     }
     setSaving(true);
@@ -94,10 +111,10 @@ export function ReadingSectionPanel({
           instructions: instructions.trim() || undefined,
         },
       });
-      toast.success(tc("saved"));
+      if (!silent) toast.success(tc("saved"));
       return true;
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
+      if (!silent) toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
       return false;
     } finally {
       setSaving(false);
@@ -105,7 +122,7 @@ export function ReadingSectionPanel({
   }, [section, title, duration, instructions, update, t, tc]);
 
   React.useEffect(() => {
-    registerSave(() => save());
+    registerSave((opts) => save(opts));
     return () => registerSave(null);
   }, [registerSave, save]);
 
@@ -117,6 +134,49 @@ export function ReadingSectionPanel({
   const questionCount = section.groups.reduce((a, g) => a + g.questions.length, 0);
   const sources = groupSourceStatuses(section.groups, "reading");
   const nextNo = passages.length + 1;
+
+  async function handleReorderPassages(fromIndex: number, toIndex: number) {
+    if (!section || reordering || fromIndex === toIndex) return;
+    const movedPassages = reorderList(passages, fromIndex, toIndex);
+    const flatGroups = movedPassages.flatMap((p) => p.groups);
+    let cursor = 1;
+    const renumberedGroupIds: string[] = [];
+    const nextGroups = flatGroups.map((g, gi) => {
+      const numberMap = new Map<number, number>();
+      let qChanged = false;
+      const nextQuestions = g.questions.map((q, qi) => {
+        const nextNum = cursor++;
+        if (q.number !== nextNum) {
+          qChanged = true;
+          if (!numberMap.has(q.number)) numberMap.set(q.number, nextNum);
+        }
+        return q.number === nextNum && q.sortOrder === qi ? q : { ...q, number: nextNum, sortOrder: qi };
+      });
+      const nextHtml = g.contentHtml && numberMap.size > 0 ? remapGapNumbersInHtml(g.contentHtml, numberMap) : g.contentHtml;
+      if (qChanged || nextHtml !== g.contentHtml) renumberedGroupIds.push(g.id);
+      return { ...g, sortOrder: gi, contentHtml: nextHtml, questions: nextQuestions };
+    });
+    setReordering(true);
+    try {
+      const patchedSections = detail.sections.map((s) =>
+        s.id === section.id ? { ...s, groups: nextGroups } : s,
+      );
+      await persistExamPatches({
+        examId,
+        originalSections: detail.sections,
+        patchedSections,
+        updatedSectionIds: [],
+        updatedGroupIds: renumberedGroupIds,
+        reorderedGroupIds: nextGroups.map((g) => g.id),
+        queryClient: qc,
+      });
+      toast.success(tx(t, "groupsReordered", "Order updated and question numbering synced."));
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : tc("unknownError"));
+    } finally {
+      setReordering(false);
+    }
+  }
 
   function handleAddPassage() {
     createGroup.mutate(
@@ -198,7 +258,7 @@ export function ReadingSectionPanel({
         </Card>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          {passages.map((passage) => {
+          {passages.map((passage, pi) => {
             const passageNo = passage.ordinal;
             const firstGroup = passage.groups.find((g) => g.passageText?.trim()) ?? passage.groups[0];
             const issues = passage.groups.reduce(
@@ -232,7 +292,34 @@ export function ReadingSectionPanel({
                   : `${issues} ${tx(t, "issues", "issues")}`,
               );
             return (
-              <div key={firstGroup.id} className="min-w-0 rounded-card border border-border">
+              <div
+                key={firstGroup.id}
+                draggable={passages.length > 1 && !reordering}
+                onDragStart={(e) => {
+                  setDragIndex(pi);
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", String(pi));
+                }}
+                onDragOver={(e) => {
+                  if (dragIndex == null) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dragOverIndex !== pi) setDragOverIndex(pi);
+                }}
+                onDrop={(e) => {
+                  if (dragIndex == null) return;
+                  e.preventDefault();
+                  const from = dragIndex;
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                  if (from !== pi) void handleReorderPassages(from, pi);
+                }}
+                onDragEnd={() => {
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                }}
+                className={`min-w-0 rounded-card border border-border transition ${dragOverIndex === pi && dragIndex !== pi ? "ring-2 ring-brand" : ""} ${dragIndex === pi ? "opacity-60" : ""}`}
+              >
               <button
                 type="button"
                 onClick={() => onSelect({ kind: "group", groupId: firstGroup.id })}
@@ -240,6 +327,9 @@ export function ReadingSectionPanel({
                 className="w-full rounded-card bg-surface p-4 text-left transition hover:bg-bg-subtle focus-visible:outline-2 focus-visible:outline-brand"
               >
                 <div className="flex items-center gap-2">
+                  {passages.length > 1 && (
+                    <GripVertical className="size-4 shrink-0 cursor-grab text-fg-subtle" aria-hidden />
+                  )}
                   {missing.length > 0 ? (
                     <XCircle className="size-4 shrink-0 text-danger" aria-hidden />
                   ) : (
@@ -292,9 +382,12 @@ export function ReadingSectionPanel({
       {/* Section settings — duration matters for Timed mode. */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm">
-            {tx(t, "readingSettings", "Reading settings")}
-          </CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-sm">
+              {tx(t, "readingSettings", "Reading settings")}
+            </CardTitle>
+            <UndoRedoBar history={formHistory} />
+          </div>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -302,7 +395,7 @@ export function ReadingSectionPanel({
               <Input
                 id="rs-title"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
                 placeholder="Reading"
               />
             </Field>
@@ -317,7 +410,7 @@ export function ReadingSectionPanel({
                 min={1}
                 max={300}
                 value={duration}
-                onChange={(e) => setDuration(e.target.value)}
+                onChange={(e) => setForm((prev) => ({ ...prev, duration: e.target.value }))}
                 placeholder="—"
               />
             </Field>
@@ -326,7 +419,7 @@ export function ReadingSectionPanel({
             <Textarea
               id="rs-instr"
               value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
+              onChange={(e) => setForm((prev) => ({ ...prev, instructions: e.target.value }))}
               className="min-h-20"
               placeholder={tx(t, "sectionInstrHint", "Shown once at the start of this section.")}
             />

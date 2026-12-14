@@ -36,12 +36,14 @@ export function PreviewQuestionInput({
   onChange,
   unavailableOptions,
   sharedBank,
+  showEliminator = false,
 }: {
   question: PreviewQuestion;
   value: string;
   onChange: (v: string) => void;
   unavailableOptions?: string[];
   sharedBank?: boolean;
+  showEliminator?: boolean;
 }) {
   const t = useTranslations("mock");
 
@@ -97,5 +99,14 @@ export function PreviewQuestionInput({
     );
   }
 
-  return <ObjectiveQuestionInput question={q} value={value} onChange={onChange} unavailableOptions={unavailableOptions} sharedBank={sharedBank} />;
+  return (
+    <ObjectiveQuestionInput
+      question={q}
+      value={value}
+      onChange={onChange}
+      unavailableOptions={unavailableOptions}
+      sharedBank={sharedBank}
+      showEliminator={showEliminator}
+    />
+  );
 }

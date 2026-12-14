@@ -17,7 +17,17 @@ import { ApiError } from "@/lib/api-client";
 import type { MockExamDetail, MockQuestionType } from "@/lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { StudentPreview } from "./StudentPreview";
-import { formatMediaUploadError, nextQuestionNumber, tx, type Selection } from "./types";
+import { UndoRedoBar } from "./UndoRedoBar";
+import { useUndoableState } from "./undo-history";
+import {
+  formatMediaUploadError,
+  nextQuestionNumber,
+  tx,
+  type LivePreviewDraft,
+  type RegisterSaveFn,
+  type SaveDraftOptions,
+  type Selection,
+} from "./types";
 
 type TaskKind = "task1" | "task2" | "informalLetter" | "formalLetter" | "publication";
 
@@ -97,14 +107,16 @@ export function WritingTaskEditor({
   onSelect,
   registerSave,
   onDirty,
+  onDraftChange,
 }: {
   examId: string;
   detail: MockExamDetail;
   sectionId: string;
   groupId: string;
   onSelect: (s: Selection) => void;
-  registerSave: (fn: (() => Promise<boolean>) | null) => void;
+  registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
+  onDraftChange?: (draft: LivePreviewDraft | null) => void;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
@@ -151,10 +163,14 @@ export function WritingTaskEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial snapshot only; group/detail omitted to avoid wiping draft edits
   }, [groupId]);
 
-  const [title, setTitle] = React.useState(initial?.title ?? "");
-  const [instructions, setInstructions] = React.useState(initial?.instructions ?? "");
-  const [passageText, setPassageText] = React.useState(initial?.passageText ?? "");
-  const [questions, setQuestions] = React.useState<LocalQ[]>(initial?.questions ?? []);
+  const draftHistory = useUndoableState(() => ({
+    title: initial?.title ?? "",
+    instructions: initial?.instructions ?? "",
+    passageText: initial?.passageText ?? "",
+    questions: initial?.questions ?? ([] as LocalQ[]),
+  }));
+  const { title, instructions, passageText, questions } = draftHistory.value;
+  const setDraft = draftHistory.set;
   const [imageFile, setImageFile] = React.useState<File | null>(null);
   const [localImageUrl, setLocalImageUrl] = React.useState<string | null>(null);
   const [showPreview, setShowPreview] = React.useState(false);
@@ -183,7 +199,8 @@ export function WritingTaskEditor({
   }, [title, instructions, passageText, questions, imageFile, baseline]);
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
-  const save = React.useCallback(async () => {
+  const save = React.useCallback(async (opts?: SaveDraftOptions) => {
+    const silent = opts?.silent === true;
     if (!group || !section) return false;
     const errs: string[] = [];
     if (questions.length === 0) errs.push("Add at least one question");
@@ -194,7 +211,7 @@ export function WritingTaskEditor({
     const unique = [...new Set(errs)];
     setErrors(unique);
     if (unique.length > 0) {
-      toast.error(tx(t, "fixErrors", "Fix the errors above first."));
+      if (!silent) toast.error(tx(t, "fixErrors", "Fix the errors above first."));
       return false;
     }
     setSaving(true);
@@ -211,8 +228,15 @@ export function WritingTaskEditor({
         deletedQuestionIds: persistedQuestionIds.current.filter((id) => !questions.some((local) => local.savedId === id)),
       });
       persistedQuestionIds.current = saved.questions.map((q) => q.id);
+      const idByClient = new Map(questions.map((q, index) => [q.clientKey, saved.questions[index].id] as const));
       const savedQuestions = questions.map((q, index) => ({ ...q, savedId: saved.questions[index].id }));
-      setQuestions(savedQuestions);
+      draftHistory.sync((prev) => ({
+        ...prev,
+        questions: prev.questions.map((q) => {
+          const sid = idByClient.get(q.clientKey);
+          return sid ? { ...q, savedId: sid } : q;
+        }),
+      }));
       if (imageFile) {
         const form = new FormData();
         form.append("image", imageFile);
@@ -221,11 +245,11 @@ export function WritingTaskEditor({
         } catch (e) {
           const { message } = formatMediaUploadError(e, t, tc);
           setErrors([message]);
-          toast.error(message);
+          if (!silent) toast.error(message);
           return false;
         }
       }
-      toast.success(tc("saved"));
+      if (!silent) toast.success(tc("saved"));
       setErrors([]);
       setBaseline({ title, instructions, passageText, questions: JSON.parse(JSON.stringify(savedQuestions)), _q0type: meta.type });
       if (imageFile) setImageFile(null);
@@ -237,17 +261,50 @@ export function WritingTaskEditor({
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : tc("unknownError");
       setErrors([msg]);
-      toast.error(msg);
+      if (!silent) toast.error(msg);
       return false;
     } finally {
       setSaving(false);
     }
-  }, [group, section, questions, title, instructions, passageText, imageFile, meta, saveContent, setMedia, localImageUrl, t, tc]);
+  }, [group, section, questions, title, instructions, passageText, imageFile, meta, saveContent, setMedia, localImageUrl, draftHistory, t, tc]);
 
   React.useEffect(() => {
-    registerSave(() => save());
+    registerSave((opts) => save(opts));
     return () => registerSave(null);
   }, [registerSave, save]);
+
+  React.useEffect(() => {
+    if (!onDraftChange) return;
+    if (!group) {
+      onDraftChange(null);
+      return;
+    }
+    const resolvedImage = localImageUrl ?? (group.imageUrl ? `/api/backend/mock/groups/${group.id}/image` : null);
+    onDraftChange({
+      groupId: group.id,
+      skill: "writing",
+      group: {
+        id: group.id,
+        title: title.trim() || `WRITING ${meta.label.toUpperCase()}`,
+        instructions: [instructions.trim(), passageText.trim()].filter(Boolean).join("\n\n") || meta.time,
+        passageText: null,
+        hasAudio: false,
+        imageUrl: resolvedImage,
+        questions: questions.map((q) => ({
+          id: q.clientKey,
+          number: q.number,
+          type: meta.type,
+          prompt: q.prompt || "(empty prompt)",
+          options: [],
+          points: meta.rawMax ?? 9,
+          wordLimit: null,
+        })),
+      },
+      imageSrc: resolvedImage,
+    });
+  }, [onDraftChange, group, title, instructions, passageText, questions, localImageUrl, meta]);
+
+  React.useEffect(() => () => onDraftChange?.(null), [onDraftChange]);
 
   if (!section || !group || !initial) return null;
 
@@ -262,9 +319,12 @@ export function WritingTaskEditor({
           Writing <span aria-hidden>→</span>{" "}
           <span className="font-bold text-fg">{meta.label}</span>
         </p>
-        <Badge variant="info" className="ml-auto">
-          Teacher graded
-        </Badge>
+        <div className="ml-auto flex items-center gap-2">
+          <UndoRedoBar history={draftHistory} />
+          <Badge variant="info">
+            Teacher graded
+          </Badge>
+        </div>
       </div>
 
       {errors.length > 0 && (
@@ -291,7 +351,7 @@ export function WritingTaskEditor({
             <Input
               id="wt-title"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
               placeholder={meta.label}
             />
           </Field>
@@ -304,7 +364,7 @@ export function WritingTaskEditor({
             <Textarea
               id="wt-instr"
               value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
+              onChange={(e) => setDraft((prev) => ({ ...prev, instructions: e.target.value }))}
               className="min-h-20"
               placeholder={meta.time}
             />
@@ -318,7 +378,7 @@ export function WritingTaskEditor({
             <Textarea
               id="wt-material"
               value={passageText}
-              onChange={(e) => setPassageText(e.target.value)}
+              onChange={(e) => setDraft((prev) => ({ ...prev, passageText: e.target.value }))}
               className="min-h-24"
             />
           </Field>
@@ -374,9 +434,12 @@ export function WritingTaskEditor({
                 id={`wt-prompt-${q.clientKey}`}
                 value={q.prompt}
                 onChange={(e) =>
-                  setQuestions((prev) =>
-                    prev.map((x) => (x.clientKey === q.clientKey ? { ...x, prompt: e.target.value } : x)),
-                  )
+                  setDraft((prev) => ({
+                    ...prev,
+                    questions: prev.questions.map((x) =>
+                      x.clientKey === q.clientKey ? { ...x, prompt: e.target.value } : x,
+                    ),
+                  }))
                 }
                 className="min-h-32"
                 placeholder={meta.placeholder}

@@ -9,6 +9,7 @@ import {
   ArrowUp,
   Eye,
   EyeOff,
+  GripVertical,
   ImagePlus,
   Plus,
   Save,
@@ -46,7 +47,18 @@ import { newPresetQuestion, presetForPart, type QuestionFormatPreset } from "./q
 import { VisualQuestionCanvas, visualScratchKey } from "./visual-editor/VisualQuestionCanvas";
 import { UndoRedoBar } from "./UndoRedoBar";
 import { useUndoableState } from "./undo-history";
-import { TYPES_BY_SKILL, formatMediaUploadError, nextQuestionNumber, sectionNumbers, tx, type Selection } from "./types";
+import { reorderQuestionsWithNumbers } from "./reorder";
+import {
+  TYPES_BY_SKILL,
+  formatMediaUploadError,
+  nextQuestionNumber,
+  sectionNumbers,
+  tx,
+  type LivePreviewDraft,
+  type RegisterSaveFn,
+  type SaveDraftOptions,
+  type Selection,
+} from "./types";
 
 const LISTENING_TYPES = TYPES_BY_SKILL["listening"];
 
@@ -116,14 +128,16 @@ export function ListeningPartEditor({
   onSelect,
   registerSave,
   onDirty,
+  onDraftChange,
 }: {
   examId: string;
   detail: MockExamDetail;
   sectionId: string;
   groupId: string;
   onSelect: (s: Selection) => void;
-  registerSave: (fn: (() => Promise<boolean>) | null) => void;
+  registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
+  onDraftChange?: (draft: LivePreviewDraft | null) => void;
 }) {
   const t = useTranslations("examBuilder");
   const tr = useTranslations("reviewEvidence");
@@ -153,6 +167,8 @@ export function ListeningPartEditor({
   const imageRef = React.useRef<HTMLInputElement | null>(null);
   const [localAudioUrl, setLocalAudioUrl] = React.useState<string | null>(null);
   const [localImageUrl, setLocalImageUrl] = React.useState<string | null>(null);
+  const [dragIndex, setDragIndex] = React.useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = React.useState<number | null>(null);
 
   // Fresh server snapshot per part (parent keys by groupId).
   const [snapshot, setSnapshot] = React.useState<BuilderPart | null>(() => (group ? toBuilderPart(group) : null));
@@ -193,7 +209,8 @@ export function ListeningPartEditor({
   );
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
-  const save = React.useCallback(async () => {
+  const save = React.useCallback(async (opts?: SaveDraftOptions) => {
+    const silent = opts?.silent === true;
     const g = group;
     if (!part || !g) return false;
     // Visual mode: run the same save body against the visual copies.
@@ -204,34 +221,36 @@ export function ListeningPartEditor({
     }
     setErrors(errs);
     if (errs.length > 0) {
-      // Open every row that needs attention so nothing hides below the fold.
-      setExpanded((prev) => {
-        const next = new Set(prev);
-        for (const q of p.questions) {
-          if (
-            questionIssues(
-              {
-                id: q.clientId,
-                number: q.number,
-                sortOrder: 0,
-                type: q.type,
-                prompt: q.prompt,
-                options: q.options,
-                points: q.points,
-                wordLimit: q.wordLimit ?? null,
-    answerRule: q.answerRule ?? null,
-                correctAnswers: q.correctAnswers,
-              },
-              "listening",
-            ).length > 0 ||
-            isDuplicate(detail, g.id, p.questions, q)
-          ) {
-            next.add(q.clientId);
+      if (!silent) {
+        // Open every row that needs attention so nothing hides below the fold.
+        setExpanded((prev) => {
+          const next = new Set(prev);
+          for (const q of p.questions) {
+            if (
+              questionIssues(
+                {
+                  id: q.clientId,
+                  number: q.number,
+                  sortOrder: 0,
+                  type: q.type,
+                  prompt: q.prompt,
+                  options: q.options,
+                  points: q.points,
+                  wordLimit: q.wordLimit ?? null,
+                  answerRule: q.answerRule ?? null,
+                  correctAnswers: q.correctAnswers,
+                },
+                "listening",
+              ).length > 0 ||
+              isDuplicate(detail, g.id, p.questions, q)
+            ) {
+              next.add(q.clientId);
+            }
           }
-        }
-        return next;
-      });
-      toast.error(tx(t, "fixErrors", "Fix the errors above first."));
+          return next;
+        });
+        toast.error(tx(t, "fixErrors", "Fix the errors above first."));
+      }
       return false;
     }
     setSaving(true);
@@ -261,9 +280,21 @@ export function ListeningPartEditor({
       });
       persistedQuestionIds.current = saved.questions.map((q) => q.id);
       draftVersion.current = saved.version;
+      const idByClient = new Map(p.questions.map((q, index) => [q.clientId, saved.questions[index].id] as const));
       const savedQuestions = p.questions.map((q, index) => ({ ...q, savedQuestionId: saved.questions[index].id }));
       p = { ...p, questions: savedQuestions };
-      partHistory.reset(p);
+      const syncSavedMeta = (item: BuilderPart | null): BuilderPart | null =>
+        item
+          ? {
+              ...item,
+              audioPendingFile: null,
+              audioFileName: item.audioPendingFile ? item.audioPendingFile.name : item.audioFileName,
+              questions: item.questions.map((q) => {
+                const sid = idByClient.get(q.clientId);
+                return sid ? { ...q, savedQuestionId: sid } : q;
+              }),
+            }
+          : item;
       if (mode === "visual") setVisualQuestions(savedQuestions);
       if (p.audioPendingFile || imageFile) {
         const form = new FormData();
@@ -278,16 +309,21 @@ export function ListeningPartEditor({
           const { message, detail: detailText } = formatMediaUploadError(e, t, tc);
           setUploadError(message);
           setUploadErrorDetail(detailText);
-          toast.error(message);
+          if (!silent) toast.error(message);
+          partHistory.sync(syncSavedMeta);
           return false;
         }
       }
-      toast.success(tc("saved"));
+      if (!silent) toast.success(tc("saved"));
       setErrors([]);
       // Keep dirty in sync: baseline now matches the saved state and pending media is consumed.
       const cleaned: BuilderPart = { ...p, audioPendingFile: null, audioFileName: p.audioPendingFile ? p.audioPendingFile.name : p.audioFileName };
       setSnapshot(JSON.parse(JSON.stringify(cleaned)));
-      partHistory.reset(cleaned);
+      if (silent) {
+        partHistory.sync(syncSavedMeta);
+      } else {
+        partHistory.reset(cleaned);
+      }
       if (mode === "visual") {
         setVisualText(cleaned.passageText);
         setVisualQuestions(cleaned.questions);
@@ -305,17 +341,36 @@ export function ListeningPartEditor({
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : tc("unknownError");
       setErrors([msg]);
-      toast.error(msg);
+      if (!silent) toast.error(msg);
       return false;
     } finally {
       setSaving(false);
     }
-  }, [part, group, detail, imageFile, mode, visualText, visualQuestions, saveContent, setMedia, localAudioUrl, localImageUrl, t, tc]);
+  }, [part, group, detail, imageFile, mode, visualText, visualQuestions, saveContent, setMedia, localAudioUrl, localImageUrl, partHistory, t, tc]);
 
   React.useEffect(() => {
-    registerSave(() => save());
+    registerSave((opts) => save(opts));
     return () => registerSave(null);
   }, [registerSave, save]);
+
+  React.useEffect(() => {
+    if (!onDraftChange) return;
+    if (!part || !group) {
+      onDraftChange(null);
+      return;
+    }
+    const effectivePart =
+      mode === "visual" ? { ...part, passageText: visualText, questions: visualQuestions } : part;
+    onDraftChange({
+      groupId: group.id,
+      skill: "listening",
+      group: previewGroup(effectivePart, group),
+      audioSrc: localAudioUrl ?? `/api/backend/mock/groups/${group.id}/audio`,
+      imageSrc: localImageUrl ?? (group.imageUrl ? `/api/backend/mock/groups/${group.id}/image` : null),
+    });
+  }, [onDraftChange, part, group, mode, visualText, visualQuestions, localAudioUrl, localImageUrl]);
+
+  React.useEffect(() => () => onDraftChange?.(null), [onDraftChange]);
 
   if (!section || !group || !part) return null;
 
@@ -771,15 +826,12 @@ export function ListeningPartEditor({
         ) : (
           <ol className="mt-3 space-y-2">
             {part.questions.map((q, index) => {
-              const moveQuestion = (step: -1 | 1) => update((p) => {
-                const questions = [...p.questions];
-                const other = questions[index + step];
-                if (other) {
-                  questions[index + step] = q;
-                  questions[index] = other;
-                }
-                return { ...p, questions };
+              const reorderQuestion = (fromIndex: number, toIndex: number) => update((p) => {
+                const res = reorderQuestionsWithNumbers(p.questions, fromIndex, toIndex, p.contentHtml);
+                if (!res.changed) return p;
+                return { ...p, questions: res.questions, contentHtml: res.contentHtml ?? p.contentHtml };
               });
+              const moveQuestion = (step: -1 | 1) => reorderQuestion(index, index + step);
               const open = expanded.has(q.clientId);
               const issues = questionIssues(
                 {
@@ -801,14 +853,50 @@ export function ListeningPartEditor({
               const answerOk = q.correctAnswers.some((a) => a.trim() !== "");
               const excerpt = q.prompt.trim() ? q.prompt.trim().split("\n")[0].slice(0, 90) : "";
               return (
-                <li key={q.clientId} className={`rounded-field border bg-surface ${bad ? "border-danger-border" : "border-border"}`}>
-                  <button
-                    type="button"
-                    onClick={() => toggleExpanded(q.clientId)}
-                    aria-expanded={open}
-                    aria-label={`${tx(t, "question", "Question")} ${q.number} — ${QTYPE_LABEL[q.type]} — ${open ? tx(t, "collapse", "Collapse") : tx(t, "expand", "Expand")}`}
-                    className="flex w-full items-start gap-2.5 rounded-field px-3 py-2 text-left transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-brand"
-                  >
+                <li
+                  key={q.clientId}
+                  draggable={part.questions.length > 1}
+                  onDragStart={(e) => {
+                    setDragIndex(index);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", String(index));
+                  }}
+                  onDragOver={(e) => {
+                    if (dragIndex == null) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (dragOverIndex !== index) setDragOverIndex(index);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const from = dragIndex ?? Number(e.dataTransfer.getData("text/plain"));
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                    if (Number.isInteger(from) && from !== index) reorderQuestion(from, index);
+                  }}
+                  onDragEnd={() => {
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                  }}
+                  className={`rounded-field border bg-surface transition ${bad ? "border-danger-border" : "border-border"} ${dragOverIndex === index && dragIndex !== index ? "ring-2 ring-brand" : ""} ${dragIndex === index ? "opacity-60" : ""}`}
+                >
+                  <div className="flex items-start gap-1">
+                    {part.questions.length > 1 && (
+                      <span
+                        className="mt-3 ml-2 shrink-0 cursor-grab text-fg-subtle hover:text-fg active:cursor-grabbing"
+                        title={tx(t, "dragToReorder", "Drag to reorder")}
+                        aria-hidden
+                      >
+                        <GripVertical className="size-4" />
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => toggleExpanded(q.clientId)}
+                      aria-expanded={open}
+                      aria-label={`${tx(t, "question", "Question")} ${q.number} — ${QTYPE_LABEL[q.type]} — ${open ? tx(t, "collapse", "Collapse") : tx(t, "expand", "Expand")}`}
+                      className="flex min-w-0 flex-1 items-start gap-2.5 rounded-field px-3 py-2 text-left transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-brand"
+                    >
                     <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-chip border border-border bg-surface-hover text-sm font-bold text-fg tabular-nums" aria-hidden>
                       {q.number}
                     </span>
@@ -847,6 +935,7 @@ export function ListeningPartEditor({
                     </span>
                     <ChevronDown className={`mt-1 size-4 shrink-0 text-fg-subtle transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
                   </button>
+                  </div>
                   {open && (
                     <div className="border-t border-border p-3">
                       <div className="mb-2 flex gap-1">

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Eye, EyeOff, ImagePlus, Music, Plus, Save, Sparkles, Trash2, Upload } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, ImagePlus, Music, Plus, Save, Sparkles, Trash2, Upload } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -31,7 +31,19 @@ import { multilevelPartSummary } from "./multilevel-part-guidance";
 import { VisualQuestionCanvas } from "./visual-editor/VisualQuestionCanvas";
 import { UndoRedoBar } from "./UndoRedoBar";
 import { useUndoableState } from "./undo-history";
-import { SKILL_META, TYPES_BY_SKILL, formatMediaUploadError, nextQuestionNumber, sectionNumbers, tx, type Selection } from "./types";
+import { reorderQuestionsWithNumbers } from "./reorder";
+import {
+  SKILL_META,
+  TYPES_BY_SKILL,
+  formatMediaUploadError,
+  nextQuestionNumber,
+  sectionNumbers,
+  tx,
+  type LivePreviewDraft,
+  type RegisterSaveFn,
+  type SaveDraftOptions,
+  type Selection,
+} from "./types";
 
 function toBuilder(group: MockExamDetail["sections"][number]["groups"][number]): BuilderPart {
   return {
@@ -90,14 +102,16 @@ export function GroupEditor({
   onSelect,
   registerSave,
   onDirty,
+  onDraftChange,
 }: {
   examId: string;
   detail: MockExamDetail;
   sectionId: string;
   groupId: string;
   onSelect: (s: Selection) => void;
-  registerSave: (fn: (() => Promise<boolean>) | null) => void;
+  registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
+  onDraftChange?: (draft: LivePreviewDraft | null) => void;
 }) {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
@@ -124,6 +138,8 @@ export function GroupEditor({
   const imageRef = React.useRef<HTMLInputElement | null>(null);
   const [localAudioUrl, setLocalAudioUrl] = React.useState<string | null>(null);
   const [localImageUrl, setLocalImageUrl] = React.useState<string | null>(null);
+  const [dragIndex, setDragIndex] = React.useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = React.useState<number | null>(null);
 
   // Fresh server snapshot per group (parent keys by groupId).
   const [snapshot, setSnapshot] = React.useState<BuilderPart | null>(() => (group ? toBuilder(group) : null));
@@ -178,7 +194,8 @@ export function GroupEditor({
     });
   }, [detail.type, group, section, groupId, skill, part, imageFile]);
 
-  const save = React.useCallback(async () => {
+  const save = React.useCallback(async (opts?: SaveDraftOptions) => {
+    const silent = opts?.silent === true;
     const g = group;
     if (!part || !g) return false;
     // Visual mode: run the same save body against the visual copies.
@@ -190,7 +207,7 @@ export function GroupEditor({
     }
     setErrors(errs);
     if (errs.length > 0) {
-      toast.error(tx(t, "fixErrors", "Fix the errors above first."));
+      if (!silent) toast.error(tx(t, "fixErrors", "Fix the errors above first."));
       return false;
     }
     setSaving(true);
@@ -216,9 +233,21 @@ export function GroupEditor({
       });
       persistedQuestionIds.current = saved.questions.map((q) => q.id);
       draftVersion.current = saved.version;
+      const idByClient = new Map(p.questions.map((q, index) => [q.clientId, saved.questions[index].id] as const));
       const savedQuestions = p.questions.map((q, index) => ({ ...q, savedQuestionId: saved.questions[index].id }));
       p = { ...p, questions: savedQuestions };
-      partHistory.reset(p);
+      const syncSavedMeta = (item: BuilderPart | null): BuilderPart | null =>
+        item
+          ? {
+              ...item,
+              audioPendingFile: null,
+              audioFileName: item.audioPendingFile ? item.audioPendingFile.name : item.audioFileName,
+              questions: item.questions.map((q) => {
+                const sid = idByClient.get(q.clientId);
+                return sid ? { ...q, savedQuestionId: sid } : q;
+              }),
+            }
+          : item;
       if (mode === "visual") setVisualQuestions(savedQuestions);
       if (p.audioPendingFile || imageFile) {
         const form = new FormData();
@@ -230,15 +259,20 @@ export function GroupEditor({
         } catch (e) {
           const { message } = formatMediaUploadError(e, t, tc);
           setErrors([message]);
-          toast.error(message);
+          if (!silent) toast.error(message);
+          partHistory.sync(syncSavedMeta);
           return false;
         }
       }
-      toast.success(tc("saved"));
+      if (!silent) toast.success(tc("saved"));
       setErrors([]);
       const cleaned: BuilderPart = { ...p, audioPendingFile: null, audioFileName: p.audioPendingFile ? p.audioPendingFile.name : p.audioFileName };
       setSnapshot(JSON.parse(JSON.stringify(cleaned)));
-      partHistory.reset(cleaned);
+      if (silent) {
+        partHistory.sync(syncSavedMeta);
+      } else {
+        partHistory.reset(cleaned);
+      }
       if (mode === "visual") {
         setVisualText(cleaned.passageText);
         setVisualQuestions(cleaned.questions);
@@ -256,17 +290,36 @@ export function GroupEditor({
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : tc("unknownError");
       setErrors([msg]);
-      toast.error(msg);
+      if (!silent) toast.error(msg);
       return false;
     } finally {
       setSaving(false);
     }
-  }, [part, group, imageFile, mode, visualText, visualQuestions, saveContent, setMedia, localAudioUrl, localImageUrl, t, tc]);
+  }, [part, group, imageFile, mode, visualText, visualQuestions, saveContent, setMedia, localAudioUrl, localImageUrl, partHistory, t, tc]);
 
   React.useEffect(() => {
-    registerSave(() => save());
+    registerSave((opts) => save(opts));
     return () => registerSave(null);
   }, [registerSave, save]);
+
+  React.useEffect(() => {
+    if (!onDraftChange) return;
+    if (!part || !group) {
+      onDraftChange(null);
+      return;
+    }
+    const effectivePart =
+      mode === "visual" ? { ...part, passageText: visualText, questions: visualQuestions } : part;
+    onDraftChange({
+      groupId: group.id,
+      skill,
+      group: previewGroup(effectivePart, group),
+      audioSrc: localAudioUrl ?? `/api/backend/mock/groups/${group.id}/audio`,
+      imageSrc: localImageUrl ?? (group.imageUrl ? `/api/backend/mock/groups/${group.id}/image` : null),
+    });
+  }, [onDraftChange, part, group, skill, mode, visualText, visualQuestions, localAudioUrl, localImageUrl]);
+
+  React.useEffect(() => () => onDraftChange?.(null), [onDraftChange]);
 
   if (!section || !group || !part) return null;
 
@@ -766,23 +819,94 @@ export function GroupEditor({
         </Card>
       ) : (
         <div className="space-y-3">
-          {part.questions.map((q) => (
-            <QuestionEditor
-              key={q.clientId}
-              question={q}
-              skill={skill}
-              allowedTypes={allowedTypes}
-              onChange={(next) =>
-                update((p) => ({
-                  ...p,
-                  questions: p.questions.map((x) => (x.clientId === q.clientId ? { ...next, ...(specificationPart ? { points: specificationPart.rawMax ?? 1 } : {}) } : x)),
-                }))
-              }
-              onRemove={() =>
-                update((p) => ({ ...p, questions: p.questions.filter((x) => x.clientId !== q.clientId) }))
-              }
-            />
-          ))}
+          {part.questions.map((q, qi) => {
+            const handleReorder = (from: number, to: number) => {
+              update((p) => {
+                const res = reorderQuestionsWithNumbers(p.questions, from, to, p.contentHtml);
+                if (!res.changed) return p;
+                return { ...p, questions: res.questions, contentHtml: res.contentHtml ?? p.contentHtml };
+              });
+            };
+            return (
+              <div
+                key={q.clientId}
+                draggable={part.questions.length > 1}
+                onDragStart={(e) => {
+                  setDragIndex(qi);
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", String(qi));
+                }}
+                onDragOver={(e) => {
+                  if (dragIndex == null) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dragOverIndex !== qi) setDragOverIndex(qi);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const from = dragIndex ?? Number(e.dataTransfer.getData("text/plain"));
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                  if (Number.isInteger(from) && from !== qi) handleReorder(from, qi);
+                }}
+                onDragEnd={() => {
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                }}
+                className={`rounded-card transition ${dragOverIndex === qi && dragIndex !== qi ? "ring-2 ring-brand" : ""} ${dragIndex === qi ? "opacity-60" : ""}`}
+              >
+                {part.questions.length > 1 && (
+                  <div className="mb-1 flex items-center justify-between px-1">
+                    <span
+                      className="inline-flex cursor-grab items-center gap-1 text-[11px] text-fg-subtle active:cursor-grabbing"
+                      title={tx(t, "dragToReorder", "Drag to reorder")}
+                    >
+                      <GripVertical className="size-3.5" aria-hidden />
+                      <span>{tx(t, "dragToReorder", "Drag to reorder")}</span>
+                    </span>
+                    <div className="flex items-center gap-0.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 w-6 p-0"
+                        disabled={qi === 0}
+                        aria-label={`${tx(t, "moveUp", "Move question")} ${q.number} ${tx(t, "up", "up")}`}
+                        onClick={() => handleReorder(qi, qi - 1)}
+                      >
+                        <ArrowUp className="size-3.5" aria-hidden />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 w-6 p-0"
+                        disabled={qi === part.questions.length - 1}
+                        aria-label={`${tx(t, "moveDown", "Move question")} ${q.number} ${tx(t, "down", "down")}`}
+                        onClick={() => handleReorder(qi, qi + 1)}
+                      >
+                        <ArrowDown className="size-3.5" aria-hidden />
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                <QuestionEditor
+                  question={q}
+                  skill={skill}
+                  allowedTypes={allowedTypes}
+                  onChange={(next) =>
+                    update((p) => ({
+                      ...p,
+                      questions: p.questions.map((x) => (x.clientId === q.clientId ? { ...next, ...(specificationPart ? { points: specificationPart.rawMax ?? 1 } : {}) } : x)),
+                    }))
+                  }
+                  onRemove={() =>
+                    update((p) => ({ ...p, questions: p.questions.filter((x) => x.clientId !== q.clientId) }))
+                  }
+                />
+              </div>
+            );
+          })}
         </div>
       )}
 

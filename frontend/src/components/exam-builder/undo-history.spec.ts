@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createHistory, historyReducer, shortcutFor, type History, type HistoryAction } from "./undo-history";
+import { DEFAULT_UNDO_LIMIT, createHistory, historyReducer, shortcutFor, type History, type HistoryAction } from "./undo-history";
 
 type Part = { prompt: string; options: string[] };
 const set = (value: Part | ((p: Part) => Part), at: number): HistoryAction<Part> => ({ type: "set", value, at, coalesceMs: 600, limit: 3 });
@@ -46,6 +46,45 @@ describe("editor undo history", () => {
     for (let i = 0; i < 6; i++) s = run(s, set((p) => ({ ...p, prompt: String(i) }), 1000 * (i + 1)));
     expect(s.past).toHaveLength(3);
     expect(run(s, set((p) => p, 99999))).toBe(s);
+  });
+
+  it("caps default undo history at 30 snapshots to keep memory usage low", () => {
+    expect(DEFAULT_UNDO_LIMIT).toBe(30);
+    let s = start;
+    for (let i = 0; i < 45; i++) {
+      s = run(s, {
+        type: "set",
+        value: (p) => ({ ...p, prompt: `step-${i}` }),
+        at: (i + 1) * 1000,
+        coalesceMs: 600,
+        limit: DEFAULT_UNDO_LIMIT,
+      });
+    }
+    expect(s.past).toHaveLength(30);
+    expect(s.present.prompt).toBe("step-44");
+  });
+
+  it("sync updates metadata across past, present, and future without clearing undo/redo history", () => {
+    let s = run(
+      start,
+      set((p) => ({ ...p, prompt: "first" }), 1000),
+      set((p) => ({ ...p, prompt: "second" }), 3000),
+      { type: "undo" },
+    );
+    expect(s.past).toHaveLength(1);
+    expect(s.present.prompt).toBe("first");
+    expect(s.future).toHaveLength(1);
+
+    s = run(s, { type: "sync", map: (p) => ({ ...p, options: [...p.options, "synced-id"] }) });
+    expect(s.past).toHaveLength(1);
+    expect(s.future).toHaveLength(1);
+    expect(s.past[0].options).toContain("synced-id");
+    expect(s.present.options).toContain("synced-id");
+    expect(s.future[0].options).toContain("synced-id");
+
+    // Undo and redo continue working cleanly after auto-save sync
+    expect(run(s, { type: "undo" }).present.prompt).toBe("");
+    expect(run(s, { type: "redo" }).present.prompt).toBe("second");
   });
 });
 

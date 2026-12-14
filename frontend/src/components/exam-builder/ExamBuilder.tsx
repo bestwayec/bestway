@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   ClipboardList,
+  Columns2,
   Copy,
   Download,
   Eye,
@@ -15,6 +16,7 @@ import {
   Rocket,
   Save,
   Sparkles,
+  X,
   XCircle,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -32,6 +34,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PreviewDialog } from "@/components/exam-builder/PreviewDialog";
+import { StudentPreview, type PreviewGroup } from "@/components/exam-builder/StudentPreview";
 import { ImportProvenanceDialog } from "@/components/exam-builder/ImportProvenanceDialog";
 import { SmartBulkImportModal } from "@/components/exam-builder/SmartBulkImportModal";
 import { JsonImportDialog } from "@/components/exam-builder/JsonImportDialog";
@@ -66,7 +69,46 @@ import { SectionPanel } from "./SectionPanel";
 import { Sidebar } from "./Sidebar";
 import { BuilderStepper } from "./BuilderStepper";
 import { builderSteps, stepForSelection, type BuilderStep, type StepId } from "./builder-steps";
-import { SKILL_META, questionCountLabel, selectionKey, tx, type Selection } from "./types";
+import {
+  SKILL_META,
+  questionCountLabel,
+  selectionKey,
+  tx,
+  type LivePreviewDraft,
+  type RegisterSaveFn,
+  type SaveDraftOptions,
+  type Selection,
+} from "./types";
+
+const AUTO_SAVE_DEBOUNCE_MS = 2500;
+
+function serverGroupToPreview(group: MockExamDetail["sections"][number]["groups"][number]): PreviewGroup {
+  return {
+    id: group.id,
+    stimulusRef: group.stimulusRef,
+    partNumber: group.partNumber,
+    title: group.title,
+    instructions: group.instructions,
+    passageText: group.passageText,
+    contentHtml: group.contentHtml,
+    contentLayout: group.contentLayout,
+    optionsReusable: group.optionsReusable,
+    hasAudio: group.hasAudio,
+    imageUrl: group.imageUrl,
+    questions: group.questions.map((q) => ({
+      id: q.id,
+      number: q.number,
+      displayNumber: q.displayNumber,
+      displayNumberEnd: q.displayNumberEnd,
+      type: q.type,
+      prompt: q.prompt || "(empty question)",
+      options: q.options,
+      points: q.points,
+      wordLimit: q.wordLimit,
+      answerRule: q.answerRule ?? null,
+    })),
+  };
+}
 
 type ItemStatus = "ready" | "attention" | "empty";
 
@@ -229,7 +271,13 @@ export function ExamBuilder({ examId }: { examId: string }) {
   const [lastSavedAt, setLastSavedAt] = React.useState<Date | null>(null);
   const [pendingSel, setPendingSel] = React.useState<Selection | null>(null);
   const [pendingExit, setPendingExit] = React.useState(false);
-  const saveRef = React.useRef<(() => Promise<boolean>) | null>(null);
+  const [splitPreview, setSplitPreview] = React.useState(false);
+  const [liveDraft, setLiveDraft] = React.useState<LivePreviewDraft | null>(null);
+  const [editSeq, setEditSeq] = React.useState(0);
+  const saveRef = React.useRef<((opts?: SaveDraftOptions) => Promise<boolean>) | null>(null);
+  const savingRef = React.useRef(false);
+  const savePromiseRef = React.useRef<Promise<boolean> | null>(null);
+  const lastAutoSaveSeqRef = React.useRef(0);
   const topAnchorRef = React.useRef<HTMLDivElement | null>(null);
   const firstRenderRef = React.useRef(true);
 
@@ -331,63 +379,134 @@ export function ExamBuilder({ examId }: { examId: string }) {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
-  const registerSave = React.useCallback((fn: (() => Promise<boolean>) | null) => {
+  const registerSave = React.useCallback<RegisterSaveFn>((fn) => {
     saveRef.current = fn;
+  }, []);
+
+  const bumpActivity = React.useCallback(() => {
+    setEditSeq((n) => n + 1);
   }, []);
 
   const handleDirty = React.useCallback(
     (d: boolean) => {
       setDirty(d);
-      if (d) setSaveError(null);
+      if (d) {
+        setSaveError(null);
+        setEditSeq((n) => n + 1);
+      }
     },
     [],
   );
 
-  async function handleSaveDraft(): Promise<boolean> {
-    if (saving) return false;
-    if (!saveRef.current) {
-      toast.success(tx(t, "draftSavedIdle", "Draft saved — nothing pending."));
-      return true;
+  const handleDraftChange = React.useCallback((draft: LivePreviewDraft | null) => {
+    setLiveDraft(draft);
+    if (draft) {
+      setEditSeq((n) => n + 1);
     }
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const ok = await saveRef.current();
-      if (ok) {
-        setDirty(false);
-        setLastSavedAt(new Date());
-        toast.success(tx(t, "draftSaved", "Draft saved."));
+  }, []);
+
+  const isDraftAutoSaveEligible = Boolean(
+    detail && !detail.isPublished && lifecycleOf(detail) !== "archived",
+  );
+
+  const executeSave = React.useCallback(
+    async (opts?: SaveDraftOptions): Promise<boolean> => {
+      const silent = opts?.silent === true;
+      if (savingRef.current && savePromiseRef.current) {
+        return savePromiseRef.current;
+      }
+      if (!saveRef.current) {
+        if (!silent) toast.success(tx(t, "draftSavedIdle", "Draft saved — nothing pending."));
         return true;
       }
-      // Validation or server rejection: edits stay intact in the panel, the
-      // indicator switches to the failure state with a Retry action.
-      setSaveError(tx(t, "saveFailedDetail", "Changes could not be saved."));
-      return false;
-    } catch (e) {
-      const { ApiError } = await import("@/lib/api-client");
-      const raw = e instanceof ApiError ? e.message : e instanceof Error ? e.message : null;
-      // Never surface raw fetch/network strings to the user as primary copy.
-      const looksTechnical =
-        !!raw &&
-        (raw.includes("Failed to fetch") || raw.startsWith("AxiosError") || raw.includes("NetworkError"));
-      const msg = e instanceof ApiError ? raw! : looksTechnical ? tx(t, "saveFailedDetail", "Changes could not be saved.") : raw ?? tc("unknownError");
-      setSaveError(msg);
-      toast.error(looksTechnical ? tx(t, "saveFailedDetail", "Changes could not be saved.") : msg);
-      if (looksTechnical) console.error("[exam-builder] save failed", e);
-      return false;
-    } finally {
-      setSaving(false);
-    }
+      savingRef.current = true;
+      setSaving(true);
+      setSaveError(null);
+      const run = (async () => {
+        try {
+          const ok = await saveRef.current!({ silent });
+          if (ok) {
+            setDirty(false);
+            setLastSavedAt(new Date());
+            if (!silent) toast.success(tx(t, "draftSaved", "Draft saved."));
+            return true;
+          }
+          // Validation or server rejection: edits stay intact in the panel, the
+          // indicator switches to the failure state with a Retry action.
+          setSaveError(tx(t, "saveFailedDetail", "Changes could not be saved."));
+          return false;
+        } catch (e) {
+          const { ApiError } = await import("@/lib/api-client");
+          const raw = e instanceof ApiError ? e.message : e instanceof Error ? e.message : null;
+          // Never surface raw fetch/network strings to the user as primary copy.
+          const looksTechnical =
+            !!raw &&
+            (raw.includes("Failed to fetch") || raw.startsWith("AxiosError") || raw.includes("NetworkError"));
+          const msg = e instanceof ApiError ? raw! : looksTechnical ? tx(t, "saveFailedDetail", "Changes could not be saved.") : raw ?? tc("unknownError");
+          setSaveError(msg);
+          if (!silent) toast.error(looksTechnical ? tx(t, "saveFailedDetail", "Changes could not be saved.") : msg);
+          if (looksTechnical) console.error("[exam-builder] save failed", e);
+          return false;
+        } finally {
+          savingRef.current = false;
+          savePromiseRef.current = null;
+          setSaving(false);
+        }
+      })();
+      savePromiseRef.current = run;
+      return run;
+    },
+    [t, tc],
+  );
+
+  async function handleSaveDraft(): Promise<boolean> {
+    return executeSave({ silent: false });
   }
 
-  /** Navigation guard: never silently drop unsaved editor changes. */
+  // Debounced background auto-save (~2.5s after last edit) for draft exams.
+  React.useEffect(() => {
+    if (!isDraftAutoSaveEligible || !dirty || saving || !saveRef.current) return;
+    if (saveError && editSeq <= lastAutoSaveSeqRef.current) return;
+    const seqAtSchedule = editSeq;
+    const timer = window.setTimeout(() => {
+      lastAutoSaveSeqRef.current = seqAtSchedule;
+      void executeSave({ silent: true });
+    }, AUTO_SAVE_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [isDraftAutoSaveEligible, dirty, saving, saveError, editSeq, executeSave]);
+
+  /** Navigation guard: flush pending draft auto-save seamlessly; only prompt if unsaved edits cannot be auto-persisted. */
   function requestSelect(next: Selection) {
     if (selectionKey(next) === effKey) return;
-    if (dirty) {
-      setPendingSel(next);
+    if (!dirty) {
+      setSelection(next);
       return;
     }
-    setSelection(next);
+    if (isDraftAutoSaveEligible && !saveError && saveRef.current) {
+      void (async () => {
+        const ok = await executeSave({ silent: true });
+        if (ok) setSelection(next);
+        else setPendingSel(next);
+      })();
+      return;
+    }
+    setPendingSel(next);
+  }
+
+  function requestExit() {
+    if (!dirty) {
+      router.push("/exam-builder");
+      return;
+    }
+    if (isDraftAutoSaveEligible && !saveError && saveRef.current) {
+      void (async () => {
+        const ok = await executeSave({ silent: true });
+        if (ok) router.push("/exam-builder");
+        else setPendingExit(true);
+      })();
+      return;
+    }
+    setPendingExit(true);
   }
 
   if (examQ.isLoading) {
@@ -424,15 +543,15 @@ export function ExamBuilder({ examId }: { examId: string }) {
       : null;
 
   const saveState = saving ? (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-fg-muted" role="status">
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-fg-muted" role="status" data-testid="autosave-status">
       <Loader2 className="size-3.5 animate-spin" aria-hidden />
       {tx(t, "saving", "Saving…")}
     </span>
   ) : saveError ? (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-danger" role="alert">
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-danger" role="alert" data-testid="autosave-status">
       <XCircle className="size-3.5" aria-hidden />
-      <span title={tx(t, "saveFailedDetail", "Changes could not be saved.")}>
-        {tx(t, "saveFailed", "Save failed")}
+      <span title={saveError}>
+        {tx(t, "saveFailed", "Save failed")} —
       </span>
       <button
         type="button"
@@ -445,16 +564,18 @@ export function ExamBuilder({ examId }: { examId: string }) {
       </button>
     </span>
   ) : dirty ? (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning" role="status">
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning" role="status" data-testid="autosave-status">
       <span className="size-2 rounded-full bg-warning" aria-hidden />
-      {tx(t, "unsaved", "Unsaved changes")}
+      {isDraftAutoSaveEligible
+        ? tx(t, "unsavedAutoSavePending", "Unsaved · auto-saving…")
+        : tx(t, "unsaved", "Unsaved changes")}
     </span>
   ) : (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success" role="status">
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success" role="status" data-testid="autosave-status">
       <CheckCircle2 className="size-3.5" aria-hidden />
       {lastSavedAt
-        ? `${tx(t, "saved", "Saved")} · ${lastSavedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-        : tx(t, "saved", "Saved")}
+        ? `${tx(t, "allChangesSaved", "All changes saved")} · ${lastSavedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+        : tx(t, "allChangesSaved", "All changes saved")}
     </span>
   );
 
@@ -470,13 +591,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
               size="sm"
               variant="ghost"
               aria-label={tx(t, "backToList", "Back to exams")}
-              onClick={() => {
-                if (dirty) {
-                  setPendingExit(true);
-                  return;
-                }
-                router.push("/exam-builder");
-              }}
+              onClick={requestExit}
               className="shrink-0"
             >
               <ArrowLeft className="size-4" aria-hidden />
@@ -523,6 +638,20 @@ export function ExamBuilder({ examId }: { examId: string }) {
             <Button size="sm" variant="outline" onClick={() => { setPreviewed(true); setPreviewOpen(true); }} className="min-h-9 justify-center max-sm:w-full sm:min-h-0">
               <Eye className="size-4 shrink-0" aria-hidden />
               <span className="truncate">{tx(t, "preview", "Preview")}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant={splitPreview ? "subtle" : "outline"}
+              aria-pressed={splitPreview}
+              onClick={() => {
+                setPreviewed(true);
+                setSplitPreview((v) => !v);
+              }}
+              data-testid="toggle-split-preview"
+              className={`hidden min-h-0 justify-center lg:inline-flex ${splitPreview ? "border border-brand/50 bg-brand/15 text-brand-subtle-fg" : ""}`}
+            >
+              <Columns2 className="size-4 shrink-0" aria-hidden />
+              <span className="truncate">{tx(t, "splitPreview", "Split preview")}</span>
             </Button>
             <Button
               size="sm"
@@ -687,6 +816,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
 
           <EditorContextBar detail={detail} selection={effective} />
 
+          <div className={splitPreview ? "lg:grid lg:grid-cols-2 lg:items-start lg:gap-4" : ""}>
           <main className="min-w-0" aria-live="off">
             {effective.kind === "overview" && (
               <OverviewPanel
@@ -695,6 +825,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onActivity={bumpActivity}
               />
             )}
             {effective.kind === "section" && activeSection && activeSection.skill === "listening" && detail.type !== 'multilevel' && (
@@ -706,6 +837,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onActivity={bumpActivity}
               />
             )}
             {effective.kind === "section" && activeSection && activeSection.skill === "reading" && detail.type !== 'multilevel' && (
@@ -717,6 +849,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onActivity={bumpActivity}
               />
             )}
             {effective.kind === "section" && activeSection && activeSection.skill === "writing" && detail.type !== 'multilevel' && (
@@ -728,6 +861,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onActivity={bumpActivity}
               />
             )}
             {effective.kind === "section" && activeSection && activeSection.skill === "speaking" && detail.type !== 'multilevel' && (
@@ -739,6 +873,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onActivity={bumpActivity}
               />
             )}
             {effective.kind === "section" && activeSection && (detail.type === 'multilevel' || (activeSection.skill !== "listening" && activeSection.skill !== "reading" && activeSection.skill !== "writing" && activeSection.skill !== "speaking")) && (
@@ -750,6 +885,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onActivity={bumpActivity}
                 onOpenJsonImport={() => setJsonImportOpen(true)}
               />
             )}
@@ -763,6 +899,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onDraftChange={handleDraftChange}
               />
             )}
             {effective.kind === "group" && activeGroup && activeGroup.s.skill === "reading" && detail.type !== 'multilevel' && (
@@ -775,6 +912,8 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onDraftChange={handleDraftChange}
+                splitMode={splitPreview}
               />
             )}
             {effective.kind === "group" && activeGroup && activeGroup.s.skill === "writing" && detail.type !== 'multilevel' && (
@@ -787,6 +926,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onDraftChange={handleDraftChange}
               />
             )}
             {effective.kind === "group" && activeGroup && activeGroup.s.skill === "speaking" && detail.type !== 'multilevel' && (
@@ -799,6 +939,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onDraftChange={handleDraftChange}
               />
             )}
             {effective.kind === "group" && activeGroup && (detail.type === 'multilevel' || (activeGroup.s.skill !== "listening" && activeGroup.s.skill !== "reading" && activeGroup.s.skill !== "writing" && activeGroup.s.skill !== "speaking")) && (
@@ -811,6 +952,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}
+                onDraftChange={handleDraftChange}
               />
             )}
             {effective.kind === "review" && (
@@ -821,6 +963,9 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 onFix={requestSelect}
                 onPreview={() => setPreviewOpen(true)}
                 onSaveDraft={() => void handleSaveDraft()}
+                registerSave={registerSave}
+                onDirty={handleDirty}
+                onActivity={bumpActivity}
               />
             )}
             {effective.kind === "publish" && (
@@ -835,6 +980,93 @@ export function ExamBuilder({ examId }: { examId: string }) {
               />
             )}
           </main>
+
+          {splitPreview && (
+            <aside
+              aria-label={tx(t, "liveStudentPreview", "Live student preview")}
+              data-testid="split-live-preview"
+              className="hidden min-w-0 lg:block"
+            >
+              <div className="scrollbar-thin sticky top-32 max-h-[calc(100vh-9.5rem)] space-y-3 overflow-y-auto rounded-card border border-border bg-surface p-4">
+                <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brand">
+                      {tx(t, "liveStudentPreview", "Live student preview")}
+                    </p>
+                    <p className="truncate text-xs text-fg-muted">
+                      {tx(t, "livePreviewSyncHint", "Updates instantly as you edit text, options, or gaps.")}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 w-7 shrink-0 p-0"
+                    onClick={() => setSplitPreview(false)}
+                    aria-label={tx(t, "closeSplitPreview", "Close split preview")}
+                  >
+                    <X className="size-4" aria-hidden />
+                  </Button>
+                </div>
+
+                {effective.kind === "group" && liveDraft ? (
+                  <StudentPreview
+                    group={liveDraft.group}
+                    skill={liveDraft.skill}
+                    audioSrc={liveDraft.audioSrc}
+                    imageSrc={liveDraft.imageSrc}
+                    variant="split"
+                  />
+                ) : effective.kind === "group" && activeGroup ? (
+                  <StudentPreview
+                    group={serverGroupToPreview(activeGroup.g)}
+                    skill={activeGroup.s.skill}
+                    variant="split"
+                  />
+                ) : effective.kind === "section" && activeSection ? (
+                  activeSection.groups.length > 0 ? (
+                    <div className="space-y-6">
+                      {[...activeSection.groups]
+                        .sort((a, b) => a.sortOrder - b.sortOrder)
+                        .map((g) => (
+                          <div key={g.id} className="border-b border-border pb-5 last:border-b-0 last:pb-0">
+                            <StudentPreview
+                              group={serverGroupToPreview(g)}
+                              skill={activeSection.skill}
+                              variant="split"
+                            />
+                          </div>
+                        ))}
+                    </div>
+                  ) : (
+                    <p className="py-6 text-center text-sm text-fg-muted">
+                      {tx(t, "noQuestionsPreview", "No questions yet.")}
+                    </p>
+                  )
+                ) : (() => {
+                  const firstSec = detail.sections.find((s) => s.groups.length > 0);
+                  const firstGrp = firstSec
+                    ? [...firstSec.groups].sort((a, b) => a.sortOrder - b.sortOrder)[0]
+                    : null;
+                  if (!firstSec || !firstGrp) {
+                    return (
+                      <p className="py-6 text-center text-sm text-fg-muted">
+                        {tx(t, "splitPreviewSelectHint", "Select a section or question block to preview the student view live.")}
+                      </p>
+                    );
+                  }
+                  return (
+                    <StudentPreview
+                      group={serverGroupToPreview(firstGrp)}
+                      skill={firstSec.skill}
+                      variant="split"
+                    />
+                  );
+                })()}
+              </div>
+            </aside>
+          )}
+          </div>
         </div>
       </div>
 
