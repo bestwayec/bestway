@@ -7,6 +7,7 @@ import {
   GraduationCap,
   Images,
   LayoutDashboard,
+  MessageCircle,
   Newspaper,
   PlaySquare,
   ScrollText,
@@ -48,6 +49,7 @@ const NAV: NavItem[] = [
   { href: "/payments", key: "payments", icon: Wallet, roles: STAFF, mobile: true },
   { href: "/students", key: "students", icon: Users, roles: OFFICE, mobile: true },
   { href: "/groups", key: "groups", icon: BookOpen, roles: STAFF },
+  { href: "/messages", key: "messages", icon: MessageCircle, roles: ["student", "teacher", "admin", "super_admin"], mobile: true },
   // Teachers: /dashboard IS the Teacher Workspace, so the separate entry is shown to the office only (no duplicate menu).
   { href: "/teacher", key: "teacherWorkspace", icon: GraduationCap, roles: OFFICE, mobile: true },
   { href: "/teacher/results", key: "homework", icon: ClipboardList, roles: STAFF, mobile: true },
@@ -101,6 +103,7 @@ export function primaryNavForRole(role: Role): NavItem[] {
 export function secondaryNavForRole(role: Role): NavItem[] {
   if (role === "student") {
     return [
+      { href: "/messages", key: "messages", icon: MessageCircle, roles: ["student"] },
       { href: "/videos", key: "videos", icon: PlaySquare, roles: ["student"] },
       { href: "/vocabulary", key: "vocabulary", icon: BookA, roles: ["student"] },
       { href: "/bamboozle", key: "bamboozle", icon: Swords, roles: ["student"] },
@@ -143,6 +146,7 @@ export const NAV_SECTION_ORDER: NavSectionId[] = ["learning", "exams", "users", 
 const SECTION_OF: Record<string, NavSectionId> = {
   teacherWorkspace: "learning",
   groups: "learning",
+  messages: "learning",
   vocabulary: "learning",
   bamboozle: "learning",
   videos: "learning",

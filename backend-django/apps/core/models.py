@@ -1563,3 +1563,123 @@ class RunnerGameSession(models.Model):
         return f"Runner {self.student_id} - {self.score} pts ({self.accuracy_percent}%)"
 
 
+# ============================================================================
+# IN-APP MESSENGER (WAVE 2 — PHASE 2): GROUP CHATS, TEACHER-STUDENT DMS & VOICE
+# ============================================================================
+
+
+class ChatThread(models.Model):
+    """Conversation thread: either 1:1 with an active Group or a Direct Message between two users."""
+
+    TYPE_CHOICES = [
+        ("group", "Group"),
+        ("direct", "Direct"),
+    ]
+
+    id = models.CharField(primary_key=True, max_length=255, default=uuid4_str)
+    type = models.CharField(max_length=16, choices=TYPE_CHOICES, db_index=True)
+    group = models.OneToOneField(
+        Group,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        db_constraint=False,
+        related_name="chat_thread",
+    )
+    direct_key = models.CharField(max_length=520, null=True, blank=True, unique=True)
+    participants = models.ManyToManyField(
+        User,
+        through="ChatParticipant",
+        related_name="chat_threads",
+    )
+    last_message_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "ChatThread"
+        ordering = ["-last_message_at", "-created_at"]
+        indexes = [
+            models.Index(fields=["type", "-last_message_at"], name="chat_thread_type_last_idx"),
+        ]
+
+    def __str__(self):
+        return f"ChatThread({self.type}:{self.group_id or self.direct_key or self.id})"
+
+
+class ChatParticipant(models.Model):
+    """Per-user thread membership, read watermark, and mute preference."""
+
+    id = models.BigAutoField(primary_key=True)
+    thread = models.ForeignKey(
+        ChatThread,
+        on_delete=models.CASCADE,
+        related_name="memberships",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        db_constraint=False,
+        related_name="chat_memberships",
+    )
+    last_read_at = models.DateTimeField(null=True, blank=True)
+    muted = models.BooleanField(default=False)
+    joined_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "ChatParticipant"
+        constraints = [
+            models.UniqueConstraint(fields=["thread", "user"], name="unique_chat_participant"),
+        ]
+        indexes = [
+            models.Index(fields=["user", "thread"], name="chat_participant_user_idx"),
+        ]
+
+    def __str__(self):
+        return f"ChatParticipant({self.thread_id}:{self.user_id})"
+
+
+class ChatMessage(models.Model):
+    """Message inside a ChatThread: text, 60s voice note, clickable assignment/result card, or system notice."""
+
+    KIND_CHOICES = [
+        ("text", "Text"),
+        ("voice", "Voice Note"),
+        ("result_card", "Exam Result Card"),
+        ("assignment_card", "Assignment Card"),
+        ("system", "System"),
+    ]
+
+    id = models.CharField(primary_key=True, max_length=255, default=uuid4_str)
+    thread = models.ForeignKey(
+        ChatThread,
+        on_delete=models.CASCADE,
+        related_name="messages",
+    )
+    sender = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        db_constraint=False,
+        related_name="chat_messages",
+    )
+    kind = models.CharField(max_length=24, choices=KIND_CHOICES, default="text", db_index=True)
+    body = models.TextField(blank=True, default="")
+    audio_key = models.CharField(max_length=500, blank=True, default="")
+    audio_url = models.CharField(max_length=500, blank=True, default="")
+    audio_duration_sec = models.PositiveSmallIntegerField(null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    edited_at = models.DateTimeField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "ChatMessage"
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["thread", "-created_at"], name="chat_msg_thread_created_idx"),
+        ]
+
+    def __str__(self):
+        return f"ChatMessage({self.kind} by {self.sender_id} in {self.thread_id})"
+
+
+

@@ -11,6 +11,8 @@ import type { Role } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { SidebarSections } from "@/components/app/sidebar-sections";
+import { useChatUnread } from "@/hooks/use-chat-unread";
+import { formatUnreadBadge } from "@/lib/chat-types";
 
 /** Yon panel holati — sahifa yangilanganda ham saqlanadi */
 const COLLAPSED_KEY = "bw-sidebar-collapsed";
@@ -47,6 +49,8 @@ export function AppSidebar({ role }: { role: Role }) {
   const primary = primaryNavForRole(role);
   const secondary = secondaryNavForRole(role);
   const [moreExpanded, setMoreExpanded] = React.useState(false);
+  const { totalUnread } = useChatUnread(role);
+  const chatBadge = formatUnreadBadge(totalUnread);
 
   const collapsed = React.useSyncExternalStore(
     subscribeCollapsedSetting,
@@ -88,7 +92,7 @@ export function AppSidebar({ role }: { role: Role }) {
 
       <nav className="scrollbar-thin flex-1 space-y-1 overflow-y-auto p-3">
         {role !== "student" ? (
-          <SidebarSections role={role} collapsed={collapsed} />
+          <SidebarSections role={role} collapsed={collapsed} unreadMessages={totalUnread} />
         ) : (
           <>
         {/* Asosiy 4 ta band */}
@@ -171,7 +175,12 @@ export function AppSidebar({ role }: { role: Role }) {
                           )}
                         >
                           <Icon className="size-4 shrink-0" />
-                          <span>{t(item.key)}</span>
+                          <span className="min-w-0 flex-1 truncate">{t(item.key)}</span>
+                          {item.key === "messages" && chatBadge && (
+                            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1.5 text-[10px] font-semibold text-white tabular-nums">
+                              {chatBadge}
+                            </span>
+                          )}
                         </Link>
                       );
                     })}
@@ -191,13 +200,16 @@ export function AppSidebar({ role }: { role: Role }) {
                       title={t(item.key)}
                       aria-label={t(item.key)}
                       className={cn(
-                        "flex items-center justify-center rounded-card p-2 text-sm transition-colors",
+                        "relative flex items-center justify-center rounded-card p-2 text-sm transition-colors",
                         active
                           ? "bg-brand-subtle text-brand-subtle-fg"
                           : "text-fg-muted hover:bg-surface-hover hover:text-fg",
                       )}
                     >
                       <Icon className="size-[18px] shrink-0" />
+                      {item.key === "messages" && chatBadge && (
+                        <span className="absolute top-1 right-1 size-2 rounded-full bg-danger" />
+                      )}
                     </Link>
                   );
                 })}

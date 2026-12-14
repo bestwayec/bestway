@@ -87,6 +87,14 @@ const MIGRATED: Record<string, { neutralOnly?: boolean }> = {
   "src/components/teacher/VocabularyGroupReport.tsx": {},
   "src/components/videos/videos-view.tsx": {},
   "src/components/exam-builder/visual-editor/QuestionChip.tsx": { neutralOnly: true },
+  // In-App Messenger (Wave 2 — Phase 2)
+  "src/components/app/messages-badge-button.tsx": {},
+  "src/components/chat/MessengerView.tsx": {},
+  "src/components/chat/MessageBubble.tsx": {},
+  "src/components/chat/VoiceRecorderBar.tsx": {},
+  "src/components/chat/NewDmDialog.tsx": {},
+  "src/components/chat/ShareCardDialog.tsx": {},
+  "src/app/[locale]/(app)/messages/page.tsx": {},
 };
 
 const root = path.resolve(__dirname, "..");
