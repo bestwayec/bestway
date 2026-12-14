@@ -118,6 +118,10 @@ def upload_audio(actor,identifier,file):
         if not file.content_type.startswith('audio/') or ext not in {'.mp3','.m4a','.wav','.ogg','.aac','.webm','.mp4'}:service.fail('INVALID_FILE_TYPE','Audio fayl yuklang (mp3, m4a, wav, ogg)')
         if file.size>50*1024*1024:service.fail('PAYLOAD_TOO_LARGE','File too large',413)
         if not matches_audio_signature(read_header(file), ext):service.fail('INVALID_FILE_TYPE','Audio fayl yuklang (mp3, m4a, wav, ogg)')
+        try:
+            file.seek(0)
+        except Exception:
+            pass
         key=f'tests/{uuid4()}{ext}';target=storage_path(key);target.parent.mkdir(parents=True,exist_ok=True)
         with target.open('wb') as out:
             for chunk in file.chunks():out.write(chunk)

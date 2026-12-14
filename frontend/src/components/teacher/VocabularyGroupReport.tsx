@@ -82,6 +82,13 @@ export interface SetReportData {
   runnerRoster?: RunnerStudentRow[];
 }
 
+function formatQuizMode(mode: string): string {
+  const normalized = (mode ?? "").trim().toUpperCase();
+  if (normalized === "ENG_UZB") return "ENG → UZB";
+  if (normalized === "UZB_ENG") return "UZB → ENG";
+  return normalized ? normalized.replace(/_/g, " → ") : "—";
+}
+
 export function VocabularyGroupReport({ setId, onClose }: VocabularyGroupReportProps) {
   const t = useTranslations("vocabularyReport");
   const [report, setReport] = React.useState<SetReportData | null>(null);
@@ -466,8 +473,10 @@ export function VocabularyGroupReport({ setId, onClose }: VocabularyGroupReportP
                                 <span className="text-xs text-fg-muted">{t("zeroPoints")}</span>
                               )}
                             </td>
-                            <td className="py-2.5 px-4 text-xs text-fg-muted uppercase font-mono">
-                              {row.mode}
+                            <td className="py-2.5 px-4 text-xs whitespace-nowrap">
+                              <Badge variant="neutral" className="text-[11px] font-mono whitespace-nowrap">
+                                {formatQuizMode(row.mode)}
+                              </Badge>
                             </td>
                             <td className="py-2.5 px-4 text-xs text-fg-muted text-right font-mono">
                               {new Date(row.completedAt).toLocaleDateString()}

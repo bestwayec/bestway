@@ -369,35 +369,35 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
         <span className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
           {t("addWord")}
         </span>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Input
             value={engInput}
             onChange={(e) => setEngInput(e.target.value)}
             placeholder={t("englishPlaceholder")}
             aria-label={t("colEnglish")}
-            className="bg-bg"
+            className="bg-bg w-full"
           />
           <Input
             value={uzbInput}
             onChange={(e) => setUzbInput(e.target.value)}
             placeholder={t("uzbekPlaceholder")}
             aria-label={t("colUzbek")}
-            className="bg-bg"
+            className="bg-bg w-full"
           />
           <Input
             value={posInput}
             onChange={(e) => setPosInput(e.target.value)}
             placeholder={t("posPlaceholder")}
             aria-label={t("colPos")}
-            className="bg-bg"
+            className="bg-bg w-full"
           />
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Input
               value={contextInput}
               onChange={(e) => setContextInput(e.target.value)}
               placeholder={t("contextPlaceholder")}
               aria-label={t("colContext")}
-              className="bg-bg flex-1"
+              className="bg-bg flex-1 min-w-0"
               onKeyDown={(e) => e.key === "Enter" && handleAddSingleWord()}
             />
             <Button
@@ -447,7 +447,7 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
                   <th className="py-2.5 px-4 font-semibold">{t("colUzbek")}</th>
                   <th className="py-2.5 px-4 font-semibold">{t("colPos")}</th>
                   <th className="py-2.5 px-4 font-semibold">{t("colContext")}</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">{t("colAction")}</th>
+                  <th className="py-2.5 px-4 font-semibold text-right whitespace-nowrap">{t("colAction")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -464,17 +464,25 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
                     <td className="py-2.5 px-4 text-xs text-fg-muted max-w-xs truncate">
                       {w.contextSentence || w.context_sentence || "—"}
                     </td>
-                    <td className="py-2.5 px-4 text-right">
-                      <button type="button" className="mr-2 underline" aria-expanded={editWord === idx}
-                        onClick={() => setEditWord(editWord === idx ? null : idx)}>{te("editWord")}</button>
-                      <button
-                        type="button"
-                        onClick={() => { handleRemoveWord(idx); setEditWord(null); }}
-                        className="text-fg-muted hover:text-danger transition-colors p-1"
-                        aria-label={t("removeWord", { word: w.english })}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          className="underline whitespace-nowrap"
+                          aria-expanded={editWord === idx}
+                          onClick={() => setEditWord(editWord === idx ? null : idx)}
+                        >
+                          {te("editWord")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { handleRemoveWord(idx); setEditWord(null); }}
+                          className="inline-flex items-center justify-center text-fg-muted hover:text-danger transition-colors p-1 shrink-0"
+                          aria-label={t("removeWord", { word: w.english })}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                   {editWord === idx && <tr><td colSpan={6} className="p-3">

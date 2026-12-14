@@ -46,7 +46,7 @@ import { newPresetQuestion, presetForPart, type QuestionFormatPreset } from "./q
 import { VisualQuestionCanvas, visualScratchKey } from "./visual-editor/VisualQuestionCanvas";
 import { UndoRedoBar } from "./UndoRedoBar";
 import { useUndoableState } from "./undo-history";
-import { TYPES_BY_SKILL, nextQuestionNumber, sectionNumbers, tx, type Selection } from "./types";
+import { TYPES_BY_SKILL, formatMediaUploadError, nextQuestionNumber, sectionNumbers, tx, type Selection } from "./types";
 
 const LISTENING_TYPES = TYPES_BY_SKILL["listening"];
 
@@ -275,10 +275,10 @@ export function ListeningPartEditor({
         } catch (e) {
           // Text edits above already persisted; keep the local file selection
           // intact so the admin can retry without losing anything.
-          const raw = e instanceof ApiError ? e.message : tc("unknownError");
-          setUploadError(tx(t, "uploadFailed", "Media upload failed — text changes were saved."));
-          setUploadErrorDetail(raw);
-          toast.error(tx(t, "uploadFailed", "Media upload failed — text changes were saved."));
+          const { message, detail: detailText } = formatMediaUploadError(e, t, tc);
+          setUploadError(message);
+          setUploadErrorDetail(detailText);
+          toast.error(message);
           return false;
         }
       }

@@ -7,6 +7,24 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 69-BLOK: Production QA Fixes — Exam Builder Media Upload, Runner/Battle Viewport Layout, Profile Weak Points & Vocabulary Polish (branch `fix/qa-upload-runner-battle-ui`)
+- **Exam Builder Media Upload & i18n (`route.ts`, `route.spec.ts`, `file_signatures.py`, `mock_media.py`, `content_media.py`, `legacy_authoring.py`, `exam-builder/*`)**:
+  - Next.js backend proxy (`frontend/src/app/api/backend/[...path]/route.ts`) da oqimli (`ReadableStream`) `multipart/form-data` yuklashlarda `content-length` sarlavhasi saqlanib qoladigan qilindi (va hop-by-hop `transfer-encoding` olib tashlandi) — natijada Django `MultiPartParser` `CONTENT_LENGTH` ni to'g'ri oladi va `request.FILES` bo'sh kelib `NO_FILE` berishi bartaraf etildi; muddati tugayotgan JWT cookie bilan oqimli yuklashdan oldin proaktiv token yangilash qo'shildi.
+  - `file_signatures.py` va media upload viewlarda (`mock_media.py`, `content_media.py`, `legacy_authoring.py`) magic-byte tekshiruvidan so'ng `seek(0)` majburiy tiklanishi ta'minlandi; PNG, JPEG, WebP, GIF, MP3 (ID3 + raw frame sync), WAV, OGG, M4A/MP4 va WebM fayllarining barchasi to'liq qo'llab-quvvatlandi.
+  - Hardcode qilingan o'zbekcha `"Fayl yuklanmadi (audio yoki image)"` xato matni o'rniga `en`/`uz` i18n kalitlari (`uploadNoFile`, `uploadInvalidType`, `uploadFileTooLarge`, `uploadError`) va server xato detali ko'rsatilishi qo'shildi; `"1 questions"` → `"1 question"` ko'plik shakli tuzatildi.
+- **Subway Vocab Runner (`runner_game_service.py`, `VocabRunnerGame.tsx`, `en.json`, `uz.json`)**:
+  - `_primary_meaning` va `conciseRunnerLabel` `:` / ajratuvchilardan oldingi qisqa tarjimani (~32 belgigacha) oladi; 3D yo'lak qutilari shrift o'qilishi yaxshilandi.
+  - 1366x768 desktop ekranda HUD, savol/Tinglash paneli, 3D trek va pastki boshqaruv qatori kesilmasdan sig'adigan qilib viewport o'lchami sozlandi; Run Complete oynasi `max-h-[85vh] overflow-y-auto` fixed modalga o'tkazildi va XP banneri to'liq `en`/`uz` tarjimaga o'tkazildi.
+- **Live Vocab Battle (`VocabularyCatalogView.tsx`, `VocabBattlePlayer.tsx`, `VocabBattleHost.tsx`)**:
+  - Desktop savol konteyneri `max-w-3xl` gacha kengaytirildi, 2x2 javob tugmalari ixcham (`line-clamp-2` + qisqa matn + kichikroq vertikal padding) qilib 1366x768 ekranga skrollsiz to'liq sig'adigan qilindi.
+- **Profile Weak Points & Vocabulary Builder / Group Report (`score-prediction-card.tsx`, `VocabularyBuilder.tsx`, `VocabularyGroupReport.tsx`)**:
+  - Profile Weak Points xaritasida `0% error` / `100% accuracy` (va `>= 80%`) kategoriyalar zaif nuqta sifatida chiqarilmaydi; barcha turlar kuchli bo'lganda ijobiy bo'sh holat (`weakPointsAllStrong`) ko'rsatiladi.
+  - `VocabularyBuilder` dagi `ADD A WORD` maydonlari 2x2 responsive panjaraga o'tkazilib placeholder kesilishi bartaraf etildi, `ACTION` ustunidagi `Edit` + Delete bitta gorizontal qatorda (`whitespace-nowrap`) saqlandi.
+  - `VocabularyGroupReport` da birlik/ko'plik (`1 miss`/`2 misses`, `1 result`/`2 results`) va `ENG_UZB` / `UZB_ENG` rejim nishonlari (`ENG → UZB` / `UZB → ENG`) tuzatildi.
+- **Testlar va Tekshiruvlar**:
+  - Backend: `pytest tests/test_security_audit_hardening.py tests/test_vocab_runner_groups.py tests/test_runner_game.py` (**30 passed, 0 failed**).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**174/174** test files, **1,174/1,174** tests passed).
+
 ### 68-BLOK: Phase 5 — Off-Topic Score Enforcement, Scoring & Teacher Handoff Hardening, and Telegram Group Results (branch `feat/assessment-offtopic-and-group-results`)
 - **Off-Topic / Out-of-Topic AI Prompts & Deterministic Server-Side Score Caps (`assessment_prompts.py`, `assessment_quality.py`, `assessment_results.py`, `assessment_providers.py`)**:
   - IELTS va Multilevel (CEFR) Writing (Task 1 & Task 2) hamda Speaking (Parts 1, 2, 3) promptlari va JSON sxemasi aniq topshiriq matniga nisbatan mavzu mosligini baholashni hamda `topic_relevance` (`on_topic` | `partially_off_topic` | `off_topic` | `memorized_or_irrelevant`) va `off_topic_reason` maydonlarini qaytarishni majburiy qildi.

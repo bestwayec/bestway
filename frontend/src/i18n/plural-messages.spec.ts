@@ -20,6 +20,10 @@ describe("count messages with the real formatter", () => {
     expect(t("mock.runnerUx.paragraphCount", { count: 1 })).toBe("1 paragraph");
     expect(t("mock.runnerUx.paragraphCount", { count: 3 })).toBe("3 paragraphs");
     expect(t("mock.runnerUx.timeOnTaskOf", { minutes: 12, suggested: 20 })).toBe("12 min on this task · suggested 20 min");
+    expect(t("vocabularyReport.mistakesBadge", { count: 1 })).toBe("1 miss");
+    expect(t("vocabularyReport.mistakesBadge", { count: 2 })).toBe("2 misses");
+    expect(t("vocabularyReport.resultsCount", { count: 1 })).toBe("1 result");
+    expect(t("vocabularyReport.resultsCount", { count: 3 })).toBe("3 results");
   });
 
   it("a word target is text (150+, ~150, 150–250), never a plural", () => {

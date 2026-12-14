@@ -66,7 +66,7 @@ import { SectionPanel } from "./SectionPanel";
 import { Sidebar } from "./Sidebar";
 import { BuilderStepper } from "./BuilderStepper";
 import { builderSteps, stepForSelection, type BuilderStep, type StepId } from "./builder-steps";
-import { SKILL_META, selectionKey, tx, type Selection } from "./types";
+import { SKILL_META, questionCountLabel, selectionKey, tx, type Selection } from "./types";
 
 type ItemStatus = "ready" | "attention" | "empty";
 
@@ -101,7 +101,7 @@ function EditorContextBar({ detail, selection }: { detail: MockExamDetail; selec
     return (
       <ContextShell
         primary={tx(t, "overview", "Overview")}
-        secondary={`${tx(t, "examSettings", "Exam settings")} · ${detail.questionCount} ${tx(t, "questions", "questions")}`}
+        secondary={`${tx(t, "examSettings", "Exam settings")} · ${questionCountLabel(t, detail.questionCount)}`}
       />
     );
   }
@@ -117,7 +117,7 @@ function EditorContextBar({ detail, selection }: { detail: MockExamDetail; selec
     return (
       <ContextShell
         primary={tx(t, "publish", "Publish")}
-        secondary={`${detail.title} · ${detail.questionCount} ${tx(t, "questions", "questions")}`}
+        secondary={`${detail.title} · ${questionCountLabel(t, detail.questionCount)}`}
         trailing={
           <Badge variant={LIFECYCLE_BADGE[lifecycleOf(detail)].variant}>
             {tx(t, LIFECYCLE_BADGE[lifecycleOf(detail)].key, LIFECYCLE_BADGE[lifecycleOf(detail)].fallback)}
@@ -174,7 +174,7 @@ function EditorContextBar({ detail, selection }: { detail: MockExamDetail; selec
             {label}
           </>
         }
-        secondary={`${g.questions.length} ${tx(t, "questions", "questions")} · ${range}`}
+        secondary={`${questionCountLabel(t, g.questions.length)} · ${range}`}
         trailing={<StatusChip status={groupStatus(issues, g.questions.length)} issueCount={issues} />}
       />
     );
@@ -505,7 +505,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 <span className="shrink-0">{saveState}</span>
               </div>
               <p className="truncate text-xs text-fg-muted">
-                {detail.questionCount} {tx(t, "questions", "questions")} · {detail.sections.length}{" "}
+                {questionCountLabel(t, detail.questionCount)} · {detail.sections.length}{" "}
                 {tx(t, "sections", "sections")}
               </p>
             </div>

@@ -609,12 +609,23 @@ RUNNER_EXAM_TRACK_BANK: Dict[str, List[Dict[str, Any]]] = {
 }
 
 
-def _primary_meaning(text: str) -> str:
-    raw = (text or "").strip()
-    for sep in (" — ", " – ", " | "):
+def _primary_meaning(text: str, max_len: int = 32) -> str:
+    raw = " ".join((text or "").strip().split())
+    if not raw:
+        return ""
+    for sep in (":", " — ", " – ", " | ", ";", " - "):
         if sep in raw:
-            raw = raw.split(sep, 1)[0].strip()
-    return raw
+            head = raw.split(sep, 1)[0].strip()
+            if head:
+                raw = head
+    if len(raw) <= max_len:
+        return raw
+    trimmed = raw[: max_len - 1].rstrip()
+    if " " in trimmed:
+        word_safe = trimmed.rsplit(" ", 1)[0].rstrip(" ,;-")
+        if len(word_safe) >= max(8, max_len // 2):
+            trimmed = word_safe
+    return f"{trimmed}…"
 
 
 def _questions_from_words(
@@ -1341,8 +1352,8 @@ def _submit_session(user: User, session_id: str, data: Dict[str, Any]) -> Dict[s
         "assignmentCompleted": assignment_completed,
         "assignmentPassed": assignment_passed,
         "userName": getattr(user, "name", None) or "Student",
-        "message": (f"+{awarded} XP hisobingizga qo'shildi." + (" Bugungi limitga yetdingiz." if capped else ""))
-                   if saved else "Natija qayd etildi. Ball faqat o'quvchi akkauntiga yoziladi.",
+        "message": (f"+{awarded} XP added to your account." + (" Daily limit reached." if capped else ""))
+                   if saved else "Run recorded. XP is awarded to student accounts only.",
     }
     cache.set(_result_key(session_id), result, RUNNER_SESSION_TTL)
     cache.delete(_session_key(session_id))

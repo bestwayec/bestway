@@ -46,7 +46,7 @@ import { newPresetQuestion, presetForPart, type QuestionFormatPreset } from "./q
 import { VisualQuestionCanvas } from "./visual-editor/VisualQuestionCanvas";
 import { UndoRedoBar } from "./UndoRedoBar";
 import { useUndoableState } from "./undo-history";
-import { TYPES_BY_SKILL, nextQuestionNumber, sectionNumbers, tx, type Selection } from "./types";
+import { TYPES_BY_SKILL, formatMediaUploadError, nextQuestionNumber, sectionNumbers, tx, type Selection } from "./types";
 
 const READING_TYPES = TYPES_BY_SKILL["reading"];
 
@@ -338,8 +338,15 @@ export function ReadingPassageEditor({
       if (imageFile) {
         const form = new FormData();
         form.append("image", imageFile);
-        const media = await setMedia.mutateAsync({ groupId: g.id, form });
-        draftVersion.current = media.version;
+        try {
+          const media = await setMedia.mutateAsync({ groupId: g.id, form });
+          draftVersion.current = media.version;
+        } catch (e) {
+          const { message } = formatMediaUploadError(e, t, tc);
+          setErrors([message]);
+          toast.error(message);
+          return false;
+        }
       }
       toast.success(tc("saved"));
       setErrors([]);

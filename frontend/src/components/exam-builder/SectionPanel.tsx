@@ -138,8 +138,8 @@ export function SectionPanel({
             {skillName} <span className="font-normal text-fg-muted">· {tx(t, "settings", "settings")}</span>
           </CardTitle>
           <p className="text-xs text-fg-muted">
-            {section.groups.length} {meta.units.toLowerCase()} · {questionCount}{" "}
-            {tx(t, "questions", "questions")}
+            {section.groups.length} {(section.groups.length === 1 ? meta.unit : meta.units).toLowerCase()} · {questionCount}{" "}
+            {questionCount === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}
             {!isListening && section.durationMinutes != null && ` · ${section.durationMinutes} min`}
           </p>
         </CardHeader>
@@ -275,7 +275,7 @@ export function SectionPanel({
                     {g.title?.trim() || `${meta.unit} ${gi + 1}`}
                   </span>
                   <span className="ml-auto shrink-0 text-xs text-fg-muted">
-                    {n} {tx(t, "questions", "questions")}
+                    {n} {n === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}
                   </span>
                 </div>
                 {g.instructions?.trim() && (

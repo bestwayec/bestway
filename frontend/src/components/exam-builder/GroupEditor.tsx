@@ -31,7 +31,7 @@ import { multilevelPartSummary } from "./multilevel-part-guidance";
 import { VisualQuestionCanvas } from "./visual-editor/VisualQuestionCanvas";
 import { UndoRedoBar } from "./UndoRedoBar";
 import { useUndoableState } from "./undo-history";
-import { SKILL_META, TYPES_BY_SKILL, nextQuestionNumber, sectionNumbers, tx, type Selection } from "./types";
+import { SKILL_META, TYPES_BY_SKILL, formatMediaUploadError, nextQuestionNumber, sectionNumbers, tx, type Selection } from "./types";
 
 function toBuilder(group: MockExamDetail["sections"][number]["groups"][number]): BuilderPart {
   return {
@@ -224,8 +224,15 @@ export function GroupEditor({
         const form = new FormData();
         if (p.audioPendingFile) form.append("audio", p.audioPendingFile);
         if (imageFile) form.append("image", imageFile);
-        const media = await setMedia.mutateAsync({ groupId: g.id, form });
-        draftVersion.current = media.version;
+        try {
+          const media = await setMedia.mutateAsync({ groupId: g.id, form });
+          draftVersion.current = media.version;
+        } catch (e) {
+          const { message } = formatMediaUploadError(e, t, tc);
+          setErrors([message]);
+          toast.error(message);
+          return false;
+        }
       }
       toast.success(tc("saved"));
       setErrors([]);
