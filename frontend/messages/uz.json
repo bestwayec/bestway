@@ -601,10 +601,17 @@
       "parent": "Ota-onalar"
     },
     "create": "Xodim qo'shish",
+    "editTitle": "Xodim ma'lumotlarini tahrirlash",
     "createParent": "Ota-ona qo'shish",
     "role": "Rol",
     "password": "Parol",
     "passwordReset": "Yangi parol (ixtiyoriy)",
+    "passwordPlaceholder": "Kamida 8 ta belgi",
+    "passwordResetPlaceholder": "O'zgartirmaslik uchun bo'sh qoldiring",
+    "passwordHint": "8–72 belgi. Foydalanuvchi tizimga kirishi uchun shu parolni bering.",
+    "phoneHint": "Bo'sh joy va chiziqchalar avtomatik tozalanadi (masalan +998901234567).",
+    "showPassword": "Parolni ko'rsatish",
+    "hidePassword": "Parolni yashirish",
     "active": "Faol",
     "inactive": "Bloklangan",
     "deactivate": "Bloklash",
@@ -612,7 +619,17 @@
     "created": "Foydalanuvchi qo'shildi",
     "updated": "Ma'lumot yangilandi",
     "deactivated": "Foydalanuvchi bloklandi",
-    "empty": "Hali qo'shilmagan"
+    "empty": "Hali qo'shilmagan",
+    "errors": {
+      "nameShort": "Ism kamida 2 belgidan iborat bo'lsin",
+      "nameLong": "Ism 100 belgidan oshmasin",
+      "phoneRequired": "Telefon raqamni kiriting",
+      "phoneInvalid": "Telefon raqam formati noto'g'ri (masalan +998901234567)",
+      "phoneInvalidCountryCode": "Telefon raqam kodi noto'g'ri (+999 mavjud emas; O'zbekiston uchun +998 dan foydalaning)",
+      "phoneInvalidUzLength": "O'zbekiston telefon raqami +998 dan keyin 9 ta raqamdan iborat bo'lishi kerak (masalan +998901234567)",
+      "passwordShort": "Parol kamida 8 belgidan iborat bo'lsin",
+      "passwordLong": "Parol 72 belgidan oshmasin"
+    }
   },
   "settings": {
     "title": "Sozlamalar",
@@ -1186,7 +1203,7 @@
       "phoneRequired": "Telefon raqamni kiriting",
       "phoneInvalid": "Telefon raqam formati noto'g'ri (masalan +998901234567)",
       "passwordRequired": "Parolni kiriting",
-      "passwordShort": "Parol kamida 6 belgidan iborat bo'lsin",
+      "passwordShort": "Parol kamida 8 belgidan iborat bo'lsin",
       "nameShort": "Ism kamida 2 belgidan iborat bo'lsin",
       "roleRequired": "Rolni tanlang"
     },

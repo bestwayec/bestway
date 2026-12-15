@@ -99,6 +99,8 @@ const FILES = [
   "src/components/app/command-palette.tsx",
   "src/components/app/app-topbar.tsx",
   "src/components/exam-builder/SmartBulkImportModal.tsx",
+  "src/components/staff/staff-view.tsx",
+  "src/components/users/user-form-dialog.tsx",
 ];
 
 /** Microphone and recording screens: every message the student reads comes from the catalogue (no literal in either language). */

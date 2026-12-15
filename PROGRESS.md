@@ -7,6 +7,19 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 77-BLOK: Canonical Phone Normalization & Staff/Teacher Login Fix (branch `fix/staff-phone-normalization-and-login`)
+- **Backend Canonical Phone Normalization & Legacy-Safe Login (`backend-django/apps/core/phone_utils.py`, `auth_service.py`, `user_admin.py`, `views.py`, `common/auth/admin_backend.py`)**:
+  - Yagona `phone_utils.py` moduli qo'shildi: bo'sh joylar, chiziqchalar, qavslar va nuqtalarni tozalaydi, `00...` va 9 xonali mahalliy O'zbekiston raqamlarini kanonik `+998XXXXXXXXX` / `+<digits>` ko'rinishiga keltiradi; mavjud bo'lmagan `+999` kodi va noto'g'ri uzunlikdagi `+998` raqamlari uchun aniq `400 VALIDATION_ERROR` qaytaradi.
+  - `POST /v1/users`, `PATCH/PUT /v1/users/<id>` (`user_admin.py`) va `POST /v1/auth/register` (`views.py`) raqamlarni kanonik ko'rinishda saqlaydi, dublikat tekshiruvini (`phone_exists`) formatlangan eski yozuvlar bo'yicha ham bajaradi (`409 PHONE_TAKEN`) hamda barcha xodim rollari (`teacher`, `admin`, `parent`, `student`) uchun Argon2id parol xeshlash va `is_active=True` ni kafolatlaydi.
+  - `auth_service.fetch_user` va `BestwayLegacyUserBackend._lookup` ham kanonik raqam, ham bazada bo'sh joylar/belgilar bilan saqlangan eski raqamlar (`+998 97 157 52 05`) bo'yicha qidirishni qo'llab-quvvatlaydi — mavjud xodim akkauntlari DB ni qo'lda tahrirlamasdan darhol tizimga kira oladi; `login_view` da parolning chetidagi bo'sh joyni o'chirib yuborish nomuvofiqligi bartaraf etildi.
+- **Frontend Staff Modal, Login Form & Strict EN/UZ i18n (`frontend/src/lib/phone.ts`, `user-form-dialog.tsx`, `staff-view.tsx`, `login-form.tsx`, `register-form.tsx`, `use-users.ts`, `en.json`, `uz.json`, `no-hardcoded-ui-text.spec.ts`)**:
+  - `phone.ts` yordamchisi orqali `UserFormDialog`, `LoginForm` va `RegisterForm` bo'sh joyli/chiziqchali raqamlarni (`+998 97 157 52 05`, `+998 (97) 157-52-05`) to'g'ri qabul qiladi va yuborishdan oldin kanonik shaklga keltiradi (`LoginForm` regex 14-belgilik cheklovi bartaraf etildi).
+  - `UserFormDialog` da aniq maydon darajasidagi inline validatsiya (backend bilan mos 8–72 belgili parol talabi, `+999`/uzunlik tekshiruvi, server `PHONE_TAKEN`/validatsiya xatolarini aniq maydonga bog'lash), parolni ko'rsatish/yashirish tugmasi, Enter bilan saqlash hamda `StaffView` da yangi qo'shilgan o'qituvchi/xodimning darhol ko'rinib tahrirlash/parol tiklashga tayyor bo'lishi ta'minlandi.
+  - Barcha yangi xabarlar `en.json` va `uz.json` ga to'liq paritet bilan qo'shildi (`staff-view.tsx` va `user-form-dialog.tsx` `no-hardcoded-ui-text.spec.ts` himoyasiga kiritildi).
+- **Testlar va Tekshiruvlar (DB migratsiyasi talab qilinmadi)**:
+  - Backend: `pytest tests/test_staff_login.py` (**9/9 passed**), auth/user regressiya to'plami (**72/72 passed**), `makemigrations --check --dry-run` (`No changes detected`).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**183/183** test files, **1,242/1,242** tests passed — jumladan `phone.spec.ts`, `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts`, `design-system.spec.ts`).
+
 ### 76-BLOK: Listening Duration Per-Part Deduplication & Instant Anti-Cheat Teacher Alerts (branch `fix/listening-dedup-and-fast-alerts`)
 - **Listening Duration Double-Counting Fix (`frontend/src/lib/mock-timing.ts`, `backend-django/apps/core/exam_timing.py`, `checks.ts`, `auto-fix.ts`, `ReviewPanel.tsx`, `ExamBuilder.tsx`, `ListeningSectionPanel.tsx`, `types.ts`, `en.json`, `uz.json`)**:
   - `uniqueListeningAudioParts` (frontend) va `unique_listening_audio_parts` (backend) endi har bir savol guruhi (`groupId` bo'yicha noyob `audioUrl` proksi manzillari) bo'yicha emas, balki **Listening Part** (`partNumber` / `unitIndex`) va umumiy audio segmentlari (`audioStartSeconds`/`audioEndSeconds`) bo'yicha deduplikatsiya qiladi — 4 qismli 8+ guruhli 21:21 (1281s) audio uchun aniq `26 min / 1521s` hisoblanadi (`54 min / 3225s` ikki karra sanash xatosi bartaraf etildi).
@@ -159,13 +172,14 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
   - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npx vitest run --maxWorkers=2` (**174/174** test files, **1,171/1,171** tests passed).
 
 ## Jarayonda
-- `chore/e2e-smoke-and-bug-hunt` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
+- `fix/staff-phone-normalization-and-login` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
 
 ## Keyingi qadamlar
-- Wave 2 — Phase 4 (`chore/e2e-smoke-and-bug-hunt`) PR barcha CI tekshiruvlaridan o'tgach `main` ga birlashtirish va lokal `main` ni sinxronlash.
-- Production Contabo VPS ga Wave 2 yakuniy relizini zero-downtime deploy qilish (`scripts/deploy-release.sh prepare` -> `activate` -> HTTP 200 OK tekshiruvi).
+- `fix/staff-phone-normalization-and-login` PR barcha CI tekshiruvlaridan o'tgach `main` ga squash-merge qilish va lokal `main` ni sinxronlash.
+- Production Contabo VPS ga yangi relizni zero-downtime deploy qilish va HTTP 200 OK tekshirish.
 
 ## Muhim qarorlar
+- Telefon raqamlarini normallashtirish backend (`apps/core/phone_utils.py`) va frontend (`frontend/src/lib/phone.ts`) da bir xil qoidalar asosida yozildi: `+998XXXXXXXXX` kanonik formati saqlanadi, `+999` zaxira kodi va noto'g'ri uzunlikdagi `+998` raqamlari aniq validatsiya xatosi bilan rad etiladi, ammo kirishda (login) `regexp_replace` fallback orqali bazadagi eski bo'sh joyli raqamlar ham darhol topiladi (zero destructive SQL / zero manual DB edit).
 - `api-client.ts` orqali barcha GET/mutation metodlariga ixtiyoriy `{ signal?: AbortSignal }` qo'shilib, polling va qidiruv hooklarida (`use-chat-unread`, `CommandPalette`, `MessengerView`, `VocabBattle`) eskirgan javoblar (stale-response race) to'liq bekor qilinadigan qilindi.
 - `ExamBuilder` auto-save mexanizmi `editSeqRef` orqali saqlash boshlangandagi tahrir versiyasini qayd etadi, shuning uchun so'rov ketayotgan paytda kiritilgan yangi tahrirlar hech qachon `dirty=false` bo'lib yo'qolmaydi.
 - Global Command Palette tashqi og'ir kutubxonalarsiz (~300 qator toza React + pure helper) yozildi va ochilgandagina yengil endpointlarni 60 soniyalik kesh bilan yuklaydi (bundle va 4GB RAM uchun minimal yuklama).

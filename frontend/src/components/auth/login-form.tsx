@@ -13,12 +13,10 @@ import { Field, Input } from "@/components/ui/input";
 import { authApi, ApiError } from "@/lib/api-client";
 import { routing } from "@/i18n/routing";
 import { homePathForRole } from "@/lib/role-routing";
+import { isValidLoginIdentifier, normalizeLoginIdentifier } from "@/lib/phone";
 import { GoogleAuthButton } from "./google-auth-button";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button-variants";
-
-const LOGIN_IDENTIFIER_RE =
-  /^(?:\+?\d[\d\s]{8,14}|[^\s@]+@[^\s@]+\.[^\s@]+|[a-zA-Z0-9_.-]{3,64})$/;
 
 function makeSchema(t: (k: string) => string) {
   return z.object({
@@ -26,7 +24,7 @@ function makeSchema(t: (k: string) => string) {
       .string()
       .trim()
       .min(1, t("phoneRequired"))
-      .regex(LOGIN_IDENTIFIER_RE, t("phoneInvalid")),
+      .refine(isValidLoginIdentifier, t("phoneInvalid")),
     password: z.string().min(1, t("passwordRequired")),
   });
 }
@@ -140,7 +138,7 @@ export function LoginForm() {
   async function onPasswordSubmit(values: Values) {
     setServerError(null);
     try {
-      const user = await authApi.login(values.phone.replace(/\s/g, ""), values.password);
+      const user = await authApi.login(normalizeLoginIdentifier(values.phone), values.password);
       toast.success(t("welcomeBack"));
       redirectAfterLogin(user.role);
     } catch (err) {

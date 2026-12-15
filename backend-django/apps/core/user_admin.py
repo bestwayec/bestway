@@ -22,26 +22,32 @@ from .auth_service import unique_link_code
 from .classroom_roster import active_enrollments, assert_active, member_profiles, record_enrollment
 from .domain_contracts import invalid, js_length, paginated, pagination, payload
 from .mock_attempt_views import success
+from .phone_utils import normalize_phone, phone_exists
 from .system_settings import audit, numeric_settings
 from .views import ROLES, _user_detail, require_role
 
 
 def validate(data, update=False):
+    out = dict(data)
     for key,low,high in [('name',2,100),('password',8,72)]:
-        if update and (key not in data or data[key] is None): continue
-        value=data.get(key)
-        if not isinstance(value,str) or js_length(value)>high: invalid(f'{key} must be shorter than or equal to {high} characters')
+        if update and (key not in out or out[key] is None): continue
+        value=out.get(key)
+        if not isinstance(value,str):
+            invalid(f'{key} must be longer than or equal to {low} characters')
+        if key == 'name':
+            value = value.strip()
+            out['name'] = value
+        if js_length(value)>high: invalid(f'{key} must be shorter than or equal to {high} characters')
         if js_length(value)<low: invalid(f'{key} must be longer than or equal to {low} characters')
-    if not update or ('phone' in data and data['phone'] is not None):
-        if not isinstance(data.get('phone'),str) or not re.fullmatch(r'\+?[0-9]{9,15}',data['phone']):
-            invalid("Telefon raqam formati noto'g'ri (masalan +998901234567)")
-    if not update or ('role' in data and data['role'] is not None):
-        if data.get('role') not in ROLES: invalid('role must be one of the following values: super_admin, admin, teacher, student, parent')
+    if not update or ('phone' in out and out['phone'] is not None):
+        out['phone'] = normalize_phone(out.get('phone'))
+    if not update or ('role' in out and out['role'] is not None):
+        if out.get('role') not in ROLES: invalid('role must be one of the following values: super_admin, admin, teacher, student, parent')
     for key in ('isActive','isApproved'):
-        if key in data and data[key] is not None and not isinstance(data[key],bool): invalid(f'{key} must be a boolean value')
+        if key in out and out[key] is not None and not isinstance(out[key],bool): invalid(f'{key} must be a boolean value')
     for key in ('groupId','telegramChatId'):
-        if key in data and data[key] is not None and not isinstance(data[key],str): invalid(f'{key} must be a string')
-    return data
+        if key in out and out[key] is not None and not isinstance(out[key],str): invalid(f'{key} must be a string')
+    return out
 
 
 def detail(actor, identifier):
@@ -55,9 +61,11 @@ def lock_group(identifier):
 
 
 def create(actor,data):
+    data = dict(data)
+    data['phone'] = normalize_phone(data['phone'])
     if data['role']=='super_admin': raise ContractAPIException('FORBIDDEN',"Super admin yaratib bo'lmaydi",403)
     if data['role']=='admin' and actor.role!='super_admin': raise ContractAPIException('FORBIDDEN',"Admin qo'shish huquqi faqat super adminda",403)
-    if User.objects.filter(phone=data['phone']).exists(): raise ContractAPIException('PHONE_TAKEN',"Bu telefon raqam allaqachon ro'yxatdan o'tgan",409)
+    if phone_exists(data['phone']): raise ContractAPIException('PHONE_TAKEN',"Bu telefon raqam allaqachon ro'yxatdan o'tgan",409)
     hashed=hash_password(data['password'])
     initial=numeric_settings().get('initialPoints') or 100
     if not initial or initial <= 0:
@@ -90,7 +98,11 @@ def update(actor,identifier,data):
     if user.role=='super_admin' and actor.role!='super_admin': raise ContractAPIException('FORBIDDEN','Super adminni faqat super admin tahrirlaydi',403)
     if 'role' in data and actor.role!='super_admin': raise ContractAPIException('FORBIDDEN',"Rolni faqat super admin o'zgartira oladi",403)
     if data.get('role')=='super_admin': raise ContractAPIException('FORBIDDEN','super_admin rolini berish mumkin emas',403)
-    if data.get('phone') and data['phone']!=user.phone and User.objects.filter(phone=data['phone']).exists(): raise ContractAPIException('PHONE_TAKEN','Bu telefon raqam band',409)
+    if data.get('phone'):
+        data = dict(data)
+        data['phone'] = normalize_phone(data['phone'])
+        if phone_exists(data['phone'], exclude_user_id=user.id):
+            raise ContractAPIException('PHONE_TAKEN','Bu telefon raqam band',409)
     old=dict(name=user.name,phone=user.phone,role=user.role,isActive=user.is_active)
     if student: old.update(isApproved=student.is_approved,groupId=student.group_id)
     if 'isApproved' in data or 'groupId' in data:
@@ -307,7 +319,7 @@ def delete_student_view(request, student_id):
     return success(delete_student_cascade(request.user, student_id))
 
 
-@api_view(['GET','PATCH','DELETE'])
+@api_view(['GET','PATCH','PUT','DELETE'])
 @permission_classes([Authenticated])
 def user(request,user_id):
     if request.method=='GET': return success(detail(request.user,user_id))
