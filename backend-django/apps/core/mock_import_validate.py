@@ -190,15 +190,27 @@ def optional_question_issues(question, group, skill, source=None):
 
 _SCRIPT_ALIASES = ('transcript', 'script', 'audio_script')
 _AUDIO_ALIASES = ('audioUrl', 'audio_url', 'audio', 'mediaUrl', 'media_url')
+_START_SEC_ALIASES = ('audio_start_seconds', 'audioStartSec', 'audio_start_sec', 'startSec', 'start_sec')
+_END_SEC_ALIASES = ('audio_end_seconds', 'audioEndSec', 'audio_end_sec', 'endSec', 'end_sec')
+_SECTION_AUDIO_REF_ALIASES = ('listeningAudioRef', 'listening_audio_ref', 'audio_ref')
+_SECTION_AUDIO_URL_ALIASES = ('listeningAudioUrl', 'listening_audio_url', 'audio_url', 'audio', 'mediaUrl', 'media_url')
+
+
+def _finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
 
 
 def normalize_import_package(pkg):
-    """Return a copy of a schema-1.0 package with accepted audio/transcript key aliases normalized.
+    """Return a copy of a schema-1.0 package with accepted audio/transcript/timestamp key aliases normalized.
 
     Normalizes:
     - group.transcript / group.script / group.audio_script -> group.audioScript
     - group.audioUrl / group.audio / group.mediaUrl -> group.audioRef (when matching a declared
       media key or fileName) or group.audioUrl (preserved cleanly without UNKNOWN_FIELD)
+    - group.audio_start_seconds / startSec -> group.audioStartSeconds
+    - group.audio_end_seconds / endSec -> group.audioEndSeconds
+    - section-level shared listening audioRef/audioUrl propagated cleanly when Listening parts
+      share a single recording with timestamps
     """
     if not isinstance(pkg, dict):
         return pkg
@@ -220,6 +232,34 @@ def normalize_import_package(pkg):
     for section in exam['sections']:
         if not isinstance(section, dict) or not isinstance(section.get('groups'), list):
             continue
+        is_listening = section.get('skill') == 'listening'
+        # Normalize section-level shared audio aliases for Listening
+        if is_listening:
+            for alias in _SECTION_AUDIO_REF_ALIASES:
+                if alias in section:
+                    val = section.pop(alias)
+                    if not section.get('audioRef') and isinstance(val, str) and val.strip():
+                        section['audioRef'] = val.strip()
+            for alias in _SECTION_AUDIO_URL_ALIASES:
+                if alias in section:
+                    val = section.pop(alias)
+                    if isinstance(val, str) and val.strip():
+                        cleaned = val.strip()
+                        if not section.get('audioRef') and cleaned in media_keys:
+                            section['audioRef'] = cleaned
+                        elif not section.get('audioRef') and cleaned in filename_to_key:
+                            section['audioRef'] = filename_to_key[cleaned]
+                        elif not section.get('audioUrl'):
+                            section['audioUrl'] = cleaned
+            if 'audioUrl' in section and isinstance(section.get('audioUrl'), str) and not section.get('audioRef'):
+                sec_url = section['audioUrl'].strip()
+                if sec_url in media_keys:
+                    section['audioRef'] = sec_url
+                    section.pop('audioUrl', None)
+                elif sec_url in filename_to_key:
+                    section['audioRef'] = filename_to_key[sec_url]
+                    section.pop('audioUrl', None)
+
         for group in section['groups']:
             if not isinstance(group, dict):
                 continue
@@ -257,6 +297,57 @@ def normalize_import_package(pkg):
                         group['audioUrl'] = audio_val
                 else:
                     group['audioUrl'] = audio_val
+            # Normalize group timestamp aliases -> audioStartSeconds / audioEndSeconds
+            for alias in _START_SEC_ALIASES:
+                if alias in group:
+                    val = group.pop(alias)
+                    if 'audioStartSeconds' not in group:
+                        group['audioStartSeconds'] = val
+            for alias in _END_SEC_ALIASES:
+                if alias in group:
+                    val = group.pop(alias)
+                    if 'audioEndSeconds' not in group:
+                        group['audioEndSeconds'] = val
+
+        # If Listening uses a single shared audio (declared on the section, or declared on one group
+        # while sibling parts carry audioStartSeconds / audioEndSeconds), propagate the shared ref/url
+        # to Listening groups that do not have their own explicit audioRef/audioUrl.
+        if is_listening:
+            sec_ref = section.get('audioRef') if isinstance(section.get('audioRef'), str) and section['audioRef'].strip() else None
+            sec_url = section.get('audioUrl') if isinstance(section.get('audioUrl'), str) and section['audioUrl'].strip() else None
+            if not sec_ref and not sec_url:
+                distinct_refs = {
+                    g['audioRef'].strip()
+                    for g in section['groups']
+                    if isinstance(g, dict) and isinstance(g.get('audioRef'), str) and g['audioRef'].strip()
+                }
+                distinct_urls = {
+                    g['audioUrl'].strip()
+                    for g in section['groups']
+                    if isinstance(g, dict) and isinstance(g.get('audioUrl'), str) and g['audioUrl'].strip()
+                }
+                has_any_timestamps = any(
+                    isinstance(g, dict) and (g.get('audioStartSeconds') is not None or g.get('audioEndSeconds') is not None)
+                    for g in section['groups']
+                )
+                if has_any_timestamps:
+                    if len(distinct_refs) == 1 and not distinct_urls:
+                        sec_ref = next(iter(distinct_refs))
+                    elif len(distinct_urls) == 1 and not distinct_refs:
+                        sec_url = next(iter(distinct_urls))
+            if sec_ref or sec_url:
+                for group in section['groups']:
+                    if not isinstance(group, dict):
+                        continue
+                    has_group_audio = (
+                        (isinstance(group.get('audioRef'), str) and bool(group['audioRef'].strip()))
+                        or (isinstance(group.get('audioUrl'), str) and bool(group['audioUrl'].strip()))
+                    )
+                    if not has_group_audio:
+                        if sec_ref:
+                            group['audioRef'] = sec_ref
+                        elif sec_url:
+                            group['audioUrl'] = sec_url
     return out
 
 
@@ -358,7 +449,24 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                 if not isinstance(section, dict):
                     add('SECTION', base, 'section must be an object')
                     continue
-                unknown(section, ('key', 'skill', 'title', 'instructions', 'durationMinutes', 'groups'), base, 'section')
+                unknown(section, ('key', 'skill', 'title', 'instructions', 'durationMinutes', 'groups', 'audioRef', 'audioUrl', 'audioDurationSec'), base, 'section')
+                if 'audioRef' in section:
+                    if section.get('skill') != 'listening':
+                        add('AUDIO_REF', base + '/audioRef', 'section.audioRef is only allowed for listening sections')
+                    elif isinstance(section.get('audioRef'), str) and section['audioRef'].strip():
+                        refs.append(dict(key=section['audioRef'], kind='audio', path=base + '/audioRef'))
+                    elif section['audioRef'] is not None:
+                        add('AUDIO_REF', base + '/audioRef', 'section.audioRef must be a string')
+                if 'audioUrl' in section:
+                    if section.get('skill') != 'listening':
+                        add('AUDIO_URL', base + '/audioUrl', 'section.audioUrl is only allowed for listening sections')
+                    elif section['audioUrl'] is not None and not isinstance(section['audioUrl'], str):
+                        add('AUDIO_URL', base + '/audioUrl', 'section.audioUrl must be a string')
+                if 'audioDurationSec' in section and section['audioDurationSec'] is not None:
+                    if section.get('skill') != 'listening':
+                        add('AUDIO_DURATION', base + '/audioDurationSec', 'section.audioDurationSec is only allowed for listening sections')
+                    elif not _finite_number(section['audioDurationSec']) or section['audioDurationSec'] <= 0:
+                        add('AUDIO_DURATION', base + '/audioDurationSec', 'section.audioDurationSec must be a positive number')
                 key_check(section.get('key'), 'section', base, section_keys)
                 skill = section.get('skill')
                 if skill not in SKILLS:
@@ -390,9 +498,33 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                     if not isinstance(group, dict):
                         add('GROUP', gb, 'group must be an object')
                         continue
-                    unknown(group, ('key', 'title', 'instructions', 'passageText', 'contentHtml', 'contentLayout', 'inputMode', 'optionsReusable', 'audioScript', 'partNumber', 'audioPlayLimit', 'audioRef', 'audioUrl', 'imageRef', 'questions', 'maxScore', 'stimulusRef'), gb, 'group')
+                    unknown(group, ('key', 'title', 'instructions', 'passageText', 'contentHtml', 'contentLayout', 'inputMode', 'optionsReusable', 'audioScript', 'partNumber', 'audioPlayLimit', 'audioRef', 'audioUrl', 'audioStartSeconds', 'audioEndSeconds', 'audioDurationSec', 'imageRef', 'questions', 'maxScore', 'stimulusRef'), gb, 'group')
                     if 'audioUrl' in group and group['audioUrl'] is not None and not isinstance(group['audioUrl'], str):
                         add('AUDIO_URL', gb + '/audioUrl', 'group.audioUrl must be a string')
+                    if 'audioDurationSec' in group and group['audioDurationSec'] is not None:
+                        if skill != 'listening':
+                            add('AUDIO_DURATION', gb + '/audioDurationSec', 'group.audioDurationSec is only allowed for listening groups')
+                        elif not _finite_number(group['audioDurationSec']) or group['audioDurationSec'] <= 0:
+                            add('AUDIO_DURATION', gb + '/audioDurationSec', 'group.audioDurationSec must be a positive number')
+                    g_start = group.get('audioStartSeconds')
+                    g_end = group.get('audioEndSeconds')
+                    sec_audio_dur = section.get('audioDurationSec') if _finite_number(section.get('audioDurationSec')) and section.get('audioDurationSec', 0) > 0 else None
+                    if 'audioStartSeconds' in group and g_start is not None:
+                        if skill != 'listening':
+                            add('AUDIO_TIMESTAMP', gb + '/audioStartSeconds', 'audioStartSeconds is only allowed for listening groups')
+                        elif not _finite_number(g_start) or g_start < 0:
+                            add('AUDIO_TIMESTAMP', gb + '/audioStartSeconds', 'audioStartSeconds must be a non-negative number')
+                        elif sec_audio_dur is not None and g_start >= sec_audio_dur:
+                            add('AUDIO_TIMESTAMP', gb + '/audioStartSeconds', f'audioStartSeconds ({g_start}) must be less than audio duration ({sec_audio_dur}s)')
+                    if 'audioEndSeconds' in group and g_end is not None:
+                        if skill != 'listening':
+                            add('AUDIO_TIMESTAMP', gb + '/audioEndSeconds', 'audioEndSeconds is only allowed for listening groups')
+                        elif not _finite_number(g_end) or g_end <= 0:
+                            add('AUDIO_TIMESTAMP', gb + '/audioEndSeconds', 'audioEndSeconds must be a positive number')
+                        elif sec_audio_dur is not None and g_end > sec_audio_dur:
+                            add('AUDIO_TIMESTAMP', gb + '/audioEndSeconds', f'audioEndSeconds ({g_end}) exceeds audio duration ({sec_audio_dur}s)')
+                    if _finite_number(g_start) and _finite_number(g_end) and g_start >= g_end:
+                        add('AUDIO_TIMESTAMP', gb + '/audioEndSeconds', f'audioEndSeconds ({g_end}) must be greater than audioStartSeconds ({g_start})')
                     if group.get('maxScore') is not None:
                         if skill not in ('writing', 'speaking'):
                             add('MAX_SCORE', gb + '/maxScore', 'maxScore is only for Writing and Speaking parts')
@@ -664,6 +796,7 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
             skill = section['skill']
             groups = [g for g in (section['groups'] if isinstance(section.get('groups'), list) else []) if isinstance(g, dict)]
             units = exam_content_units(groups, skill) if is_ielts or skill == 'reading' else [[g] for g in groups]
+            part_ranges = []
             for ordinal, unit in enumerate(units, 1):
                 if skill == 'reading' and is_ielts:
                     texts = {' '.join(g['passageText'].split()) for g in unit
@@ -679,9 +812,20 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                         if (isinstance(g.get('audioRef'), str) and g['audioRef'].strip())
                         or (isinstance(g.get('audioUrl'), str) and g['audioUrl'].strip())
                     }
+                    if not audio_refs:
+                        sec_audio = (section.get('audioRef') or section.get('audioUrl') or '').strip() if isinstance(section.get('audioRef') or section.get('audioUrl'), str) else ''
+                        if sec_audio:
+                            audio_refs.add(sec_audio)
                     if is_ielts and len(audio_refs) != 1:
                         add('PART_AUDIO', f'/exam/sections/{index}/groups',
                             f'Part {part_label} needs one unambiguous recording.', ('publish',))
+                    # Collect part-level timestamp range for overlap validation across parts
+                    starts = [g['audioStartSeconds'] for g in unit if _finite_number(g.get('audioStartSeconds'))]
+                    ends = [g['audioEndSeconds'] for g in unit if _finite_number(g.get('audioEndSeconds'))]
+                    if starts or ends:
+                        p_start = min(starts) if starts else 0.0
+                        p_end = max(ends) if ends else None
+                        part_ranges.append((part_label, p_start, p_end))
                     has_audio = bool(audio_refs)
                     has_script = any(
                         isinstance(g.get('audioScript'), str) and bool(g['audioScript'].strip())
@@ -693,6 +837,16 @@ def validate_package(pkg, media_bindings=None, raw_text=None):
                     elif has_script and not has_audio:
                         add('LISTENING_SCRIPT_WITHOUT_AUDIO', f'/exam/sections/{index}/groups',
                             f'Part {part_label} has a transcript (audioScript) without a matching audio recording.', blocks=())
+            if skill == 'listening' and len(part_ranges) > 1:
+                for prev_r, curr_r in zip(part_ranges, part_ranges[1:]):
+                    prev_label, prev_start, prev_end = prev_r
+                    curr_label, curr_start, _curr_end = curr_r
+                    if curr_start < prev_start:
+                        add('AUDIO_TIMESTAMP_OVERLAP', f'/exam/sections/{index}/groups',
+                            f'Part {curr_label} audioStartSeconds ({curr_start}s) cannot precede Part {prev_label} ({prev_start}s).')
+                    elif prev_end is not None and prev_end > curr_start:
+                        add('AUDIO_TIMESTAMP_OVERLAP', f'/exam/sections/{index}/groups',
+                            f'Part {prev_label} audioEndSeconds ({prev_end}s) overlaps Part {curr_label} audioStartSeconds ({curr_start}s).')
     if isinstance(exam, dict) and profile in ('practice', 'full_mock'):
         if profile == 'practice' and not skills:
             add('PROFILE_BLUEPRINT', '/profile', 'practice packages need at least one skill', ('publish',))

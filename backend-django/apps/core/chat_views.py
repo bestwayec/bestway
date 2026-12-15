@@ -62,11 +62,12 @@ def thread_messages_view(request, thread_id: str):
         )
 
     data = request.data if isinstance(request.data, dict) else {}
+    raw_body = data.get("body") if data.get("body") is not None else data.get("text", "")
     msg = service.send_message(
         request.user,
         thread_id,
         kind=data.get("kind", "text"),
-        body=data.get("body", ""),
+        body=raw_body,
         metadata=data.get("metadata"),
     )
     return success(msg, 201)

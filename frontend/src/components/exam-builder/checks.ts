@@ -66,7 +66,8 @@ export interface GroupSourceStatus {
 
 export function groupSourceStatuses(groups: MockGroup[], skill: MockSkill, canonicalListening = true) {
   if (skill !== "reading" && skill !== "listening") return new Map<string, GroupSourceStatus>();
-  const hasSource = (group: MockGroup) => skill === "reading" ? Boolean(group.passageText?.trim()) : group.hasAudio;
+  const hasSource = (group: MockGroup) =>
+    skill === "reading" ? Boolean(group.passageText?.trim()) : Boolean(group.hasAudio || group.audioUrl);
   const ordered = [...groups].sort((a, b) => a.sortOrder - b.sortOrder);
   return new Map(examContentUnits(ordered, skill, canonicalListening).flatMap((unit) => {
     const missingSource = !hasSource(unit.source);
@@ -85,7 +86,7 @@ export function groupIssueCount(group: MockGroup, skill: MockSkill, source?: Gro
   if (group.questions.length === 0 && !source?.sourceOnly) n += 1;
   for (const q of group.questions) n += questionIssues(q, skill).length;
   const missing = source?.missingSource ??
-    ((skill === "listening" && !group.hasAudio) || (skill === "reading" && !group.passageText?.trim()));
+    ((skill === "listening" && !group.hasAudio && !group.audioUrl) || (skill === "reading" && !group.passageText?.trim()));
   if (group.questions.length > 0 && missing) n += 1;
   return n;
 }

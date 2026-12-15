@@ -171,6 +171,129 @@ def generate_quiz_for_set(set_id: str, mode: str = "mixed", student_id: str | No
     return quiz_from_words(vocab_set, words, mode)
 
 
+BUILTIN_FALLBACK_UZBEK: tuple[str, ...] = (
+    "tahlil",
+    "rivojlanish",
+    "tashabbus",
+    "barqaror",
+    "samarali",
+    "imkoniyat",
+    "xulosa",
+    "maqsad",
+    "muammo",
+    "yechim",
+    "jarayon",
+    "tajriba",
+)
+
+BUILTIN_FALLBACK_ENGLISH: tuple[str, ...] = (
+    "analysis",
+    "progress",
+    "initiative",
+    "sustainable",
+    "effective",
+    "opportunity",
+    "conclusion",
+    "objective",
+    "challenge",
+    "solution",
+    "process",
+    "experience",
+)
+
+
+def borrow_platform_distractors(
+    vocab_set: VocabularySet | None,
+    *,
+    field: str = "uzbek",
+    exclude_values: set[str] | None = None,
+    needed: int = 12,
+) -> list[str]:
+    """Collect unique distractor values from other platform vocabulary sets for small (1–3 word) sets.
+
+    Priority:
+    1. Other active words from the same exam_track or level.
+    2. Other active words from the general platform pool (public sets first, then any active set).
+    3. Built-in fallback pool.
+    """
+    from .vocabulary_answers import canon
+
+    if field not in ("uzbek", "english"):
+        field = "uzbek"
+
+    seen: set[str] = {canon(v) for v in (exclude_values or set()) if isinstance(v, str) and canon(v)}
+    collected: list[str] = []
+
+    def _add(val: str | None) -> bool:
+        if not isinstance(val, str):
+            return False
+        clean = val.strip()
+        key = canon(clean)
+        if not key or key in seen:
+            return False
+        seen.add(key)
+        collected.append(clean)
+        return len(collected) >= needed
+
+    base_qs = None
+    try:
+        candidate_qs = VocabularyWord.objects.filter(is_archived=False)
+        if hasattr(candidate_qs, "exclude") and hasattr(candidate_qs, "filter"):
+            set_id = getattr(vocab_set, "id", None)
+            if set_id:
+                candidate_qs = candidate_qs.exclude(set_id=set_id)
+            base_qs = candidate_qs
+    except Exception:
+        base_qs = None
+
+    # 1. Same exam_track or same level first
+    if base_qs is not None and vocab_set is not None:
+        from django.db.models import Q
+
+        track = (getattr(vocab_set, "exam_track", None) or "").strip().lower()
+        level = (getattr(vocab_set, "level", None) or "").strip()
+        priority_filter = Q()
+        if track and track != VocabularyExamTrack.GENERAL:
+            priority_filter |= Q(set__exam_track=track)
+        if level:
+            priority_filter |= Q(set__level=level)
+        if priority_filter:
+            try:
+                rows = list(base_qs.filter(priority_filter).values_list(field, flat=True)[:60])
+                random.shuffle(rows)
+                for row in rows:
+                    if _add(row):
+                        return collected
+            except Exception:
+                pass
+
+    # 2. General platform pool (public sets first, then all active sets)
+    if base_qs is not None:
+        try:
+            pub_rows = list(base_qs.filter(set__is_public=True).values_list(field, flat=True)[:60])
+            random.shuffle(pub_rows)
+            for row in pub_rows:
+                if _add(row):
+                    return collected
+            if len(collected) < needed:
+                any_rows = list(base_qs.values_list(field, flat=True)[:60])
+                random.shuffle(any_rows)
+                for row in any_rows:
+                    if _add(row):
+                        return collected
+        except Exception:
+            pass
+
+    # 3. Built-in fallback pool
+    fallback = list(BUILTIN_FALLBACK_UZBEK if field == "uzbek" else BUILTIN_FALLBACK_ENGLISH)
+    random.shuffle(fallback)
+    for item in fallback:
+        if _add(item):
+            return collected
+
+    return collected
+
+
 def quiz_from_words(vocab_set, words, mode):
     if len(words) > MAX_PRACTICE_WORDS:
         raise ContractAPIException("SET_TOO_LARGE", "Mashq 500 so‘zdan oshmasligi kerak", 400)
@@ -180,18 +303,41 @@ def quiz_from_words(vocab_set, words, mode):
     # Shuffle question order
     random.shuffle(words)
 
+    all_uzbek = [w.uzbek for w in words]
+    all_english = [w.english for w in words]
+    extra_uzbek: list[str] = []
+    extra_english: list[str] = []
+    if len({u.strip().lower() for u in all_uzbek if u}) < 4:
+        extra_uzbek = borrow_platform_distractors(
+            vocab_set, field="uzbek", exclude_values=set(all_uzbek), needed=12
+        )
+    if len({e.strip().lower() for e in all_english if e}) < 4:
+        extra_english = borrow_platform_distractors(
+            vocab_set, field="english", exclude_values=set(all_english), needed=12
+        )
+
     from . import vocabulary_questions
     if mode in vocabulary_questions.NEW_TYPES or mode == QuizMode.SMART_MIX:
         rng = random.Random()
         plan = vocabulary_questions.plan_types(words, mode, rng)
-        questions = [vocabulary_questions.build_question(word, plan[word.id], words, rng) for word in words]
+        questions = [
+            vocabulary_questions.build_question(
+                word,
+                plan[word.id],
+                words,
+                rng,
+                extra_uzbek=extra_uzbek,
+                extra_english=extra_english,
+            )
+            for word in words
+        ]
         return {
             "setId": vocab_set.id, "setTitle": vocab_set.title, "level": vocab_set.level, "mode": mode,
             "totalQuestions": len(questions), "questions": questions,
         }
 
-    all_uzbek = [w.uzbek for w in words]
-    all_english = [w.english for w in words]
+    uzbek_pool_all = [*all_uzbek, *extra_uzbek]
+    english_pool_all = [*all_english, *extra_english]
 
     questions = []
     for idx, word in enumerate(words):
@@ -215,18 +361,30 @@ def quiz_from_words(vocab_set, words, mode):
         options = []
         if q_type == "eng_uzb":
             prompt = word.english
-            distractor_pool = [u for u in all_uzbek if u.lower() != word.uzbek.lower()]
+            seen_u = {word.uzbek.strip().lower()}
+            distractor_pool: list[str] = []
+            for u in uzbek_pool_all:
+                key = u.strip().lower()
+                if key and key not in seen_u:
+                    seen_u.add(key)
+                    distractor_pool.append(u)
             num_distractors = min(3, len(distractor_pool))
             distractors = random.sample(distractor_pool, num_distractors) if num_distractors > 0 else []
-            opts = list(set([word.uzbek] + distractors))
+            opts = [word.uzbek, *distractors]
             random.shuffle(opts)
             options = opts
         elif q_type == "uzb_eng":
             prompt = word.uzbek
-            distractor_pool = [e for e in all_english if e.lower() != word.english.lower()]
+            seen_e = {word.english.strip().lower()}
+            distractor_pool = []
+            for e in english_pool_all:
+                key = e.strip().lower()
+                if key and key not in seen_e:
+                    seen_e.add(key)
+                    distractor_pool.append(e)
             num_distractors = min(3, len(distractor_pool))
             distractors = random.sample(distractor_pool, num_distractors) if num_distractors > 0 else []
-            opts = list(set([word.english] + distractors))
+            opts = [word.english, *distractors]
             random.shuffle(opts)
             options = opts
         else:  # spelling

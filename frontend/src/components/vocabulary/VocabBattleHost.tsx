@@ -18,7 +18,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { api, isAbortError } from "@/lib/api-client";
+import { ApiError, api, isAbortError } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -141,7 +141,7 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
   const [isLoading, setIsLoading] = React.useState(true);
   const [isAdvancing, setIsAdvancing] = React.useState(false);
   const [timeLeft, setTimeLeft] = React.useState<number | null>(null);
-  const [errorKey, setErrorKey] = React.useState<"createFailed" | "nextFailed" | null>(null);
+  const [errorKey, setErrorKey] = React.useState<"createFailed" | "emptySetError" | "nextFailed" | null>(null);
   const [dismissedAlertIds, setDismissedAlertIds] = React.useState<string[]>([]);
   const [isExportingExcel, setIsExportingExcel] = React.useState(false);
   const [excelError, setExcelError] = React.useState(false);
@@ -175,7 +175,13 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
           setBattleState(stateRes);
         }
       } catch (err) {
-        if (!isAbortError(err) && !controller.signal.aborted) setErrorKey("createFailed");
+        if (!isAbortError(err) && !controller.signal.aborted) {
+          if (err instanceof ApiError && (err.code === "EMPTY_VOCABULARY_SET" || err.code === "NOT_ENOUGH_WORDS")) {
+            setErrorKey("emptySetError");
+          } else {
+            setErrorKey("createFailed");
+          }
+        }
       } finally {
         if (!controller.signal.aborted) setIsLoading(false);
       }

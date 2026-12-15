@@ -744,8 +744,10 @@ export function ListeningPartEditor({
           <div className="mt-3">
             <ImportPanel
               examId={examId}
+              examType={detail.type}
               groupId={group.id}
               skill="listening"
+              listeningGroups={section?.groups ?? []}
               onDone={handleImportDone}
               groupLabel={`Listening → ${partName}`}
               existingNumbers={sectionNumbers(detail.sections, { skill: "listening" })}

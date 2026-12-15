@@ -77,7 +77,7 @@ export interface AssignedVocabHomeworkItem {
 }
 
 const ALL_LEVELS = "ALL";
-const LEVELS = [ALL_LEVELS, "A1", "A2", "B1", "B2", "C1", "C2", "ACADEMIC", "IELTS", "MULTILEVEL", "SAT"];
+const LEVELS = [ALL_LEVELS, "A1", "A2", "B1", "B2", "C1", "C2", "ACADEMIC"];
 
 export type CatalogTrackTab = "all" | "ielts" | "multilevel" | "sat" | "saved";
 
@@ -372,7 +372,7 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
         {selectedTrack !== "saved" && (
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
             {/* Level Pills */}
-            <div role="group" aria-label={tc("levelFilter")} className="flex w-full flex-wrap items-center gap-1.5">
+            <div role="group" aria-label={tc("levelFilter")} className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
               {LEVELS.map((lvl) => (
                 <button
                   key={lvl}
@@ -391,7 +391,7 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
             </div>
 
             {/* Search */}
-            <div className="relative w-full sm:w-64">
+            <div className="relative w-full min-w-[220px] sm:w-64 sm:shrink-0">
               <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-fg-muted" aria-hidden />
               <Input
                 value={searchQuery}
@@ -570,28 +570,30 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
                         </div>
                       )}
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Link href={`/vocabulary/${s.id}`} className="min-w-[120px] flex-1">
-                          <Button className="min-h-10 w-full bg-brand text-brand-fg font-medium hover:bg-brand-hover">
-                            <Play className="mr-1.5 h-4 w-4 shrink-0" />
-                            <span className="truncate">{tc("startPractice")}</span>
-                          </Button>
-                        </Link>
+                      <div className="flex flex-col gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link href={`/vocabulary/${s.id}`} className="min-w-fit flex-1">
+                            <Button className="min-h-10 w-full bg-brand text-brand-fg font-medium whitespace-nowrap hover:bg-brand-hover">
+                              <Play className="mr-1.5 h-4 w-4 shrink-0" />
+                              <span>{tc("startPractice")}</span>
+                            </Button>
+                          </Link>
 
-                        <Link href={`/vocabulary/runner?setId=${encodeURIComponent(s.id)}`}>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="min-h-10 border-border text-fg hover:border-brand/40"
-                            data-testid={`set-play-runner-${s.id}`}
-                          >
-                            <Gamepad2 className="mr-1.5 h-4 w-4 text-brand" />
-                            <span>{tc("playRunner")}</span>
-                          </Button>
-                        </Link>
+                          <Link href={`/vocabulary/runner?setId=${encodeURIComponent(s.id)}`} className="shrink-0">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="min-h-10 border-border text-fg whitespace-nowrap hover:border-brand/40"
+                              data-testid={`set-play-runner-${s.id}`}
+                            >
+                              <Gamepad2 className="mr-1.5 h-4 w-4 shrink-0 text-brand" />
+                              <span>{tc("playRunner")}</span>
+                            </Button>
+                          </Link>
+                        </div>
 
                         {isTeacherOrAdmin && (
-                          <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center justify-end gap-2">
                             {s.canEdit && (
                               <Button type="button" variant="outline" size="sm" onClick={() => setEditSetId(s.id)}>
                                 {te("edit")}
@@ -634,8 +636,8 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
 
       {/* Teacher Vocabulary Builder Modal */}
       {isBuilderOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="w-full max-w-3xl my-8">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl">
             <VocabularyBuilder
               onSuccess={() => {
                 setIsBuilderOpen(false);
@@ -647,10 +649,9 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
         </div>
       )}
 
-      
       {editSetId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 overflow-y-auto">
-          <div className="w-full max-w-3xl bg-surface">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl bg-surface">
             {editable.isPending && <p className="p-4" role="status">{te("loading")}</p>}
             {editable.isError && <p className="p-4" role="alert">{te("failed")} <Button onClick={() => setEditSetId("")}>{te("cancel")}</Button></p>}
             {editable.data && !editable.isError && <VocabularyBuilder key={editSetId} collection={editable.data}

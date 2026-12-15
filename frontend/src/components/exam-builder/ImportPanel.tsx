@@ -10,7 +10,7 @@ import { Field, Input, Textarea } from "@/components/ui/input";
 import { QTYPE_LABEL } from "@/components/mock/exam-builder/types";
 import { useImportMockQuestions } from "@/hooks/use-mock";
 import { api, ApiError } from "@/lib/api-client";
-import type { MockSkill } from "@/lib/types";
+import type { MockExamType, MockGroup, MockSkill } from "@/lib/types";
 import { SmartBulkImportModal } from "./SmartBulkImportModal";
 import { tx } from "./types";
 
@@ -98,15 +98,19 @@ function isCanonicalYnng(raw: string): boolean {
  */
 export function ImportPanel({
   examId,
+  examType,
   groupId,
   skill,
+  listeningGroups,
   onDone,
   groupLabel,
   existingNumbers,
 }: {
   examId: string;
+  examType?: MockExamType;
   groupId: string;
   skill: MockSkill;
+  listeningGroups?: MockGroup[];
   /** Receives the persisted questions so the open editor can merge them
    *  without losing unsent local edits (no remount, no refetch wipe). */
   onDone: (added?: ImportedServerQuestion[]) => void;
@@ -378,7 +382,7 @@ export function ImportPanel({
             className="border-brand/50 bg-brand/10 text-brand-subtle-fg hover:bg-brand/20"
           >
             <Sparkles className="size-4 mr-1.5" />
-            Tezkor Kiritish (Smart Text / Excel / Audio Timestamps)
+            {tx(t, "quickImport", "Quick import (Smart / Excel / Audio)")}
           </Button>
         </div>
       </CardHeader>
@@ -387,9 +391,11 @@ export function ImportPanel({
           open={smartOpen}
           onOpenChange={setSmartOpen}
           examId={examId}
+          examType={examType}
           groupId={groupId}
           groupLabel={targetLabel}
           defaultSkill={skill}
+          listeningGroups={listeningGroups}
           onImported={(added) => {
             onDone(added);
           }}

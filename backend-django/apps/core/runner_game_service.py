@@ -812,12 +812,23 @@ def _questions_from_vocabulary_set(
         filtered = [w for w in all_words if w.id in wanted or f"vset-{w.id}" in wanted]
         if filtered:
             target_words = filtered
+    from apps.core.vocabulary_service import borrow_platform_distractors
+
+    extra_uzb = [w.uzbek for w in all_words]
+    extra_eng = [w.english for w in all_words]
+    if len(all_words) < 4:
+        extra_uzb.extend(
+            borrow_platform_distractors(vocab_set, field="uzbek", exclude_values=set(extra_uzb), needed=12)
+        )
+        extra_eng.extend(
+            borrow_platform_distractors(vocab_set, field="english", exclude_values=set(extra_eng), needed=12)
+        )
     return _questions_from_words(
         target_words,
         category=vocab_set.title or "Vocabulary Set",
         limit=limit,
-        extra_meaning_pool=[w.uzbek for w in all_words],
-        extra_english_pool=[w.english for w in all_words],
+        extra_meaning_pool=extra_uzb,
+        extra_english_pool=extra_eng,
     )
 
 
@@ -869,12 +880,34 @@ def _questions_from_assignment(
         if filtered:
             target_words = filtered
 
+    from apps.core.vocabulary_service import borrow_platform_distractors
+
+    extra_uzb = [w.uzbek for w in all_words]
+    extra_eng = [w.english for w in all_words]
+    if len(all_words) < 4:
+        extra_uzb.extend(
+            borrow_platform_distractors(
+                getattr(assignment, "vocabulary_set", None),
+                field="uzbek",
+                exclude_values=set(extra_uzb),
+                needed=12,
+            )
+        )
+        extra_eng.extend(
+            borrow_platform_distractors(
+                getattr(assignment, "vocabulary_set", None),
+                field="english",
+                exclude_values=set(extra_eng),
+                needed=12,
+            )
+        )
+
     questions = _questions_from_words(
         target_words,
         category=assignment.title or revision.get("title") or "Vocabulary Assignment",
         limit=limit,
-        extra_meaning_pool=[w.uzbek for w in all_words],
-        extra_english_pool=[w.english for w in all_words],
+        extra_meaning_pool=extra_uzb,
+        extra_english_pool=extra_eng,
     )
     meta = {
         "assignmentId": assignment.id,

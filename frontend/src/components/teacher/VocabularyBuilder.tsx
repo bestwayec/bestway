@@ -260,19 +260,19 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
   }
 
   return (
-    <div className="rounded-2xl border border-border bg-surface p-6 shadow-xl space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-        <div>
+    <div className="max-h-[90vh] flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xl">
+      {/* Sticky Header */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface px-6 py-4">
+        <div className="min-w-0">
           <h2 className="text-xl font-bold text-fg flex items-center gap-2">
-            <BookOpen className="h-6 w-6 text-brand" />
-            {t("title")}
+            <BookOpen className="h-6 w-6 shrink-0 text-brand" />
+            <span className="truncate">{t("title")}</span>
           </h2>
           <p className="text-sm text-fg-muted mt-0.5">
             {t("subtitle")}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -283,12 +283,23 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
             {t("smartPaste")}
           </Button>
           {onCancel && (
-            <Button type="button" variant="ghost" onClick={onCancel}>
-              {t("cancel")}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={onCancel}
+              aria-label={t("cancel")}
+              title={t("cancel")}
+              className="text-fg-muted hover:text-fg"
+            >
+              <X className="h-5 w-5" />
             </Button>
           )}
         </div>
       </div>
+
+      {/* Scrollable Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 space-y-6">
 
       {notice && (
         <p role="status" className="rounded-xl border border-border bg-bg-subtle p-3 text-sm text-fg-muted">{notice}</p>
@@ -434,8 +445,19 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
         </div>
 
         {words.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border p-8 text-center text-fg-muted">
-            {t("emptyWords")}
+          <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border p-8 text-center text-fg-muted">
+            <p className="text-sm">{t("emptyWords")}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsSmartPasteOpen(true)}
+              data-testid="vb-empty-smart-paste"
+              className="border-brand/40 text-brand hover:bg-brand-hover/10"
+            >
+              <Sparkles className="mr-2 h-4 w-4 text-brand" />
+              {t("smartPaste")}
+            </Button>
           </div>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-border max-h-80 overflow-y-auto">
@@ -622,8 +644,10 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
         )}
       </div>
 
-      {/* Footer Submit */}
-      <div className="flex items-center justify-between border-t border-border pt-4">
+      </div>
+
+      {/* Sticky Footer Submit */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-6 py-4">
         <label className="flex items-center gap-2 cursor-pointer text-sm text-fg-muted">
           <input
             type="checkbox"
@@ -633,21 +657,29 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
           />
           {t("public")}
         </label>
-        <Button
-          type="button"
-          onClick={handleSubmit}
-          disabled={isSubmitting || words.length === 0}
-          className="bg-brand hover:bg-brand-hover text-brand-fg px-6 font-semibold shadow-lg"
-        >
-          {isSubmitting ? t("saving") : collection ? te("save") : t("publish")}
-        </Button>
+        <div className="flex items-center gap-2">
+          {onCancel && (
+            <Button type="button" variant="ghost" onClick={onCancel}>
+              {t("cancel")}
+            </Button>
+          )}
+          <Button
+            type="button"
+            onClick={handleSubmit}
+            disabled={isSubmitting || words.length === 0}
+            className="bg-brand hover:bg-brand-hover text-brand-fg px-6 font-semibold shadow-lg"
+          >
+            {isSubmitting ? t("saving") : collection ? te("save") : t("publish")}
+          </Button>
+        </div>
       </div>
 
       {/* Smart Paste Dialog */}
       {isSmartPasteOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-2xl rounded-2xl border border-border bg-surface p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
-            <div className="flex items-center justify-between border-b border-border pb-3">
+          <div className="w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+            {/* Sticky Smart Paste Header */}
+            <div className="shrink-0 flex items-center justify-between border-b border-border bg-surface px-6 py-4">
               <h3 className="text-lg font-bold text-fg flex items-center gap-2">
                 <Sparkles className="h-5 w-5 text-brand" />
                 {t("smartPaste")}
@@ -656,87 +688,91 @@ export function VocabularyBuilder({ groupId, collection, onSuccess, onCancel }: 
                 type="button"
                 aria-label={t("cancel")}
                 onClick={() => setIsSmartPasteOpen(false)}
-                className="text-fg-muted hover:text-fg"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <p className="text-xs text-fg-muted leading-relaxed">
-              {t("pasteHint")} <code>apple - olma</code>, <code>1. banana : banan</code>, <code>• car = mashina</code>
-            </p>
+            {/* Scrollable Smart Paste Body */}
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4 space-y-4">
+              <p className="text-xs text-fg-muted leading-relaxed">
+                {t("pasteHint")} <code>apple - olma</code>, <code>1. banana : banan</code>, <code>• car = mashina</code>
+              </p>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept={IMPORT_ACCEPT}
-                className="sr-only"
-                aria-label={t("importFile")}
-                onChange={(event) => { void handleImportFile(event.target.files?.[0]); event.target.value = ""; }}
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept={IMPORT_ACCEPT}
+                  className="sr-only"
+                  aria-label={t("importFile")}
+                  onChange={(event) => { void handleImportFile(event.target.files?.[0]); event.target.value = ""; }}
+                />
+                <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={isParsing}>
+                  <Upload className="mr-2 h-4 w-4" aria-hidden />
+                  {t("importFile")}
+                </Button>
+                <span className="text-xs text-fg-muted">{t("importHint")}</span>
+              </div>
+
+              {pasteError && <p role="alert" className="text-xs text-danger">{pasteError}</p>}
+
+              <textarea
+                rows={7}
+                value={rawPasteText}
+                onChange={(e) => setRawPasteText(e.target.value)}
+                aria-label={t("smartPaste")}
+                placeholder={`${t("pasteExample")}\n1. environment - atrof-muhit\n2. pollution — ifloslanish\n• recycle : qayta ishlamoq\nresilient [adj] (e.g. He is very resilient) - chidamli`}
+                className="w-full rounded-xl border border-input bg-bg p-3 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-brand resize-y"
               />
-              <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={isParsing}>
-                <Upload className="mr-2 h-4 w-4" aria-hidden />
-                {t("importFile")}
-              </Button>
-              <span className="text-xs text-fg-muted">{t("importHint")}</span>
-            </div>
 
-            {pasteError && <p role="alert" className="text-xs text-danger">{pasteError}</p>}
+              <div className="flex items-center justify-between">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void handleParseRawText()}
+                  disabled={isParsing || !rawPasteText.trim()}
+                  className="border-brand/40 text-brand"
+                >
+                  {isParsing ? t("parsing") : t("parse")}
+                </Button>
+                {parsedPreview.length > 0 && (
+                  <span className="text-xs font-semibold text-brand">
+                    {parsedPreview.length > 15 ? t("foundPreview", { count: parsedPreview.length, shown: 15 }) : t("found", { count: parsedPreview.length })}
+                  </span>
+                )}
+              </div>
 
-            <textarea
-              rows={8}
-              value={rawPasteText}
-              onChange={(e) => setRawPasteText(e.target.value)}
-              aria-label={t("smartPaste")}
-              placeholder={`${t("pasteExample")}\n1. environment - atrof-muhit\n2. pollution — ifloslanish\n• recycle : qayta ishlamoq\nresilient [adj] (e.g. He is very resilient) - chidamli`}
-              className="w-full rounded-xl border border-input bg-bg p-3 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-brand resize-none"
-            />
-
-            <div className="flex items-center justify-between">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void handleParseRawText()}
-                disabled={isParsing || !rawPasteText.trim()}
-                className="border-brand/40 text-brand"
-              >
-                {isParsing ? t("parsing") : t("parse")}
-              </Button>
               {parsedPreview.length > 0 && (
-                <span className="text-xs font-semibold text-brand">
-                  {parsedPreview.length > 15 ? t("foundPreview", { count: parsedPreview.length, shown: 15 }) : t("found", { count: parsedPreview.length })}
-                </span>
+                <div className="overflow-y-auto max-h-48 border border-border rounded-xl">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-bg-subtle text-fg-muted sticky top-0">
+                      <tr>
+                        <th className="py-2 px-3">{t("colEnglish")}</th>
+                        <th className="py-2 px-3">{t("colUzbek")}</th>
+                        <th className="py-2 px-3">{t("colPos")}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {parsedPreview.slice(0, 15).map((p, i) => (
+                        <tr key={i} className={previewDuplicates.has(i) ? "bg-warning/10" : undefined}>
+                          <td className="py-1.5 px-3 font-medium text-fg">
+                            {p.english}
+                            {previewDuplicates.has(i) && <span className="ml-2 text-[10px] font-semibold text-fg-muted">({t("duplicate")})</span>}
+                          </td>
+                          <td className="py-1.5 px-3 text-brand font-medium">{p.uzbek}</td>
+                          <td className="py-1.5 px-3 text-fg-muted">{p.part_of_speech || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
 
-            {parsedPreview.length > 0 && (
-              <div className="flex-1 overflow-y-auto max-h-48 border border-border rounded-xl">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-bg-subtle text-fg-muted sticky top-0">
-                    <tr>
-                      <th className="py-2 px-3">{t("colEnglish")}</th>
-                      <th className="py-2 px-3">{t("colUzbek")}</th>
-                      <th className="py-2 px-3">{t("colPos")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {parsedPreview.slice(0, 15).map((p, i) => (
-                      <tr key={i} className={previewDuplicates.has(i) ? "bg-warning/10" : undefined}>
-                        <td className="py-1.5 px-3 font-medium text-fg">
-                          {p.english}
-                          {previewDuplicates.has(i) && <span className="ml-2 text-[10px] font-semibold text-fg-muted">({t("duplicate")})</span>}
-                        </td>
-                        <td className="py-1.5 px-3 text-brand font-medium">{p.uzbek}</td>
-                        <td className="py-1.5 px-3 text-fg-muted">{p.part_of_speech || "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 border-t border-border pt-4">
+            {/* Sticky Smart Paste Footer */}
+            <div className="shrink-0 flex justify-end gap-2 border-t border-border bg-surface px-6 py-4">
               <Button type="button" variant="ghost" onClick={() => setIsSmartPasteOpen(false)}>
                 {t("cancel")}
               </Button>

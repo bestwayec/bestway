@@ -23,11 +23,26 @@ def authored(items):
         row[1].get('sort_order', row[1].get('sortOrder')) if row[1].get('sort_order', row[1].get('sortOrder')) is not None else row[0], row[0]))]
 
 
+def _derived_imported_duration(group: dict) -> int | None:
+    explicit = group.get('audioDurationSec')
+    if isinstance(explicit, (int, float)) and explicit > 0:
+        return int(explicit)
+    start = group.get('audioStartSeconds')
+    end = group.get('audioEndSeconds')
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)) and end > start:
+        import math
+        return int(math.ceil(end - start))
+    return None
+
+
 def blueprint_issues(sections, full=True, specification_version=None, *, imported=False):
     spec = SPECS.get(specification_version) or SPECS[CURRENT_SPEC]
     if imported:
-        sections = [dict(s, groups=[dict(g, sortOrder=i, audioKey=g.get('audioRef'), imageKey=g.get('imageRef'),
-            audioDurationSec=None, maxScore=g.get('maxScore'), stimulusRef=g.get('stimulusRef')) for i, g in enumerate(s.get('groups') or []) if isinstance(g, dict)])
+        sections = [dict(s, groups=[dict(g, sortOrder=i,
+            audioKey=g.get('audioRef') or g.get('audioUrl') or s.get('audioRef') or s.get('audioUrl'),
+            imageKey=g.get('imageRef'),
+            audioDurationSec=_derived_imported_duration(g),
+            maxScore=g.get('maxScore'), stimulusRef=g.get('stimulusRef')) for i, g in enumerate(s.get('groups') or []) if isinstance(g, dict)])
             for s in sections if isinstance(s, dict) and s.get('skill') in spec]
     issues: list[str] = []
     if full and len(sections) != 4:

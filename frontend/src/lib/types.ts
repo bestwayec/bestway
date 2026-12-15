@@ -752,6 +752,8 @@ export interface MockGroup {
   audioPlayLimit: number;
   startSec?: number | null;
   endSec?: number | null;
+  audioStartSeconds?: number | null;
+  audioEndSeconds?: number | null;
   questions: MockQuestion[];
   items?: MockQuestion[];
 }
@@ -767,6 +769,8 @@ export interface MockSection {
   instructions: string | null;
   audioUrl?: string | null;
   audioTimestamps?: AudioTimestampItem[] | null;
+  listeningTimestamps?: AudioTimestampItem[] | null;
+  listeningAudioUrl?: string | null;
   groups: MockGroup[];
   parts?: MockGroup[];
   questionCount?: number;
@@ -798,6 +802,8 @@ export interface MockExamStructure {
   totalQuestions?: number;
   durationMinutes?: number | null;
   audioTimestamps?: AudioTimestampItem[] | null;
+  listeningTimestamps?: AudioTimestampItem[] | null;
+  listeningAudioUrl?: string | null;
   sections: MockSection[];
   parts?: MockGroup[];
 }
@@ -1248,6 +1254,8 @@ export interface AudioTimestampItem {
   label?: string;
   startSec: number;
   endSec?: number;
+  audioStartSeconds?: number;
+  audioEndSeconds?: number | null;
 }
 
 export interface AudioTimestampsResponse {

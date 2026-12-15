@@ -157,13 +157,16 @@ def summarize_battle_results(
 
 def create_battle_session(host_user, set_id: str, question_count: int = 10) -> dict[str, Any]:
     """Create a new live battle session with 6-digit PIN and randomized 4-option questions."""
+    from .vocabulary_answers import canon
+    from .vocabulary_service import borrow_platform_distractors
+
     vocab_set = VocabularySet.objects.prefetch_related("words").filter(id=set_id).first()
     if not vocab_set:
         raise ContractAPIException("VOCABULARY_SET_NOT_FOUND", "Lug'at to'plami topilmadi", 404)
 
-    words = list(vocab_set.words.all())
-    if len(words) < 2:
-        raise ContractAPIException("NOT_ENOUGH_WORDS", "Bellashuv uchun kamida 2 ta so'z bo'lishi kerak", 400)
+    words = [w for w in vocab_set.words.all() if getattr(w, "is_archived", False) is not True]
+    if len(words) == 0:
+        raise ContractAPIException("EMPTY_VOCABULARY_SET", "Ushbu to'plamda so'zlar mavjud emas", 400)
 
     # Generate 6-digit PIN
     pin = f"{random.randint(100000, 999999)}"
@@ -174,16 +177,29 @@ def create_battle_session(host_user, set_id: str, question_count: int = 10) -> d
     sample_size = min(len(words), question_count)
     selected_words = random.sample(words, sample_size)
 
-    # Distractor pool
-    all_uzbek_translations = [w.uzbek for w in words]
-    if len(all_uzbek_translations) < 4:
-        # Fallback common distractors if small set
-        all_uzbek_translations.extend(["kitob", "qalam", "uy", "yo'l", "do'st", "maktab", "daraxt"])
+    # Build deduplicated distractor pool (borrow from same track/level -> general pool -> built-in fallback for 1–3 word sets)
+    set_uzbek = [w.uzbek for w in words if (w.uzbek or "").strip()]
+    borrowed_uzbek: list[str] = []
+    if len({canon(u) for u in set_uzbek}) < 4:
+        borrowed_uzbek = borrow_platform_distractors(
+            vocab_set,
+            field="uzbek",
+            exclude_values=set(set_uzbek),
+            needed=12,
+        )
+    all_uzbek_translations = [*set_uzbek, *borrowed_uzbek]
 
     questions = []
     for idx, word in enumerate(selected_words):
         correct_answer = word.uzbek
-        distractors = [u for u in all_uzbek_translations if u != correct_answer]
+        correct_key = canon(correct_answer)
+        seen_keys = {correct_key}
+        distractors: list[str] = []
+        for candidate in all_uzbek_translations:
+            ck = canon(candidate)
+            if ck and ck not in seen_keys:
+                seen_keys.add(ck)
+                distractors.append(candidate)
         random.shuffle(distractors)
         chosen_distractors = distractors[:3]
 

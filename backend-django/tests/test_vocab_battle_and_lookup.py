@@ -174,3 +174,90 @@ class GroupReportKpiTests(SimpleTestCase):
         self.assertEqual(report["hardestWords"][0]["english"], "pamper")
         self.assertEqual(report["hardestWords"][0]["uzbek"], "erkalamoq")
         self.assertEqual(report["hardestWords"][0]["mistakeCount"], 1)
+
+
+class SmallSetAutoDistractorTests(SimpleTestCase):
+    @patch("apps.core.vocabulary_service.VocabularyWord.objects.filter")
+    @patch("apps.core.vocab_battle.VocabBattleSession.objects.create")
+    @patch("apps.core.vocab_battle.VocabBattleSession.objects.filter")
+    @patch("apps.core.vocab_battle.VocabularySet.objects.prefetch_related")
+    def test_one_word_set_creates_battle_with_four_unique_options(
+        self, mock_prefetch, mock_session_filter, mock_session_create, mock_word_filter
+    ):
+        # Platform pool supplies distractors from same track/level first
+        qs = MagicMock()
+        qs.exclude.return_value = qs
+        qs.filter.return_value = qs
+        qs.values_list.return_value = ["barqarorlik", "samara", "tadqiqot", "natija"]
+        mock_word_filter.return_value = qs
+
+        mock_set = MagicMock()
+        mock_set.id = "set-one-word"
+        mock_set.title = "Single Word IELTS Set"
+        mock_set.level = "B2"
+        mock_set.exam_track = "ielts"
+        w1 = MagicMock(english="resilient", uzbek="chidamli", is_archived=False)
+        mock_set.words.all.return_value = [w1]
+        mock_prefetch.return_value.filter.return_value.first.return_value = mock_set
+
+        mock_session_filter.return_value.exists.return_value = False
+        created_capture = {}
+
+        def _capture_create(**kwargs):
+            created_capture.update(kwargs)
+            return MagicMock(id="sess-1", pin=kwargs["pin"], status=BattleStatus.WAITING)
+
+        mock_session_create.side_effect = _capture_create
+
+        teacher = MagicMock(id="teacher-1", name="Teacher")
+        res = vocab_battle.create_battle_session(teacher, "set-one-word", question_count=10)
+
+        self.assertEqual(res["totalQuestions"], 1)
+        questions = created_capture["questions"]
+        self.assertEqual(len(questions), 1)
+        opts = questions[0]["options"]
+        self.assertEqual(len(opts), 4)
+        self.assertEqual(len({o.lower() for o in opts}), 4)
+        self.assertIn("chidamli", opts)
+        self.assertEqual(opts[questions[0]["correctIndex"]], "chidamli")
+
+    @patch("apps.core.vocab_battle.VocabularySet.objects.prefetch_related")
+    def test_zero_word_set_is_blocked_with_empty_vocabulary_set_error(self, mock_prefetch):
+        from common.api.exceptions import ContractAPIException
+
+        mock_set = MagicMock()
+        mock_set.id = "set-empty"
+        mock_set.words.all.return_value = []
+        mock_prefetch.return_value.filter.return_value.first.return_value = mock_set
+
+        teacher = MagicMock(id="teacher-1", name="Teacher")
+        with self.assertRaises(ContractAPIException) as ctx:
+            vocab_battle.create_battle_session(teacher, "set-empty")
+        self.assertEqual(ctx.exception.contract_code, "EMPTY_VOCABULARY_SET")
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    @patch("apps.core.vocabulary_service.VocabularyWord.objects.filter")
+    def test_one_word_quiz_borrows_distractors_to_reach_four_options(self, mock_word_filter):
+        qs = MagicMock()
+        qs.exclude.return_value = qs
+        qs.filter.return_value = qs
+        qs.values_list.return_value = []  # Force built-in fallback pool
+        mock_word_filter.return_value = qs
+
+        mock_set = MagicMock(id="set-1", title="Tiny Set", level="B1", exam_track="general")
+        w1 = MagicMock(
+            id="w-1",
+            english="ubiquitous",
+            uzbek="hamma joyda mavjud",
+            context_sentence="Smartphones are ubiquitous today.",
+            part_of_speech="adj",
+            synonyms=[],
+            audio_url="",
+            pronunciation="",
+        )
+        quiz = vocab_service.quiz_from_words(mock_set, [w1], "eng_uzb")
+        self.assertEqual(quiz["totalQuestions"], 1)
+        opts = quiz["questions"][0]["options"]
+        self.assertEqual(len(opts), 4)
+        self.assertEqual(len({o.lower() for o in opts}), 4)
+        self.assertIn("hamma joyda mavjud", opts)

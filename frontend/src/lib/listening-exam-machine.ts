@@ -9,6 +9,8 @@ export type ListeningExamStage =
   | "PART_2"
   | "PART_3"
   | "PART_4"
+  | "PART_5"
+  | "PART_6"
   | "FINAL_REVIEW"
   | "READY_TO_SUBMIT";
 
@@ -54,7 +56,9 @@ export interface ListeningControlPolicy {
   hasNativeControls: boolean;
 }
 
-export function partStageForIndex(index: number): "PART_1" | "PART_2" | "PART_3" | "PART_4" {
+export function partStageForIndex(
+  index: number,
+): "PART_1" | "PART_2" | "PART_3" | "PART_4" | "PART_5" | "PART_6" {
   switch (index) {
     case 0:
       return "PART_1";
@@ -62,8 +66,12 @@ export function partStageForIndex(index: number): "PART_1" | "PART_2" | "PART_3"
       return "PART_2";
     case 2:
       return "PART_3";
-    default:
+    case 3:
       return "PART_4";
+    case 4:
+      return "PART_5";
+    default:
+      return "PART_6";
   }
 }
 
