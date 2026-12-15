@@ -144,7 +144,7 @@ export function examClientChecks(sections: MockSection[], profile = "practice", 
           level: "error",
           label: "Listening audio exceeds configured duration",
           detail: fitError,
-          target: { kind: "section", sectionId: s.id },
+          target: { kind: "section", sectionId: s.id, focusField: "duration" },
         });
       }
     }

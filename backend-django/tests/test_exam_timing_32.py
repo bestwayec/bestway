@@ -92,3 +92,31 @@ class ExamTiming32Tests(SimpleTestCase):
             "speaking": 30,
         })
         self.assertEqual(mock_catalog.total_duration(exam, sections), 195)
+
+    def test_listening_per_group_audio_urls_and_shared_2121_audio_deduplicate_per_part(self):
+        groups = [
+            {"partNumber": 1, "audioUrl": "/v1/mock/groups/g1/audio", "audioDurationSec": 320, "audioStartSeconds": 0, "audioEndSeconds": 320},
+            {"partNumber": 1, "audioUrl": "/v1/mock/groups/g2/audio", "audioDurationSec": 320, "audioStartSeconds": 0, "audioEndSeconds": 320},
+            {"partNumber": 2, "audioUrl": "/v1/mock/groups/g3/audio", "audioDurationSec": 320, "audioStartSeconds": 320, "audioEndSeconds": 640},
+            {"partNumber": 2, "audioUrl": "/v1/mock/groups/g4/audio", "audioDurationSec": 320, "audioStartSeconds": 320, "audioEndSeconds": 640},
+            {"partNumber": 3, "audioUrl": "/v1/mock/groups/g5/audio", "audioDurationSec": 320, "audioStartSeconds": 640, "audioEndSeconds": 960},
+            {"partNumber": 3, "audioUrl": "/v1/mock/groups/g6/audio", "audioDurationSec": 320, "audioStartSeconds": 640, "audioEndSeconds": 960},
+            {"partNumber": 3, "audioUrl": "/v1/mock/groups/g7/audio", "audioDurationSec": 320, "audioStartSeconds": 640, "audioEndSeconds": 960},
+            {"partNumber": 4, "audioUrl": "/v1/mock/groups/g8/audio", "audioDurationSec": 321, "audioStartSeconds": 960, "audioEndSeconds": 1281},
+            {"partNumber": 4, "audioUrl": "/v1/mock/groups/g9/audio", "audioDurationSec": 321, "audioStartSeconds": 960, "audioEndSeconds": 1281},
+        ]
+        # 1281s (21:21) + 4*30s preview (120s) + 120s review = 1521s (26 min)
+        self.assertEqual(exam_timing.listening_required_seconds(groups, "ielts_academic"), 1521)
+        self.assertIsNone(
+            exam_timing.validate_listening_schedule_fit(
+                {"skill": "listening", "durationMinutes": 30, "groups": groups},
+                "ielts_academic",
+            )
+        )
+        err = exam_timing.validate_listening_schedule_fit(
+            {"skill": "listening", "durationMinutes": 20, "groups": groups},
+            "ielts_academic",
+        )
+        self.assertIsNotNone(err)
+        self.assertIn("26 min", err)
+        self.assertIn("1521s", err)

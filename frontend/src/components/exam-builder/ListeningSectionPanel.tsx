@@ -42,6 +42,7 @@ export function ListeningSectionPanel({
   examId,
   detail,
   sectionId,
+  focusField,
   onSelect,
   registerSave,
   onDirty,
@@ -50,6 +51,7 @@ export function ListeningSectionPanel({
   examId: string;
   detail: MockExamDetail;
   sectionId: string;
+  focusField?: "duration";
   onSelect: (s: Selection) => void;
   registerSave: RegisterSaveFn;
   onDirty: (d: boolean) => void;
@@ -77,6 +79,16 @@ export function ListeningSectionPanel({
   const [dragIndex, setDragIndex] = React.useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = React.useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const durationInputRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    if (focusField !== "duration") return;
+    const el = durationInputRef.current;
+    if (!el) return;
+    el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    el.focus();
+    el.select?.();
+  }, [focusField]);
 
   const dirty = React.useMemo(() => {
     if (!section) return false;
@@ -431,6 +443,7 @@ export function ListeningSectionPanel({
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2">
                   <Input
+                    ref={durationInputRef}
                     id="ls-dur"
                     type="number"
                     min={1}
@@ -457,9 +470,42 @@ export function ListeningSectionPanel({
                   </p>
                 )}
                 {scheduleFitError && (
-                  <p role="alert" data-testid="listening-duration-fit-error" className="rounded-field border border-danger-border bg-danger-bg px-2.5 py-1.5 text-xs text-danger">
-                    {scheduleFitError}
-                  </p>
+                  <div
+                    role="alert"
+                    data-testid="listening-duration-fit-error"
+                    className="space-y-2 rounded-field border border-danger-border bg-danger-bg px-2.5 py-2 text-xs text-danger"
+                  >
+                    <p>{scheduleFitError}</p>
+                    {!isMultilevel && requiredAudioSec > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          data-testid="listening-autofix-min-duration"
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              duration: String(Math.ceil(requiredAudioSec / 60)),
+                            }))
+                          }
+                        >
+                          {tx(t, "useRequiredMinutes", "Set to {minutes} min", {
+                            minutes: Math.ceil(requiredAudioSec / 60),
+                          })}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          data-testid="listening-autofix-audio-derived"
+                          onClick={() => setForm((prev) => ({ ...prev, duration: "" }))}
+                        >
+                          {tx(t, "switchToAudioDerived", "Use audio-derived timing")}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             </Field>

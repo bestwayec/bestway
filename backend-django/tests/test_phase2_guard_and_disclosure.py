@@ -214,6 +214,12 @@ def test_live_exam_guard_routing_correlation_ack_and_unauthorized_rejection(pg_g
     assert alerts_b["unreadCount"] == 0
     assert alerts_b["incidents"] == []
 
+    # Lightweight incremental polling with ?since=<serverTime> returns empty delta when nothing changed
+    delta_a = ta_client.get(f"/v1/teacher/guard-alerts?since={alerts_a['serverTime']}").json()["data"]
+    assert delta_a["incremental"] is True
+    assert delta_a["incidents"] == []
+    assert delta_a["unreadCount"] == 1
+
     # Private Telegram outbox queued ONLY for teacher A (not teacher B)
     assert TelegramOutbox.objects.filter(recipient_id=teacher_a.id, kind="teacher").count() == 1
     assert TelegramOutbox.objects.filter(recipient_id=teacher_b.id).count() == 0

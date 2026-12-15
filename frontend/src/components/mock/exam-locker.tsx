@@ -159,6 +159,7 @@ export function ExamLocker({
   // Paused while the app itself leaves full screen for a moment (microphone permission prompt).
   const guardPausedRef = React.useRef(false);
   const lastViolationTimeRef = React.useRef(0);
+  const lastGuardDispatchAtRef = React.useRef<Record<string, number>>({});
   const guardRequestInFlight = React.useRef(false);
   const awayStartedAtRef = React.useRef<number | null>(null);
   const awayEventTypeRef = React.useRef<ProctorEventType | null>(null);
@@ -238,6 +239,7 @@ export function ExamLocker({
             metadata: opts?.metadata ?? {},
             isStrict: true,
           },
+          { keepalive: true },
         );
         if (res?.state) applyServerState(res.state);
       } catch {
@@ -279,6 +281,16 @@ export function ExamLocker({
 
   const emitGuardEvent = React.useCallback(
     (eventType: string) => {
+      const now = Date.now();
+      // Lightweight 500ms dedup so simultaneous blur + visibilitychange do not double-fire,
+      // while the very first violation dispatches immediately with zero debounce delay.
+      const dedupeBucket = eventType === "tab_switch" || eventType === "window_blur" ? "focus_leave" : eventType;
+      const prev = lastGuardDispatchAtRef.current[dedupeBucket] ?? 0;
+      if (now - prev < 500) {
+        return;
+      }
+      lastGuardDispatchAtRef.current[dedupeBucket] = now;
+
       if (typeof window !== "undefined" && navigator.onLine === false) {
         const queued = readGuardQueue(attemptId);
         queued.push({

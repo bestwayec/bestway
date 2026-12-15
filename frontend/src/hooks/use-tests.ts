@@ -65,7 +65,7 @@ export function useSubmitAttempt(attemptId: string) {
 export function useFlagCheat(attemptId: string) {
   return useMutation({
     mutationFn: (event: string) =>
-      api.post(`/tests/attempts/${attemptId}/flag-cheat`, { event }),
+      api.post(`/tests/attempts/${attemptId}/flag-cheat`, { event }, { keepalive: true }),
   });
 }
 

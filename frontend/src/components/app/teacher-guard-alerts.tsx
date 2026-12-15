@@ -20,8 +20,13 @@ interface GuardAlertsResponse {
   incidents: GuardAlertIncident[];
   unreadCount: number;
   seq: number;
-  serverTime: string;
+  serverTime?: string;
+  incremental?: boolean;
 }
+
+const ACTIVE_POLL_MS = 1500;
+const IDLE_POLL_MS = 2500;
+const ACTIVE_WINDOW_MS = 120_000;
 
 export { useTeacherGuardAlerts };
 
@@ -75,6 +80,9 @@ export function TeacherGuardAlertsProvider({
 
   const hydratedRef = React.useRef(false);
   const lastSeqRef = React.useRef(0);
+  const lastServerTimeRef = React.useRef<string | null>(null);
+  const lastActivityAtRef = React.useRef<number>(0);
+  const pollAbortRef = React.useRef<AbortController | null>(null);
   const seenIdsRef = React.useRef<Set<string>>(new Set());
   const mutedRef = React.useRef(muted);
   React.useEffect(() => {
@@ -117,13 +125,45 @@ export function TeacherGuardAlertsProvider({
     [tg],
   );
 
-  const fetchAlerts = React.useCallback(async () => {
+  const fetchAlerts = React.useCallback(async (opts?: { full?: boolean }) => {
     if (!enabled) return;
+    if (pollAbortRef.current) return;
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
     try {
-      const data = await api.get<GuardAlertsResponse>("/teacher/guard-alerts?limit=25");
-      if (!data || !Array.isArray(data.incidents)) return;
-      setIncidents(data.incidents);
-      setUnreadCount(typeof data.unreadCount === "number" ? data.unreadCount : data.incidents.filter((i) => i.status === "open").length);
+      const useIncremental = !opts?.full && hydratedRef.current && Boolean(lastServerTimeRef.current);
+      const url = useIncremental
+        ? `/teacher/guard-alerts?limit=25&since=${encodeURIComponent(lastServerTimeRef.current!)}`
+        : "/teacher/guard-alerts?limit=25";
+      const data = await api.get<GuardAlertsResponse>(url, undefined, { signal: controller.signal });
+      if (controller.signal.aborted || !data || !Array.isArray(data.incidents)) return;
+      if (data.serverTime) {
+        lastServerTimeRef.current = data.serverTime;
+      }
+
+      if (data.incremental) {
+        if (data.incidents.length > 0) {
+          setIncidents((prev) => {
+            const byId = new Map<string, GuardAlertIncident>();
+            for (const item of data.incidents) byId.set(item.id, item);
+            for (const item of prev) {
+              if (!byId.has(item.id)) byId.set(item.id, item);
+            }
+            return [...byId.values()].slice(0, 25);
+          });
+        }
+      } else {
+        setIncidents(data.incidents);
+      }
+
+      const nextUnread =
+        typeof data.unreadCount === "number"
+          ? data.unreadCount
+          : data.incidents.filter((i) => i.status === "open").length;
+      setUnreadCount(nextUnread);
+      if (nextUnread > 0) {
+        lastActivityAtRef.current = Date.now();
+      }
 
       if (!hydratedRef.current) {
         hydratedRef.current = true;
@@ -142,6 +182,7 @@ export function TeacherGuardAlertsProvider({
       }
       if ((data.seq ?? 0) > lastSeqRef.current || fresh.length > 0) {
         lastSeqRef.current = Math.max(lastSeqRef.current, data.seq ?? 0);
+        lastActivityAtRef.current = Date.now();
         const latest = fresh[0];
         if (latest) {
           if (!mutedRef.current) playSoftPing();
@@ -167,19 +208,52 @@ export function TeacherGuardAlertsProvider({
       }
     } catch {
       // keep polling quietly on transient errors
+    } finally {
+      if (pollAbortRef.current === controller) {
+        pollAbortRef.current = null;
+      }
     }
   }, [enabled, reviewIncident, tg, tl]);
 
   React.useEffect(() => {
     if (!enabled) return;
-    void fetchAlerts();
-    const timer = window.setInterval(() => {
+    lastActivityAtRef.current = Date.now();
+    let alive = true;
+    let timer: number | undefined;
+
+    const scheduleNext = () => {
+      if (!alive) return;
+      const isActiveWindow = Date.now() - lastActivityAtRef.current < ACTIVE_WINDOW_MS;
+      const delay = isActiveWindow ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+      timer = window.setTimeout(() => {
+        if (!alive) return;
+        if (document.visibilityState === "visible") {
+          void fetchAlerts().finally(scheduleNext);
+        } else {
+          scheduleNext();
+        }
+      }, delay);
+    };
+
+    void fetchAlerts({ full: !hydratedRef.current }).finally(scheduleNext);
+
+    const onVisibility = () => {
       if (document.visibilityState === "visible") {
         void fetchAlerts();
       }
-    }, 1500);
-    return () => window.clearInterval(timer);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      alive = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
+    };
   }, [enabled, fetchAlerts]);
+
+  const refreshAll = React.useCallback(() => fetchAlerts({ full: true }), [fetchAlerts]);
 
   const value = React.useMemo<GuardAlertsContextValue>(
     () => ({
@@ -189,9 +263,9 @@ export function TeacherGuardAlertsProvider({
       muted,
       toggleMute,
       reviewIncident,
-      refresh: fetchAlerts,
+      refresh: refreshAll,
     }),
-    [enabled, incidents, unreadCount, muted, toggleMute, reviewIncident, fetchAlerts],
+    [enabled, incidents, unreadCount, muted, toggleMute, reviewIncident, refreshAll],
   );
 
   return <GuardAlertsContext.Provider value={value}>{children}</GuardAlertsContext.Provider>;
@@ -203,7 +277,20 @@ export function GuardAlertsBell() {
   const tl = useTranslations("mock.examLog");
   const [open, setOpen] = React.useState(false);
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [pulseHighlight, setPulseHighlight] = React.useState(false);
+  const prevUnreadRef = React.useRef(ctx?.unreadCount ?? 0);
   const wrapRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const curr = ctx?.unreadCount ?? 0;
+    if (curr > prevUnreadRef.current) {
+      setPulseHighlight(true);
+      const t = window.setTimeout(() => setPulseHighlight(false), 4000);
+      prevUnreadRef.current = curr;
+      return () => window.clearTimeout(t);
+    }
+    prevUnreadRef.current = curr;
+  }, [ctx?.unreadCount]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -244,7 +331,7 @@ export function GuardAlertsBell() {
         aria-label={tg("bellTitle")}
         aria-expanded={open}
         data-testid="guard-alerts-bell"
-        className="relative"
+        className={cn("relative", pulseHighlight && "ring-2 ring-warning/60 animate-pulse motion-reduce:animate-none")}
       >
         <ShieldAlert
           className={cn("size-4", ctx.unreadCount > 0 ? "text-warning" : "text-fg-muted")}

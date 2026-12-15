@@ -76,7 +76,7 @@ export function formatMediaUploadError(
 
 export type Selection =
   | { kind: "overview" }
-  | { kind: "section"; sectionId: string }
+  | { kind: "section"; sectionId: string; focusField?: "duration" }
   | { kind: "group"; groupId: string }
   | { kind: "review" }
   | { kind: "publish" };

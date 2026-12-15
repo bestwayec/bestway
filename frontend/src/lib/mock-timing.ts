@@ -40,8 +40,14 @@ export const MULTILEVEL_SPEC_MINUTES: Partial<Record<MockSkill, number>> = {
 
 export interface TimingGroupInput {
   partNumber?: number | null;
+  unitIndex?: number | null;
+  audioKey?: string | null;
   audioUrl?: string | null;
   audioDurationSec?: number | null;
+  audioStartSeconds?: number | null;
+  audioEndSeconds?: number | null;
+  startSec?: number | null;
+  endSec?: number | null;
 }
 
 export interface TimingSectionInput {
@@ -54,20 +60,105 @@ export function isIeltsType(examType?: MockExamType | string | null): boolean {
   return examType === "ielts_academic" || examType === "ielts_general";
 }
 
+function finiteNumber(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return value;
+}
+
+function groupStartSeconds(g: TimingGroupInput): number | null {
+  const s = finiteNumber(g.audioStartSeconds) ?? finiteNumber(g.startSec);
+  return s != null && s >= 0 ? s : null;
+}
+
+function groupEndSeconds(g: TimingGroupInput): number | null {
+  const e = finiteNumber(g.audioEndSeconds) ?? finiteNumber(g.endSec);
+  return e != null && e > 0 ? e : null;
+}
+
+interface NormalizedListeningPart {
+  dedupeKey: string;
+  startSec: number | null;
+  endSec: number | null;
+  audioDurationSec: number | null;
+}
+
+/**
+ * Returns per-Part positive audio durations in seconds without double-counting
+ * continuation groups in the same Listening Part (even when each group carries
+ * a distinct per-group `/mock/groups/:id/audio` proxy URL) or shared single-audio
+ * timestamp slices.
+ */
 export function uniqueListeningAudioParts(groups?: TimingGroupInput[]): number[] {
   const seen = new Set<string>();
-  const out: number[] = [];
+  const parts: NormalizedListeningPart[] = [];
+
   (groups ?? []).forEach((g, idx) => {
-    const sec = g.audioDurationSec ?? 0;
-    if (!Number.isFinite(sec) || sec <= 0) return;
-    const key =
-      g.partNumber != null && g.audioUrl
-        ? `${g.partNumber}:${g.audioUrl}`
-        : `idx:${idx}:${g.audioUrl ?? ""}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push(Math.round(sec));
+    const startSec = groupStartSeconds(g);
+    const endSec = groupEndSeconds(g);
+    const rawDur = finiteNumber(g.audioDurationSec);
+    const hasSlice = startSec != null && endSec != null && endSec > startSec;
+    const hasPositiveDur = rawDur != null && rawDur > 0;
+    if (!hasSlice && !hasPositiveDur && startSec == null) return;
+
+    const partNo = finiteNumber(g.partNumber) ?? finiteNumber(g.unitIndex);
+    const audioId = g.audioKey || g.audioUrl || "";
+    let dedupeKey: string;
+    if (partNo != null) {
+      dedupeKey = `part:${partNo}`;
+    } else if (audioId && (startSec != null || endSec != null)) {
+      dedupeKey = `seg:${audioId}:${startSec ?? ""}:${endSec ?? ""}`;
+    } else {
+      dedupeKey = `idx:${idx}:${audioId}`;
+    }
+
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    parts.push({
+      dedupeKey,
+      startSec,
+      endSec,
+      audioDurationSec: hasPositiveDur ? rawDur : null,
+    });
   });
+
+  // Detect shared full-file audioDurationSec across timestamped parts (e.g., all 4 parts
+  // carry the same 21:21 = 1281s container duration while slicing via startSec/endSec).
+  const positiveRawDurs = parts
+    .map((p) => p.audioDurationSec)
+    .filter((d): d is number => d != null && d > 0);
+  const sharedFullDuration =
+    parts.length > 1 &&
+    parts.every((p) => p.startSec != null) &&
+    positiveRawDurs.length > 0 &&
+    positiveRawDurs.every((d) => d === positiveRawDurs[0])
+      ? positiveRawDurs[0]
+      : null;
+
+  const sortedStarts = parts
+    .map((p) => p.startSec)
+    .filter((s): s is number => s != null)
+    .sort((a, b) => a - b);
+
+  const out: number[] = [];
+  for (const part of parts) {
+    let sec: number | null = null;
+    if (part.startSec != null && part.endSec != null && part.endSec > part.startSec) {
+      sec = Math.ceil(part.endSec - part.startSec);
+    } else if (part.startSec != null && sharedFullDuration != null) {
+      const nextStart = sortedStarts.find((s) => s > part.startSec!);
+      if (nextStart != null) {
+        sec = Math.ceil(nextStart - part.startSec);
+      } else if (sharedFullDuration > part.startSec) {
+        sec = Math.ceil(sharedFullDuration - part.startSec);
+      }
+    }
+    if (sec == null && part.audioDurationSec != null && part.audioDurationSec > 0) {
+      sec = Math.round(part.audioDurationSec);
+    }
+    if (sec != null && Number.isFinite(sec) && sec > 0) {
+      out.push(sec);
+    }
+  }
   return out;
 }
 

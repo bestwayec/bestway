@@ -266,7 +266,7 @@ async function requestPaged<T>(
   return { data: json.data, meta: json.meta };
 }
 
-type CallOptions = { signal?: AbortSignal };
+type CallOptions = { signal?: AbortSignal; keepalive?: boolean };
 
 export const api = {
 
@@ -277,13 +277,13 @@ export const api = {
     requestPaged<T>(path, { method: "GET", query, signal: options?.signal }),
 
   post: <T>(path: string, body?: unknown, options?: CallOptions) =>
-    request<T>(path, { method: "POST", body, signal: options?.signal }),
+    request<T>(path, { method: "POST", body, signal: options?.signal, keepalive: options?.keepalive }),
 
   put: <T>(path: string, body?: unknown, options?: CallOptions) =>
-    request<T>(path, { method: "PUT", body, signal: options?.signal }),
+    request<T>(path, { method: "PUT", body, signal: options?.signal, keepalive: options?.keepalive }),
 
   patch: <T>(path: string, body?: unknown, options?: CallOptions) =>
-    request<T>(path, { method: "PATCH", body, signal: options?.signal }),
+    request<T>(path, { method: "PATCH", body, signal: options?.signal, keepalive: options?.keepalive }),
 
   delete: <T>(path: string, options?: CallOptions) =>
     request<T>(path, { method: "DELETE", signal: options?.signal }),

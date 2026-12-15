@@ -195,19 +195,26 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
     const activePin = pinRef.current;
     if (!activePin) return;
     const now = Date.now();
-    const prev = lastViolationAtRef.current[eventType] ?? 0;
-    if (now - prev < 1500) return;
-    lastViolationAtRef.current[eventType] = now;
+    // Lightweight 500ms dedup so simultaneous window.blur + visibilitychange do not double-fire,
+    // while the first violation dispatches immediately with keepalive: true (zero background throttling).
+    const dedupeKey = eventType === "tab_switch" || eventType === "window_blur" ? "focus_leave" : eventType;
+    const prev = lastViolationAtRef.current[dedupeKey] ?? 0;
+    if (now - prev < 500) return;
+    lastViolationAtRef.current[dedupeKey] = now;
 
     setActiveWarning(eventType);
     setLocalViolationCount((c) => c + 1);
 
     void api
-      .post<{ violationCount?: number }>(`/v1/vocabulary/battle/${activePin}/violation`, {
-        event_type: eventType,
-        question_index: qIndexRef.current,
-        detail: detail ?? "",
-      })
+      .post<{ violationCount?: number }>(
+        `/v1/vocabulary/battle/${activePin}/violation`,
+        {
+          event_type: eventType,
+          question_index: qIndexRef.current,
+          detail: detail ?? "",
+        },
+        { keepalive: true },
+      )
       .then((res) => {
         if (typeof res?.violationCount === "number") {
           setLocalViolationCount((prevCount) => Math.max(prevCount, res.violationCount as number));
@@ -271,7 +278,7 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
     };
 
     const onWindowBlur = () => {
-      if (!document.hidden && Date.now() - lastHiddenAtRef.current > 400) {
+      if (!document.hidden && Date.now() - lastHiddenAtRef.current > 500) {
         reportViolation("window_blur");
       }
     };

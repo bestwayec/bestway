@@ -194,7 +194,11 @@ function readinessFixTarget(
     }
     return sectionOf("listening") ?? { kind: "overview" };
   }
-  if (key === "listening_parts" || key === "listening_duration_fit") return sectionOf("listening") ?? { kind: "overview" };
+  if (key === "listening_parts") return sectionOf("listening") ?? { kind: "overview" };
+  if (key === "listening_duration_fit") {
+    const s = detail.sections.find((x) => x.skill === "listening");
+    return s ? { kind: "section", sectionId: s.id, focusField: "duration" } : { kind: "overview" };
+  }
   if (key === "writing_tasks") return sectionOf("writing") ?? { kind: "overview" };
   if (key === "answer_keys") {
     return (

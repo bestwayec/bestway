@@ -2822,6 +2822,8 @@
     "durationHintMultilevel": "Fixed by the Multilevel exam specification (30 minutes).",
     "clearDuration": "Use standard (untimed)",
     "audioDerivedMode": "Auto",
+    "useRequiredMinutes": "Set to {minutes} min",
+    "switchToAudioDerived": "Use audio-derived timing",
     "listeningRequiredSchedule": "Required playback schedule (audio + preview + 2 min review):",
     "timingTitle": "Examination timing configuration",
     "timingModeStandardIelts": "Standard IELTS",

@@ -177,4 +177,34 @@ describe("buildAutoFixPlan deterministic repairs", () => {
     expect(plan.hasChanges).toBe(false);
     expect(plan.actions).toEqual([]);
   });
+
+  it("auto-fixes under-configured Listening duration to the required minimum and points check Fix target to duration field", () => {
+    const listeningSection = makeSection(
+      "sec-l",
+      "listening",
+      [
+        makeGroup("g1", [makeQuestion("q1", 1)], { partNumber: 1, audioUrl: "/v1/mock/groups/g1/audio", audioDurationSec: 320, audioStartSeconds: 0, audioEndSeconds: 320 }),
+        makeGroup("g2", [makeQuestion("q2", 2)], { partNumber: 1, audioUrl: "/v1/mock/groups/g2/audio", audioDurationSec: 320, audioStartSeconds: 0, audioEndSeconds: 320 }),
+        makeGroup("g3", [makeQuestion("q3", 3)], { partNumber: 2, audioUrl: "/v1/mock/groups/g3/audio", audioDurationSec: 320, audioStartSeconds: 320, audioEndSeconds: 640 }),
+        makeGroup("g4", [makeQuestion("q4", 4)], { partNumber: 3, audioUrl: "/v1/mock/groups/g4/audio", audioDurationSec: 320, audioStartSeconds: 640, audioEndSeconds: 960 }),
+        makeGroup("g5", [makeQuestion("q5", 5)], { partNumber: 4, audioUrl: "/v1/mock/groups/g5/audio", audioDurationSec: 321, audioStartSeconds: 960, audioEndSeconds: 1281 }),
+      ],
+      20,
+    );
+    const checks = examClientChecks([listeningSection], "practice", "ielts_academic");
+    const fitCheck = checks.find((c) => c.label === "Listening audio exceeds configured duration");
+    expect(fitCheck).toBeDefined();
+    expect(fitCheck?.detail).toContain("26 min");
+    expect(fitCheck?.target).toEqual({ kind: "section", sectionId: "sec-l", focusField: "duration" });
+
+    const plan = buildAutoFixPlan({ type: "ielts_academic", sections: [listeningSection] }, new Set(["default_timing"]));
+    expect(plan.hasChanges).toBe(true);
+    expect(plan.counts.default_timing).toBe(1);
+    expect(plan.patchedSections[0].durationMinutes).toBe(26);
+    expect(
+      examClientChecks(plan.patchedSections, "practice", "ielts_academic").some(
+        (c) => c.label === "Listening audio exceeds configured duration",
+      ),
+    ).toBe(false);
+  });
 });
