@@ -204,11 +204,11 @@ export function LiveProctorDashboard({
   const q = useQuery({
     queryKey: ["proctor", "live", initialGroupId],
     queryFn: () => api.get<LiveProctorResponse>(queryPath),
-    refetchInterval: paused || !pageVisible ? false : 5000,
-    staleTime: 2000,
+    refetchInterval: paused || !pageVisible ? false : 2000,
+    staleTime: 1000,
   });
 
-  // Trigger audio chime + Browser Notification when NEW HIGH/CRITICAL alerts arrive
+  // Trigger audio chime + toast + Browser Notification when NEW HIGH/CRITICAL alerts arrive
   React.useEffect(() => {
     const alerts = q.data?.alerts ?? [];
     if (!initializedAlertsRef.current) {
@@ -225,6 +225,12 @@ export function LiveProctorDashboard({
     for (const a of alerts) seenAlertIdsRef.current.add(a.id);
 
     if (freshHigh.length > 0) {
+      const latest = freshHigh[0];
+      if (typeof toast.warning === "function") {
+        toast.warning(`${latest.studentName} · ${latest.eventType}`, {
+          description: `${latest.strikeCount}/${latest.maxStrikes} — ${latest.questionRef || latest.skill || latest.examTitle}`,
+        });
+      }
       if (soundEnabled) {
         playProctorChime();
       }
@@ -234,7 +240,6 @@ export function LiveProctorDashboard({
         "Notification" in window &&
         Notification.permission === "granted"
       ) {
-        const latest = freshHigh[0];
         try {
           new Notification(`Proctor Alert: ${latest.studentName}`, {
             body: `${latest.eventType} (${latest.strikeCount}/${latest.maxStrikes}) — ${latest.questionRef || latest.skill || latest.examTitle}`,

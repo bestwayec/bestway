@@ -18,6 +18,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { ApiError, api, isAbortError } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -143,6 +144,7 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
   const [timeLeft, setTimeLeft] = React.useState<number | null>(null);
   const [errorKey, setErrorKey] = React.useState<"createFailed" | "emptySetError" | "nextFailed" | null>(null);
   const [dismissedAlertIds, setDismissedAlertIds] = React.useState<string[]>([]);
+  const [freshAlertIds, setFreshAlertIds] = React.useState<string[]>([]);
   const [isExportingExcel, setIsExportingExcel] = React.useState(false);
   const [excelError, setExcelError] = React.useState(false);
   const [autoExportExcel, setAutoExportExcel] = React.useState(false);
@@ -150,6 +152,8 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
   const stateGenRef = React.useRef(0);
   const pollAbortRef = React.useRef<AbortController | null>(null);
   const autoExportedPinRef = React.useRef<string | null>(null);
+  const seenAlertIdsRef = React.useRef<Set<string>>(new Set());
+  const alertsHydratedRef = React.useRef(false);
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -196,8 +200,10 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
     const pin = battleState?.pin;
     if (!pin || battleState.status === "FINISHED") return;
     let active = true;
-    const interval = setInterval(async () => {
+
+    const pollOnce = async () => {
       if (!active || pollAbortRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       const controller = new AbortController();
       pollAbortRef.current = controller;
       const genAtStart = stateGenRef.current;
@@ -215,14 +221,62 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
       } finally {
         if (pollAbortRef.current === controller) pollAbortRef.current = null;
       }
-    }, 1500);
+    };
+
+    const interval = setInterval(() => {
+      void pollOnce();
+    }, 1200);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void pollOnce();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+
     return () => {
       active = false;
       pollAbortRef.current?.abort();
       pollAbortRef.current = null;
       clearInterval(interval);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
     };
   }, [battleState?.pin, battleState?.status]);
+
+  // Trigger an immediate visual highlight + toast whenever new anti-cheat alerts arrive.
+  React.useEffect(() => {
+    const alerts = battleState?.violationAlerts ?? [];
+    if (!alertsHydratedRef.current) {
+      if (battleState) {
+        for (const a of alerts) seenAlertIdsRef.current.add(a.id);
+        alertsHydratedRef.current = true;
+      }
+      return;
+    }
+    const fresh = alerts.filter((a) => !seenAlertIdsRef.current.has(a.id));
+    for (const a of alerts) seenAlertIdsRef.current.add(a.id);
+    if (fresh.length === 0) return;
+
+    const freshIds = fresh.map((a) => a.id);
+    setFreshAlertIds((prev) => [...new Set([...prev, ...freshIds])]);
+    const latest = fresh[0];
+    const eventLabel = KNOWN_VIOLATION_TYPES.has(latest.eventType)
+      ? t(`violations.${latest.eventType as "fullscreen_exit"}`)
+      : latest.eventType;
+    if (typeof toast.warning === "function") {
+      toast.warning(`${latest.studentName} · ${eventLabel}`, {
+        description: t("host.alertQuestion", { num: latest.questionIndex + 1 }),
+      });
+    }
+    const clearTimer = window.setTimeout(() => {
+      setFreshAlertIds((prev) => prev.filter((id) => !freshIds.includes(id)));
+    }, 4000);
+    return () => window.clearTimeout(clearTimer);
+  }, [battleState, t]);
 
   // Countdown from the question's own time limit (sent by the server), shown only while a question is open.
   const limit = battleState?.currentQuestion?.timeLimit;
@@ -393,7 +447,11 @@ export function VocabBattleHost({ setId, onClose }: VocabBattleHostProps) {
                   key={alert.id}
                   role="alert"
                   data-testid="host-anticheat-toast"
-                  className="flex items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-2 text-xs sm:text-sm text-danger"
+                  data-fresh={freshAlertIds.includes(alert.id) ? "true" : undefined}
+                  className={cn(
+                    "flex items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-2 text-xs sm:text-sm text-danger transition-shadow",
+                    freshAlertIds.includes(alert.id) && "ring-2 ring-danger/50",
+                  )}
                 >
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                     <span className="font-bold truncate">{alert.studentName}</span>

@@ -65,4 +65,54 @@ describe("BESTWAY CBT 3.2 mock-timing", () => {
     expect(displayTotalMinutes(sections, "multilevel")).toBe(195);
     expect(isStandardIeltsTiming(sections, "multilevel")).toBe(false);
   });
+
+  it("deduplicates 4-part Listening with 9 groups sharing a 21:21 (1281s) audio to 26 min / 1521s (never 54 min)", () => {
+    // 9 question groups across Parts 1-4, each carrying a distinct per-group audioUrl proxy
+    // plus shared timestamp slices totaling 1281s (21:21).
+    const groupsWithPerGroupUrls = [
+      { partNumber: 1, audioUrl: "/v1/mock/groups/g1/audio", audioDurationSec: 320, audioStartSeconds: 0, audioEndSeconds: 320 },
+      { partNumber: 1, audioUrl: "/v1/mock/groups/g2/audio", audioDurationSec: 320, audioStartSeconds: 0, audioEndSeconds: 320 },
+      { partNumber: 2, audioUrl: "/v1/mock/groups/g3/audio", audioDurationSec: 320, audioStartSeconds: 320, audioEndSeconds: 640 },
+      { partNumber: 2, audioUrl: "/v1/mock/groups/g4/audio", audioDurationSec: 320, audioStartSeconds: 320, audioEndSeconds: 640 },
+      { partNumber: 3, audioUrl: "/v1/mock/groups/g5/audio", audioDurationSec: 320, audioStartSeconds: 640, audioEndSeconds: 960 },
+      { partNumber: 3, audioUrl: "/v1/mock/groups/g6/audio", audioDurationSec: 320, audioStartSeconds: 640, audioEndSeconds: 960 },
+      { partNumber: 3, audioUrl: "/v1/mock/groups/g7/audio", audioDurationSec: 320, audioStartSeconds: 640, audioEndSeconds: 960 },
+      { partNumber: 4, audioUrl: "/v1/mock/groups/g8/audio", audioDurationSec: 321, audioStartSeconds: 960, audioEndSeconds: 1281 },
+      { partNumber: 4, audioUrl: "/v1/mock/groups/g9/audio", audioDurationSec: 321, audioStartSeconds: 960, audioEndSeconds: 1281 },
+    ];
+    // 1281s audio + 4*30s preview (120s) + 120s review = 1521s -> ceil(1521/60) = 26 min
+    expect(listeningRequiredSeconds(groupsWithPerGroupUrls, "ielts_academic")).toBe(1521);
+    expect(
+      validateListeningScheduleFit(
+        { skill: "listening", durationMinutes: 30, groups: groupsWithPerGroupUrls },
+        "ielts_academic",
+      ),
+    ).toBeNull();
+    const tightErr = validateListeningScheduleFit(
+      { skill: "listening", durationMinutes: 20, groups: groupsWithPerGroupUrls },
+      "ielts_academic",
+    );
+    expect(tightErr).toContain("26 min");
+    expect(tightErr).toContain("1521s");
+
+    // Also handles shared single-audio payloads where every group carries the full 1281s container duration
+    // and Part 4 omits audioEndSeconds (plays to end of file).
+    const groupsWithFullContainerDur = [
+      { partNumber: 1, audioUrl: "/media/full.mp3", audioDurationSec: 1281, audioStartSeconds: 0, audioEndSeconds: 320 },
+      { partNumber: 1, audioUrl: "/media/full.mp3", audioDurationSec: 1281, audioStartSeconds: 0, audioEndSeconds: 320 },
+      { partNumber: 2, audioUrl: "/media/full.mp3", audioDurationSec: 1281, audioStartSeconds: 320, audioEndSeconds: 640 },
+      { partNumber: 2, audioUrl: "/media/full.mp3", audioDurationSec: 1281, audioStartSeconds: 320, audioEndSeconds: 640 },
+      { partNumber: 3, audioUrl: "/media/full.mp3", audioDurationSec: 1281, audioStartSeconds: 640, audioEndSeconds: 960 },
+      { partNumber: 3, audioUrl: "/media/full.mp3", audioDurationSec: 1281, audioStartSeconds: 640, audioEndSeconds: 960 },
+      { partNumber: 4, audioUrl: "/media/full.mp3", audioDurationSec: 1281, audioStartSeconds: 960, audioEndSeconds: null },
+      { partNumber: 4, audioUrl: "/media/full.mp3", audioDurationSec: 1281, audioStartSeconds: 960, audioEndSeconds: null },
+    ];
+    expect(listeningRequiredSeconds(groupsWithFullContainerDur, "ielts_academic")).toBe(1521);
+    expect(
+      sectionDisplayMinutes(
+        { skill: "listening", durationMinutes: null, groups: groupsWithFullContainerDur },
+        "ielts_academic",
+      ),
+    ).toBe(24); // ceil((1281 + 120) / 60) = 24 min audio-derived
+  });
 });

@@ -55,22 +55,74 @@ def _get(obj: Any, *keys: str):
     return None
 
 
+def _finite_number(val: Any) -> float | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    return f if math.isfinite(f) else None
+
+
 def unique_listening_audio_parts(groups: list[Any]) -> list[int]:
-    """Returns per-part positive audio durations in seconds without double-counting continuation groups
-    that share the same (part_number, audio_key)."""
-    seen: set[tuple[Any, Any]] = set()
-    durations: list[int] = []
+    """Returns per-Part positive audio durations in seconds without double-counting
+    continuation groups in the same Listening Part (even when serialized with per-group
+    audioUrl endpoints) or shared single-audio timestamp slices."""
+    seen: set[tuple[Any, ...]] = set()
+    parts: list[tuple[float | None, float | None, float | None]] = []
     for idx, g in enumerate(groups or []):
-        sec = _get(g, "audioDurationSec", "audio_duration_sec") or 0
-        if not isinstance(sec, (int, float)) or sec <= 0:
+        start_sec = _finite_number(_get(g, "audioStartSeconds", "audio_start_seconds", "startSec", "start_sec"))
+        if start_sec is not None and start_sec < 0:
+            start_sec = None
+        end_sec = _finite_number(_get(g, "audioEndSeconds", "audio_end_seconds", "endSec", "end_sec"))
+        if end_sec is not None and end_sec <= 0:
+            end_sec = None
+        raw_dur = _finite_number(_get(g, "audioDurationSec", "audio_duration_sec"))
+        has_slice = start_sec is not None and end_sec is not None and end_sec > start_sec
+        has_pos_dur = raw_dur is not None and raw_dur > 0
+        if not has_slice and not has_pos_dur and start_sec is None:
             continue
-        part_no = _get(g, "partNumber", "part_number")
-        audio_key = _get(g, "audioKey", "audio_key", "audioUrl")
-        dedupe_key = (part_no, audio_key) if (part_no is not None and audio_key) else (f"idx:{idx}", audio_key)
+
+        part_no = _get(g, "partNumber", "part_number", "unitIndex", "unit_index")
+        audio_id = _get(g, "audioKey", "audio_key", "audioUrl") or ""
+        if part_no is not None:
+            dedupe_key: tuple[Any, ...] = ("part", part_no)
+        elif audio_id and (start_sec is not None or end_sec is not None):
+            dedupe_key = ("seg", audio_id, start_sec, end_sec)
+        else:
+            dedupe_key = ("idx", idx, audio_id)
+
         if dedupe_key in seen:
             continue
         seen.add(dedupe_key)
-        durations.append(int(sec))
+        parts.append((start_sec, end_sec, raw_dur if has_pos_dur else None))
+
+    positive_raw_durs = [d for (_, _, d) in parts if d is not None and d > 0]
+    shared_full_dur = (
+        positive_raw_durs[0]
+        if (
+            len(parts) > 1
+            and all(s is not None for (s, _, _) in parts)
+            and positive_raw_durs
+            and all(d == positive_raw_durs[0] for d in positive_raw_durs)
+        )
+        else None
+    )
+    sorted_starts = sorted(s for (s, _, _) in parts if s is not None)
+
+    durations: list[int] = []
+    for start_sec, end_sec, raw_dur in parts:
+        sec: int | None = None
+        if start_sec is not None and end_sec is not None and end_sec > start_sec:
+            sec = int(math.ceil(end_sec - start_sec))
+        elif start_sec is not None and shared_full_dur is not None:
+            next_start = next((s for s in sorted_starts if s > start_sec), None)
+            if next_start is not None:
+                sec = int(math.ceil(next_start - start_sec))
+            elif shared_full_dur > start_sec:
+                sec = int(math.ceil(shared_full_dur - start_sec))
+        if sec is None and raw_dur is not None and raw_dur > 0:
+            sec = int(round(raw_dur))
+        if sec is not None and sec > 0:
+            durations.append(sec)
     return durations
 
 

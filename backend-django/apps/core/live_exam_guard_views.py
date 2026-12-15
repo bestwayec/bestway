@@ -67,11 +67,21 @@ def record_guard_events_view(request, attempt_id):
 def teacher_guard_alerts_view(request):
     status = str(request.query_params.get("status") or "")
     group_id = str(request.query_params.get("groupId") or "")
+    raw_since = str(request.query_params.get("since") or "").strip()
+    since_dt = parse_datetime(raw_since) if raw_since else None
     try:
         limit = min(100, max(1, int(request.query_params.get("limit", 30))))
     except ValueError:
         limit = 30
-    return success(guard.teacher_alerts(request.user, status=status, group_id=group_id, limit=limit))
+    return success(
+        guard.teacher_alerts(
+            request.user,
+            status=status,
+            group_id=group_id,
+            limit=limit,
+            since=since_dt,
+        )
+    )
 
 
 @api_view(["POST"])

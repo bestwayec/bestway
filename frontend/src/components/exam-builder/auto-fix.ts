@@ -1,5 +1,11 @@
 import type { MockExamDetail, MockExamType, MockGroup, MockQuestion, MockSection, MockSkill } from "@/lib/types";
-import { IELTS_STANDARD_MINUTES, MULTILEVEL_SPEC_MINUTES, SAT_MODULE_MINUTES } from "@/lib/mock-timing";
+import {
+  IELTS_STANDARD_MINUTES,
+  listeningRequiredSeconds,
+  MULTILEVEL_SPEC_MINUTES,
+  SAT_MODULE_MINUTES,
+  validateListeningScheduleFit,
+} from "@/lib/mock-timing";
 import { gapNumbersIn } from "./reading-preview-model";
 import { remapGapNumbersInHtml } from "./reorder";
 
@@ -195,23 +201,43 @@ export function buildAutoFixPlan(
   for (const section of patchedSections) {
     const skillName = skillDisplayLabel(section.skill);
 
-    // 1. Missing default timing values
-    if (allow("default_timing") && section.durationMinutes == null) {
-      const def = defaultDurationForSection(detail.type, section.skill);
-      if (def != null) {
-        section.durationMinutes = def;
-        updatedSectionIds.add(section.id);
-        counts.default_timing += 1;
-        actions.push({
-          id: `timing:${section.id}`,
-          kind: "default_timing",
-          sectionId: section.id,
-          skill: section.skill,
-          summary: `Set ${skillName} duration to ${def} min`,
-          summaryKey: "autoFixTimingSummary",
-          summaryValues: { skill: skillName, minutes: def },
-          affectedCount: 1,
-        });
+    // 1. Missing default timing values & Listening duration schedule-fit bump
+    if (allow("default_timing")) {
+      if (section.durationMinutes == null) {
+        const def = defaultDurationForSection(detail.type, section.skill);
+        if (def != null) {
+          section.durationMinutes = def;
+          updatedSectionIds.add(section.id);
+          counts.default_timing += 1;
+          actions.push({
+            id: `timing:${section.id}`,
+            kind: "default_timing",
+            sectionId: section.id,
+            skill: section.skill,
+            summary: `Set ${skillName} duration to ${def} min`,
+            summaryKey: "autoFixTimingSummary",
+            summaryValues: { skill: skillName, minutes: def },
+            affectedCount: 1,
+          });
+        }
+      } else if (section.skill === "listening" && validateListeningScheduleFit(section, detail.type)) {
+        const requiredSec = listeningRequiredSeconds(section.groups, detail.type);
+        const requiredMin = Math.ceil(requiredSec / 60);
+        if (requiredMin > 0 && requiredMin !== section.durationMinutes) {
+          section.durationMinutes = requiredMin;
+          updatedSectionIds.add(section.id);
+          counts.default_timing += 1;
+          actions.push({
+            id: `timing-fit:${section.id}`,
+            kind: "default_timing",
+            sectionId: section.id,
+            skill: section.skill,
+            summary: `Set ${skillName} duration to ${requiredMin} min`,
+            summaryKey: "autoFixTimingSummary",
+            summaryValues: { skill: skillName, minutes: requiredMin },
+            affectedCount: 1,
+          });
+        }
       }
     }
 

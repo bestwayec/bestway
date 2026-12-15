@@ -199,11 +199,15 @@ describe("VocabBattle podium", () => {
       document.dispatchEvent(new Event("fullscreenchange"));
       await Promise.resolve();
     });
-    expect(apiPost).toHaveBeenCalledWith("/v1/vocabulary/battle/123456/violation", {
-      event_type: "fullscreen_exit",
-      question_index: 1,
-      detail: "Esc",
-    });
+    expect(apiPost).toHaveBeenCalledWith(
+      "/v1/vocabulary/battle/123456/violation",
+      {
+        event_type: "fullscreen_exit",
+        question_index: 1,
+        detail: "Esc",
+      },
+      { keepalive: true },
+    );
     expect(host.querySelector('[data-testid="player-anticheat-warning"]')?.textContent).toContain("To'liq ekrandan chiqdi");
 
     // Simulate tab switch
@@ -218,11 +222,15 @@ describe("VocabBattle podium", () => {
       if (hiddenDescriptor) Object.defineProperty(document, "hidden", hiddenDescriptor);
       else delete (document as unknown as Record<string, unknown>).hidden;
     }
-    expect(apiPost).toHaveBeenCalledWith("/v1/vocabulary/battle/123456/violation", {
-      event_type: "tab_switch",
-      question_index: 1,
-      detail: "",
-    });
+    expect(apiPost).toHaveBeenCalledWith(
+      "/v1/vocabulary/battle/123456/violation",
+      {
+        event_type: "tab_switch",
+        question_index: 1,
+        detail: "",
+      },
+      { keepalive: true },
+    );
 
     // Simulate F12 shortcut & contextmenu
     await act(async () => {
@@ -234,16 +242,24 @@ describe("VocabBattle podium", () => {
       expect(ctx.defaultPrevented).toBe(true);
       await Promise.resolve();
     });
-    expect(apiPost).toHaveBeenCalledWith("/v1/vocabulary/battle/123456/violation", {
-      event_type: "devtools_shortcut",
-      question_index: 1,
-      detail: "F12",
-    });
-    expect(apiPost).toHaveBeenCalledWith("/v1/vocabulary/battle/123456/violation", {
-      event_type: "context_menu",
-      question_index: 1,
-      detail: "",
-    });
+    expect(apiPost).toHaveBeenCalledWith(
+      "/v1/vocabulary/battle/123456/violation",
+      {
+        event_type: "devtools_shortcut",
+        question_index: 1,
+        detail: "F12",
+      },
+      { keepalive: true },
+    );
+    expect(apiPost).toHaveBeenCalledWith(
+      "/v1/vocabulary/battle/123456/violation",
+      {
+        event_type: "context_menu",
+        question_index: 1,
+        detail: "",
+      },
+      { keepalive: true },
+    );
   });
 
   it("host displays live anti-cheat alert toasts and roster violation badges", async () => {
@@ -284,6 +300,65 @@ describe("VocabBattle podium", () => {
     expect(text).toContain("To'liq ekrandan chiqdi (Esc)");
     expect(host.querySelector('[data-testid="host-anticheat-toast"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="roster-violation-badge-a"]')?.textContent).toContain("2");
+  });
+
+  it("host polls every 1.2s while visible and highlights newly arrived violation alerts", async () => {
+    vi.useFakeTimers();
+    const visSpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      apiPost.mockReset();
+      apiGet.mockReset();
+      apiPost.mockResolvedValue({ pin: "123456" });
+      const baseState = {
+        sessionId: "s",
+        pin: "123456",
+        setTitle: "Unit 4",
+        level: "B2",
+        status: "QUESTION",
+        currentQuestionIndex: 0,
+        totalQuestions: 5,
+        currentQuestion: {
+          questionId: "q_1",
+          english: "mitigate",
+          prompt: "Translate mitigate",
+          options: ["yumshatmoq", "buzmoq", "yopmoq", "ochmoq"],
+          timeLimit: 15,
+        },
+        answeredCount: 0,
+        totalParticipants: 1,
+        leaderboard: [{ id: "a", name: "Ali", score: 0, streak: 0, violationCount: 0 }],
+        totalViolations: 0,
+        violationAlerts: [],
+      };
+      apiGet.mockResolvedValueOnce(baseState).mockResolvedValue({
+        ...baseState,
+        leaderboard: [{ id: "a", name: "Ali", score: 0, streak: 0, violationCount: 1 }],
+        totalViolations: 1,
+        violationAlerts: [
+          {
+            id: "v-live-1",
+            studentId: "a",
+            studentName: "Ali",
+            eventType: "tab_switch",
+            questionIndex: 0,
+            timestamp: "2026-12-15T10:00:01Z",
+          },
+        ],
+      });
+
+      await mount(React.createElement(VocabBattleHost, { setId: "set-1" }));
+      expect(host.querySelector('[data-testid="host-anticheat-toast"]')).toBeNull();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1200);
+      });
+      const toastEl = host.querySelector('[data-testid="host-anticheat-toast"]');
+      expect(toastEl).not.toBeNull();
+      expect(toastEl?.getAttribute("data-fresh")).toBe("true");
+    } finally {
+      visSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("host finished screen displays Correct / Total, accuracy %, violations, and downloads Excel (.xlsx)", async () => {

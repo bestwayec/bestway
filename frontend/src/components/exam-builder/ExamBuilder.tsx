@@ -841,6 +841,7 @@ export function ExamBuilder({ examId }: { examId: string }) {
                 examId={examId}
                 detail={detail}
                 sectionId={activeSection.id}
+                focusField={effective.focusField}
                 onSelect={requestSelect}
                 registerSave={registerSave}
                 onDirty={handleDirty}

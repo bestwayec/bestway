@@ -2821,6 +2821,8 @@
     "durationHintMultilevel": "Multilevel imtihon standarti bo‘yicha qat’iy belgilangan (30 daqiqa).",
     "clearDuration": "Standart (umumiy taymersiz)",
     "audioDerivedMode": "Avto",
+    "useRequiredMinutes": "{minutes} daqiqaga sozlash",
+    "switchToAudioDerived": "Audio asosidagi vaqtga o‘tish",
     "listeningRequiredSchedule": "Talab etiladigan ijro jadvali (audio + tayyorgarlik + 2 daq. tekshirish):",
     "timingTitle": "Imtihon vaqt sozlamalari",
     "timingModeStandardIelts": "Standart IELTS",

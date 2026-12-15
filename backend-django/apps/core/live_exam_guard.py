@@ -386,7 +386,14 @@ def _teacher_alert_scope(qs, actor):
     return qs.filter(Q(group__isnull=False) | Q(pk__in=standalone))
 
 
-def teacher_alerts(actor, *, status: str = "", group_id: str = "", limit: int = 30) -> dict:
+def teacher_alerts(
+    actor,
+    *,
+    status: str = "",
+    group_id: str = "",
+    limit: int = 30,
+    since: datetime | None = None,
+) -> dict:
     if actor.role not in ("teacher", "admin", "super_admin"):
         raise ContractAPIException("FORBIDDEN", "Ruxsat berilmagan", 403)
 
@@ -400,6 +407,10 @@ def teacher_alerts(actor, *, status: str = "", group_id: str = "", limit: int = 
         qs = qs.filter(status=status)
     if group_id:
         qs = qs.filter(group_id=group_id)
+    if since is not None:
+        if timezone.is_naive(since):
+            since = timezone.make_aware(since, timezone.get_current_timezone())
+        qs = qs.filter(updated_at__gt=since)
 
     unread_qs = ExamIntegrityIncident.objects.filter(
         event_type__in=ALERT_WORTHY_EVENTS,
@@ -438,6 +449,7 @@ def teacher_alerts(actor, *, status: str = "", group_id: str = "", limit: int = 
         "unreadCount": unread_qs.count(),
         "seq": cache.get(f"guard_alert_seq:{actor.id}", 0),
         "serverTime": timezone.now(),
+        "incremental": since is not None,
     }
 
 
