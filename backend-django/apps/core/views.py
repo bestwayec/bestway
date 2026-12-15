@@ -45,6 +45,7 @@ from common.auth.throttling import PublicAuthThrottle, SensitiveAuthThrottle
 
 
 from . import auth_service, exam_programs, mock_authoring, mock_catalog
+from .phone_utils import normalize_phone, phone_exists
 
 
 
@@ -94,11 +95,8 @@ def required(data, *keys):
 
 
 
-def phone(value: str):
-
-    if not PHONE.fullmatch(value):
-
-        raise ContractAPIException("VALIDATION_ERROR", "Telefon raqam formati noto'g'ri (masalan +998901234567)", 400)
+def phone(value: str) -> str:
+    return normalize_phone(value)
 
 
 
@@ -379,9 +377,11 @@ def login_view(request):
 
     phone_val = str(data.get("phone") or data.get("username") or data.get("email") or data.get("id") or data.get("telegram_id") or data.get("telegramId") or "").strip()
 
-    password_val = str(data.get("password") or "").strip()
+    raw_password = data.get("password")
 
-    if not phone_val or not password_val:
+    password_val = raw_password if isinstance(raw_password, str) else ""
+
+    if not phone_val or not password_val or not password_val.strip():
 
         raise ContractAPIException("VALIDATION_ERROR", "Telefon raqam (yoki email/ID) va parol kiritilishi shart", 400)
 
@@ -457,19 +457,19 @@ def logout_view(request):
 
 def register_view(request):
 
-    data = body(request, {"name", "phone", "password", "role"}); required(data, "name", "phone", "password", "role")
+    data = dict(body(request, {"name", "phone", "password", "role"})); required(data, "name", "phone", "password", "role")
+
+    data["name"] = data["name"].strip()
 
     if not 2 <= len(data["name"]) <= 100 or not 8 <= len(data["password"]) <= 72 or data["role"] not in {"student", "parent"}:
 
         raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
 
-    phone(data["phone"])
+    data["phone"] = phone(data["phone"])
 
     with transaction.atomic(), connection.cursor() as cursor:
 
-        cursor.execute('SELECT 1 FROM "User" WHERE "phone"=%s', [data["phone"]])
-
-        if cursor.fetchone():
+        if phone_exists(data["phone"], cursor=cursor):
 
             raise ContractAPIException("PHONE_TAKEN", "Bu telefon raqam allaqachon ro'yxatdan o'tgan", 409)
 
@@ -1371,7 +1371,7 @@ def users_view(request):
 
         return Response({"success": True, "data": items, "meta": {"page": page, "limit": limit, "total": total}})
 
-    data = body(request, {"name", "phone", "password", "role", "groupId"}); required(data, "name", "phone", "password", "role"); phone(data["phone"])
+    data = dict(body(request, {"name", "phone", "password", "role", "groupId"})); required(data, "name", "phone", "password", "role"); data["phone"] = phone(data["phone"]); data["name"] = data["name"].strip()
 
     if not 2 <= len(data["name"]) <= 100 or not 8 <= len(data["password"]) <= 72 or data["role"] not in ROLES: raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
 
@@ -1385,9 +1385,7 @@ def users_view(request):
 
     with transaction.atomic(), connection.cursor() as cursor:
 
-        cursor.execute('SELECT 1 FROM "User" WHERE "phone"=%s', [data["phone"]])
-
-        if cursor.fetchone(): raise ContractAPIException("PHONE_TAKEN", "Bu telefon raqam allaqachon ro'yxatdan o'tgan", 409)
+        if phone_exists(data["phone"], cursor=cursor): raise ContractAPIException("PHONE_TAKEN", "Bu telefon raqam allaqachon ro'yxatdan o'tgan", 409)
 
         if group_id:
 
@@ -1445,7 +1443,7 @@ def user_detail_view(request, user_id):
 
     require_role(request, "admin", "super_admin")
 
-    data = body(request, {"name", "phone", "password", "role", "isActive", "isApproved", "groupId", "telegramChatId"})
+    data = dict(body(request, {"name", "phone", "password", "role", "isActive", "isApproved", "groupId", "telegramChatId"}))
 
     with transaction.atomic(), connection.cursor() as cursor:
 
@@ -1467,9 +1465,9 @@ def user_detail_view(request, user_id):
 
             if not isinstance(data["phone"], str): raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
 
-            phone(data["phone"]); cursor.execute('SELECT 1 FROM "User" WHERE "phone"=%s AND "id"<>%s', [data["phone"], user_id])
+            data["phone"] = phone(data["phone"])
 
-            if cursor.fetchone(): raise ContractAPIException("PHONE_TAKEN", "Bu telefon raqam band", 409)
+            if phone_exists(data["phone"], exclude_user_id=user_id, cursor=cursor): raise ContractAPIException("PHONE_TAKEN", "Bu telefon raqam band", 409)
 
         if "password" in data and (not isinstance(data["password"], str) or not 8 <= len(data["password"]) <= 72): raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)
 

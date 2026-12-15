@@ -23,6 +23,8 @@ from common.auth.jwt import (
 )
 from common.auth.passwords import hash_password, needs_rehash, verify_password
 
+from .phone_utils import phone_lookup_variants
+
 DUMMY_HASH = b"$2a$10$S0DkiNylcFUhAIuwhOeOz.jS/i48bFSlu6E0mrcE/jVrZ9Ph9i6Zy"
 LINK_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
@@ -66,12 +68,49 @@ def fetch_user(*, phone: str | None = None, user_id: str | None = None):
     with connection.cursor() as cursor:
         if phone is not None:
             ident = phone.strip()
-            cursor.execute(
-                'SELECT "id","name","phone","role","createdAt","passwordHash","isActive","telegramChatId","email" '
-                'FROM "User" WHERE "phone"=%s OR lower("email")=lower(%s) OR lower(split_part("email", \'@\', 1))=lower(%s) OR "telegramChatId"=%s OR "id"=%s '
-                'ORDER BY CASE WHEN "phone"=%s THEN 0 WHEN lower("email")=lower(%s) THEN 1 WHEN "telegramChatId"=%s THEN 2 ELSE 3 END LIMIT 1',
-                [ident, ident, ident, ident, ident, ident, ident, ident],
-            )
+            canonical, digit_variants = phone_lookup_variants(ident)
+            if canonical and digit_variants:
+                digit_placeholders = ",".join(["%s"] * len(digit_variants))
+                cursor.execute(
+                    'SELECT "id","name","phone","role","createdAt","passwordHash","isActive","telegramChatId","email" '
+                    'FROM "User" '
+                    'WHERE "phone"=%s '
+                    '   OR "phone"=%s '
+                    f'   OR ("phone" !~ \'[A-Za-z_@]\' AND regexp_replace("phone", \'[^0-9]+\', \'\', \'g\') IN ({digit_placeholders})) '
+                    '   OR lower("email")=lower(%s) '
+                    '   OR lower(split_part("email", \'@\', 1))=lower(%s) '
+                    '   OR "telegramChatId"=%s '
+                    '   OR "id"=%s '
+                    'ORDER BY CASE '
+                    '   WHEN "phone"=%s THEN 0 '
+                    '   WHEN "phone"=%s THEN 1 '
+                    '   WHEN "telegramChatId"=%s THEN 2 '
+                    '   WHEN lower("email")=lower(%s) THEN 3 '
+                    f'   WHEN ("phone" !~ \'[A-Za-z_@]\' AND regexp_replace("phone", \'[^0-9]+\', \'\', \'g\') IN ({digit_placeholders})) THEN 4 '
+                    '   ELSE 5 '
+                    'END LIMIT 1',
+                    [
+                        canonical,
+                        ident,
+                        *digit_variants,
+                        ident,
+                        ident,
+                        ident,
+                        ident,
+                        canonical,
+                        ident,
+                        ident,
+                        ident,
+                        *digit_variants,
+                    ],
+                )
+            else:
+                cursor.execute(
+                    'SELECT "id","name","phone","role","createdAt","passwordHash","isActive","telegramChatId","email" '
+                    'FROM "User" WHERE "phone"=%s OR lower("email")=lower(%s) OR lower(split_part("email", \'@\', 1))=lower(%s) OR "telegramChatId"=%s OR "id"=%s '
+                    'ORDER BY CASE WHEN "phone"=%s THEN 0 WHEN lower("email")=lower(%s) THEN 1 WHEN "telegramChatId"=%s THEN 2 ELSE 3 END LIMIT 1',
+                    [ident, ident, ident, ident, ident, ident, ident, ident],
+                )
         else:
             cursor.execute(
                 'SELECT "id","name","phone","role","createdAt","passwordHash","isActive","telegramChatId","email" '

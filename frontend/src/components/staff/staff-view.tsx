@@ -136,6 +136,13 @@ export function StaffView() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         roleOptions={roleOptions}
+        defaultRole={roleOptions.includes(tab) ? tab : roleOptions[0]}
+        onSaved={(saved) => {
+          if (saved.role === "teacher" || saved.role === "admin" || saved.role === "parent") {
+            setTab(saved.role);
+          }
+          setSearch("");
+        }}
       />
       <UserFormDialog
         open={!!editUser}

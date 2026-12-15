@@ -601,10 +601,17 @@
       "parent": "Parents"
     },
     "create": "Add staff",
+    "editTitle": "Edit staff details",
     "createParent": "Add parent",
     "role": "Role",
     "password": "Password",
     "passwordReset": "New password (optional)",
+    "passwordPlaceholder": "At least 8 characters",
+    "passwordResetPlaceholder": "Leave blank to keep current password",
+    "passwordHint": "8–72 characters. Share this password with the user to sign in.",
+    "phoneHint": "Spaces and dashes are normalized automatically (e.g. +998901234567).",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
     "active": "Active",
     "inactive": "Blocked",
     "deactivate": "Block",
@@ -612,7 +619,17 @@
     "created": "User added",
     "updated": "Details updated",
     "deactivated": "User blocked",
-    "empty": "None added yet"
+    "empty": "None added yet",
+    "errors": {
+      "nameShort": "Name must be at least 2 characters",
+      "nameLong": "Name must be at most 100 characters",
+      "phoneRequired": "Enter a phone number",
+      "phoneInvalid": "Invalid phone format (e.g. +998901234567)",
+      "phoneInvalidCountryCode": "Invalid country code (+999 does not exist; use +998 for Uzbekistan)",
+      "phoneInvalidUzLength": "Uzbekistan phone numbers must have 9 digits after +998 (e.g. +998901234567)",
+      "passwordShort": "Password must be at least 8 characters",
+      "passwordLong": "Password must be at most 72 characters"
+    }
   },
   "settings": {
     "title": "Settings",
@@ -1186,7 +1203,7 @@
       "phoneRequired": "Enter your phone number",
       "phoneInvalid": "Invalid phone format (e.g. +998901234567)",
       "passwordRequired": "Enter your password",
-      "passwordShort": "Password must be at least 6 characters",
+      "passwordShort": "Password must be at least 8 characters",
       "nameShort": "Name must be at least 2 characters",
       "roleRequired": "Select a role"
     },

@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { authApi, ApiError } from "@/lib/api-client";
 import { routing } from "@/i18n/routing";
+import { normalizePhoneInput, validatePhoneInput } from "@/lib/phone";
 import { cn } from "@/lib/utils";
 import { GoogleAuthButton } from "./google-auth-button";
 
@@ -20,9 +21,10 @@ function makeSchema(t: (k: string) => string) {
     name: z.string().min(2, t("nameShort")),
     phone: z
       .string()
+      .trim()
       .min(1, t("phoneRequired"))
-      .regex(/^\+?\d[\d\s]{8,14}$/, t("phoneInvalid")),
-    password: z.string().min(6, t("passwordShort")),
+      .refine((value) => validatePhoneInput(value) === null, t("phoneInvalid")),
+    password: z.string().min(8, t("passwordShort")),
     role: z.enum(["student", "parent"]),
   });
 }
@@ -55,7 +57,7 @@ export function RegisterForm() {
     try {
       await authApi.register({
         name: values.name.trim(),
-        phone: values.phone.replace(/\s/g, ""),
+        phone: normalizePhoneInput(values.phone),
         password: values.password,
         role: values.role,
       });

@@ -108,12 +108,51 @@ class BestwayLegacyUserBackend(BaseBackend):
 
     @staticmethod
     def _lookup(identifier: str):
+        from apps.core.phone_utils import phone_lookup_variants
+
+        canonical, digit_variants = phone_lookup_variants(identifier)
         with connection.cursor() as cursor:
-            cursor.execute(
-                'SELECT "id", "passwordHash", "isActive", "role", "name", "phone", "email" '
-                'FROM "User" WHERE "phone" = %s OR lower("email") = lower(%s) OR lower(split_part("email", \'@\', 1)) = lower(%s) OR "telegramChatId" = %s OR "id" = %s',
-                [identifier, identifier, identifier, identifier, identifier],
-            )
+            if canonical and digit_variants:
+                digit_placeholders = ",".join(["%s"] * len(digit_variants))
+                cursor.execute(
+                    'SELECT "id", "passwordHash", "isActive", "role", "name", "phone", "email" '
+                    'FROM "User" '
+                    'WHERE "phone" = %s '
+                    '   OR "phone" = %s '
+                    f'   OR ("phone" !~ \'[A-Za-z_@]\' AND regexp_replace("phone", \'[^0-9]+\', \'\', \'g\') IN ({digit_placeholders})) '
+                    '   OR lower("email") = lower(%s) '
+                    '   OR lower(split_part("email", \'@\', 1)) = lower(%s) '
+                    '   OR "telegramChatId" = %s '
+                    '   OR "id" = %s '
+                    'ORDER BY CASE '
+                    '   WHEN "phone" = %s THEN 0 '
+                    '   WHEN "phone" = %s THEN 1 '
+                    '   WHEN "telegramChatId" = %s THEN 2 '
+                    '   WHEN lower("email") = lower(%s) THEN 3 '
+                    f'   WHEN ("phone" !~ \'[A-Za-z_@]\' AND regexp_replace("phone", \'[^0-9]+\', \'\', \'g\') IN ({digit_placeholders})) THEN 4 '
+                    '   ELSE 5 '
+                    'END LIMIT 1',
+                    [
+                        canonical,
+                        identifier,
+                        *digit_variants,
+                        identifier,
+                        identifier,
+                        identifier,
+                        identifier,
+                        canonical,
+                        identifier,
+                        identifier,
+                        identifier,
+                        *digit_variants,
+                    ],
+                )
+            else:
+                cursor.execute(
+                    'SELECT "id", "passwordHash", "isActive", "role", "name", "phone", "email" '
+                    'FROM "User" WHERE "phone" = %s OR lower("email") = lower(%s) OR lower(split_part("email", \'@\', 1)) = lower(%s) OR "telegramChatId" = %s OR "id" = %s',
+                    [identifier, identifier, identifier, identifier, identifier],
+                )
             return cursor.fetchone()
 
     @staticmethod
