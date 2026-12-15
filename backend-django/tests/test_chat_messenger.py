@@ -560,3 +560,115 @@ class ChatMessengerTests(TestCase):
             )
             self.assertEqual(res.status_code, 400)
             self.assertEqual(res.json()["error"]["code"], "VALIDATION_ERROR")
+
+    def test_legacy_jwt_user_send_messages_and_accurate_group_member_count(self):
+        """Regression test: real JWT auth yields LegacyUser (dataclass, not ORM User).
+        super_admin, teacher, and student must send messages to Group & DM threads without 500,
+        and active groups must report accurate memberCount (never 0 members).
+        """
+        from common.auth.authentication import LegacyUser
+
+        def _legacy_client(user: User) -> APIClient:
+            client = APIClient()
+            legacy = LegacyUser(
+                id=user.id,
+                name=user.name,
+                phone=user.phone or "",
+                role=user.role,
+                is_active=user.is_active,
+            )
+            client.force_authenticate(legacy)
+            return client
+
+        super_admin = _make_user("super_admin", "Super Admin")
+        # Create an active group with no teacher and no students yet (reproduces "IELTS 0 members")
+        unassigned_group = Group.objects.create(
+            id=str(uuid4()),
+            name="IELTS",
+            teacher=None,
+            created_at=timezone.now(),
+        )
+
+        client_sa = _legacy_client(super_admin)
+        client_t = _legacy_client(self.teacher_a)
+        client_st = _legacy_client(self.student_a)
+
+        # 1. Super Admin lists threads: IELTS group has joined super_admin -> memberCount >= 1 (never 0)
+        sa_threads = client_sa.get("/v1/chat/threads?type=group").json()["data"]["threads"]
+        by_group = {t["groupId"]: t for t in sa_threads}
+        self.assertIn(unassigned_group.id, by_group)
+        self.assertGreaterEqual(by_group[unassigned_group.id]["memberCount"], 1)
+        # Group A has teacher_a + student_a + joined super_admin = 3 members
+        self.assertEqual(by_group[self.group_a.id]["memberCount"], 3)
+
+        ielts_thread_id = by_group[unassigned_group.id]["id"]
+        group_a_thread_id = by_group[self.group_a.id]["id"]
+
+        # 2. super_admin sends message to IELTS group (both `body` and `text` payload aliases)
+        res_sa_group = client_sa.post(
+            f"/v1/chat/threads/{ielts_thread_id}/messages",
+            {"kind": "text", "body": "Hello IELTS group from super_admin"},
+            format="json",
+        )
+        self.assertEqual(res_sa_group.status_code, 201, res_sa_group.content)
+        self.assertEqual(res_sa_group.json()["data"]["senderName"], "Super Admin")
+        self.assertEqual(res_sa_group.json()["data"]["senderRole"], "super_admin")
+
+        res_sa_text_alias = client_sa.post(
+            f"/v1/chat/threads/{group_a_thread_id}/messages",
+            {"text": "Hello via text alias"},
+            format="json",
+        )
+        self.assertEqual(res_sa_text_alias.status_code, 201, res_sa_text_alias.content)
+        self.assertEqual(res_sa_text_alias.json()["data"]["body"], "Hello via text alias")
+
+        # 3. teacher and student (via LegacyUser) send messages in Group A and in a DM thread
+        res_t_group = client_t.post(
+            f"/v1/chat/threads/{group_a_thread_id}/messages",
+            {"kind": "text", "body": "Teacher message"},
+            format="json",
+        )
+        self.assertEqual(res_t_group.status_code, 201, res_t_group.content)
+        self.assertEqual(res_t_group.json()["data"]["senderName"], "Teacher A")
+
+        res_st_group = client_st.post(
+            f"/v1/chat/threads/{group_a_thread_id}/messages",
+            {"kind": "text", "body": "Student message"},
+            format="json",
+        )
+        self.assertEqual(res_st_group.status_code, 201, res_st_group.content)
+        self.assertEqual(res_st_group.json()["data"]["senderName"], "Student A")
+
+        # DM thread opened by super_admin -> teacher_a, both reply via LegacyUser
+        dm_res = client_sa.post(
+            "/v1/chat/threads/direct",
+            {"targetUserId": self.teacher_a.id},
+            format="json",
+        )
+        self.assertEqual(dm_res.status_code, 200)
+        dm_id = dm_res.json()["data"]["id"]
+        self.assertEqual(dm_res.json()["data"]["memberCount"], 2)
+
+        res_dm_sa = client_sa.post(
+            f"/v1/chat/threads/{dm_id}/messages",
+            {"kind": "text", "body": "DM from super_admin"},
+            format="json",
+        )
+        self.assertEqual(res_dm_sa.status_code, 201, res_dm_sa.content)
+
+        res_dm_t = client_t.post(
+            f"/v1/chat/threads/{dm_id}/messages",
+            {"kind": "text", "body": "DM reply from teacher"},
+            format="json",
+        )
+        self.assertEqual(res_dm_t.status_code, 201, res_dm_t.content)
+
+        # Voice note upload via LegacyUser also succeeds without ValueError
+        valid_webm = b"\x1a\x45\xdf\xa3" + b"\x9f\x42\x86\x81\x01" + (b"\x00" * 64)
+        voice_file = SimpleUploadedFile("legacy.webm", valid_webm, content_type="audio/webm")
+        res_voice = client_sa.post(
+            f"/v1/chat/threads/{ielts_thread_id}/voice",
+            {"audio": voice_file, "durationSec": "8"},
+        )
+        self.assertEqual(res_voice.status_code, 201, res_voice.content)
+        self.assertEqual(res_voice.json()["data"]["senderName"], "Super Admin")

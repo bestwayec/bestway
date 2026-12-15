@@ -9,7 +9,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 
-from apps.legacy_schema.models import Group, MockAttempt, User
+from apps.legacy_schema.models import Group, MockAttempt, StudentProfile, User
 from common.api.exceptions import ContractAPIException
 
 from . import groups
@@ -186,14 +186,32 @@ def ensure_group_threads(actor) -> list[ChatThread]:
             thread.group = g
         threads.append(thread)
 
+    thread_by_group = {t.group_id: t.id for t in threads if t.group_id}
     thread_ids = [t.id for t in threads]
-    existing_participants = set(
-        ChatParticipant.objects.filter(thread_id__in=thread_ids, user_id=actor.id).values_list("thread_id", flat=True),
+
+    # Collect expected participant pairs: actor + group teacher + active enrolled students
+    desired_pairs: set[tuple[str, str]] = {(tid, actor.id) for tid in thread_ids}
+    for g in user_groups:
+        tid = thread_by_group.get(g.id)
+        if tid and g.teacher_id:
+            desired_pairs.add((tid, g.teacher_id))
+
+    for gid, sid in active_enrollments(group_id__in=group_ids).values_list("group_id", "student_id"):
+        tid = thread_by_group.get(gid)
+        if tid and sid:
+            desired_pairs.add((tid, sid))
+    for gid, uid in StudentProfile.objects.filter(group_id__in=group_ids, user__is_active=True).values_list("group_id", "user_id"):
+        tid = thread_by_group.get(gid)
+        if tid and uid:
+            desired_pairs.add((tid, uid))
+
+    existing_pairs = set(
+        ChatParticipant.objects.filter(thread_id__in=thread_ids).values_list("thread_id", "user_id"),
     )
     missing_participants = [
-        ChatParticipant(thread_id=tid, user_id=actor.id)
-        for tid in thread_ids
-        if tid not in existing_participants
+        ChatParticipant(thread_id=tid, user_id=uid)
+        for tid, uid in desired_pairs
+        if (tid, uid) not in existing_pairs
     ]
     if missing_participants:
         ChatParticipant.objects.bulk_create(missing_participants, ignore_conflicts=True)
@@ -372,15 +390,15 @@ def _sanitize_card_metadata(actor, kind: str, raw_meta) -> dict:
     return {}
 
 
-def serialize_message(msg: ChatMessage, *, actor_id: str | None = None) -> dict:
-    sender = getattr(msg, "sender", None)
+def serialize_message(msg: ChatMessage, *, actor_id: str | None = None, sender=None) -> dict:
+    resolved_sender = sender if sender is not None else getattr(msg, "sender", None)
     meta = msg.metadata if isinstance(msg.metadata, dict) else {}
     return {
         "id": msg.id,
         "threadId": msg.thread_id,
         "senderId": msg.sender_id,
-        "senderName": sender.name if sender else "",
-        "senderRole": sender.role if sender else "",
+        "senderName": getattr(resolved_sender, "name", "") if resolved_sender else "",
+        "senderRole": getattr(resolved_sender, "role", "") if resolved_sender else "",
         "isOwn": bool(actor_id and msg.sender_id == actor_id),
         "kind": msg.kind,
         "body": "" if msg.deleted_at else (msg.body or ""),
@@ -505,7 +523,9 @@ def _serialize_threads(actor, threads: list[ChatThread]) -> list[dict]:
             latest_by_thread[msg.thread_id] = msg
 
     bindings: dict[str, TelegramClassroomBinding] = {}
-    member_counts: dict[str, int] = {}
+    group_member_ids: dict[str, set[str]] = {gid: set() for gid in group_ids}
+    group_thread_ids = [t.id for t in threads if t.type == "group"]
+    thread_admin_ids: dict[str, set[str]] = {tid: set() for tid in group_thread_ids}
     if group_ids:
         for b in TelegramClassroomBinding.objects.filter(
             group_id__in=group_ids,
@@ -514,13 +534,27 @@ def _serialize_threads(actor, threads: list[ChatThread]) -> list[dict]:
             verified_telegram_id__isnull=False,
         ):
             bindings[b.group_id] = b
-        for gid, cnt in (
-            active_enrollments(group_id__in=group_ids)
-            .values("group_id")
-            .annotate(total=Count("id"))
-            .values_list("group_id", "total")
+        for gid, sid in (
+            active_enrollments(group_id__in=group_ids, student__is_active=True)
+            .values_list("group_id", "student_id")
         ):
-            member_counts[gid] = int(cnt)
+            if gid in group_member_ids and sid:
+                group_member_ids[gid].add(sid)
+        for gid, uid in (
+            StudentProfile.objects.filter(group_id__in=group_ids, user__is_active=True)
+            .values_list("group_id", "user_id")
+        ):
+            if gid in group_member_ids and uid:
+                group_member_ids[gid].add(uid)
+        for tid, uid in (
+            ChatParticipant.objects.filter(
+                thread_id__in=group_thread_ids,
+                user__role__in=ADMIN_ROLES,
+                user__is_active=True,
+            ).values_list("thread_id", "user_id")
+        ):
+            if tid in thread_admin_ids and uid:
+                thread_admin_ids[tid].add(uid)
 
     # Direct thread participants map
     direct_ids = [t.id for t in threads if t.type == "direct"]
@@ -536,6 +570,9 @@ def _serialize_threads(actor, threads: list[ChatThread]) -> list[dict]:
             grp = t.group
             binding = bindings.get(t.group_id) if t.group_id else None
             teacher_name = grp.teacher.name if (grp and grp.teacher_id and getattr(grp, "teacher", None)) else ""
+            members_set = set(group_member_ids.get(t.group_id, set())) | set(thread_admin_ids.get(t.id, set()))
+            if grp and grp.teacher_id:
+                members_set.add(grp.teacher_id)
             items.append({
                 "id": t.id,
                 "type": "group",
@@ -543,7 +580,7 @@ def _serialize_threads(actor, threads: list[ChatThread]) -> list[dict]:
                 "subtitle": teacher_name,
                 "groupId": t.group_id,
                 "teacherId": grp.teacher_id if grp else None,
-                "memberCount": member_counts.get(t.group_id, 0) + (1 if grp and grp.teacher_id else 0),
+                "memberCount": len(members_set),
                 "telegramBound": binding is not None,
                 "telegramChatTitle": binding.chat_title if binding else "",
                 "peer": None,
@@ -757,11 +794,10 @@ def send_message(
         body=clean_body,
         metadata=clean_meta,
     )
-    msg.sender = actor
     ChatThread.objects.filter(pk=thread.pk).update(last_message_at=msg.created_at)
     participant.last_read_at = msg.created_at
     participant.save(update_fields=["last_read_at"])
-    return serialize_message(msg, actor_id=actor.id)
+    return serialize_message(msg, actor_id=actor.id, sender=actor)
 
 
 def _validate_voice_upload(audio_file, duration_sec):
@@ -865,11 +901,10 @@ def upload_voice_note(actor, thread_id: str, audio_file, *, duration_sec=None, b
             audio_duration_sec=parsed_duration,
             metadata={"sizeBytes": written, "format": ext.lstrip(".")},
         )
-        msg.sender = actor
         ChatThread.objects.filter(pk=thread.pk).update(last_message_at=msg.created_at)
         participant.last_read_at = msg.created_at
         participant.save(update_fields=["last_read_at"])
-    return serialize_message(msg, actor_id=actor.id)
+    return serialize_message(msg, actor_id=actor.id, sender=actor)
 
 
 def get_voice_audio_path(actor, message_id: str) -> Path:

@@ -7,6 +7,23 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 75-BLOK: Production QA Fixes — Single Audio & Part Timestamps, Vocab Smart Paste/Catalog/Distractors & Messenger Send/Members (branch `fix/qa-audio-vocab-messenger`)
+- **Single Audio & Timestamps Across All Listening Exams (`mock_import_validate.py`, `exam_import_service.py`, `mock_authoring.py`, `mock_catalog.py`, `mock_imports.py`, `multilevel.py`, `SmartBulkImportModal.tsx`, `ListeningSectionPanel.tsx`, `checks.ts`, `listening-engine.tsx`, `listening-exam-machine.ts`, `mock-runner.tsx`, `en.json`, `uz.json`)**:
+  - Single Audio & Timestamps ro'yxati endi alohida savol guruhlariga (`Q1–4`, `Q5–7`, `Q8–10`) emas, haqiqiy Listening qismlariga (IELTS Parts 1–4, Multilevel Parts 1–6 — `partNumber` bo'yicha birlashtirilgan) bog'lanadi; umumiy `audioUrl` dublikatsiyasiz saqlanadi va `0 <= start < end <= duration` hamda kesishmaslik (`AUDIO_TIMESTAMP_OVERLAP`) tekshiriladi.
+  - `mock_import_validate.py`, `mock_authoring.py`, `multilevel.py`, `mock_imports.py` va `checks.ts` umumiy audio bilan `audioStartSeconds` / `audioEndSeconds` ni barcha Listening turlari (IELTS Academic, IELTS General, Multilevel) uchun to'liq qabul qiladi.
+  - O'quvchi Listening pleyeri (`listening-engine.tsx`, `listening-exam-machine.ts`) `PART_1`..`PART_6` hamda `audioStartSeconds`/`audioEndSeconds` chegaralarini qat'iy qo'llaydi (boshlash, tugash nuqtasida to'xtash/keyingi qismga o'tish va single-play qoidalari).
+  - Smart Import modali 1366×768 ekranlar uchun `max-h-[90vh] flex flex-col overflow-hidden` (qotirilgan sarlavha/pastki panel + skroll tana) bilan qayta tuzildi va barcha hardcode o'zbekcha matnlar `smartImport` (`en.json`/`uz.json`) i18n kalitlariga o'tkazildi.
+- **Vocabulary Smart Paste Modal, Catalog UI & Auto-Distractors (`VocabularyBuilder.tsx`, `VocabularyCatalogView.tsx`, `VocabBattleHost.tsx`, `vocabulary_service.py`, `vocabulary_questions.py`, `vocab_battle.py`, `runner_game_service.py`)**:
+  - `VocabularyBuilder` va Smart Paste modallari `max-h-[90vh] flex flex-col overflow-hidden` qilib qotirilgan sarlavha (Smart Paste + Close `X`) va pastki tugmalar bilan himoyalandi; bo'sh so'zlar oynasiga to'g'ridan-to'g'ri **Smart Paste** tugmasi qo'shildi.
+  - `VocabularyCatalogView` kartalarida `"Start pr..."` qisqarishi tuzatilib to'liq tugma matni chiqarildi, CEFR daraja filtridan takroriy `IELTS`/`MULTILEVEL`/`SAT` nishonlari olib tashlandi va qidiruv maydoni `min-w-[220px] sm:w-64` ga kengaytirildi.
+  - 1–3 so'zli to'plamlar uchun `borrow_platform_distractors` (avval bir xil trek/daraja, keyin umumiy baza, so'ng ichki zaxira) qo'shilib, Live Vocab Battle / Quiz / Runner 4 ta noyob variant bilan ishlashi ta'minlandi; faqat 0-so'zli to'plam `EMPTY_VOCABULARY_SET` bilan bloklanadi.
+- **In-App Messenger Send Fix & Group Member Count (`chat_service.py`, `chat_views.py`, `MessengerView.tsx`)**:
+  - JWT `LegacyUser` bilan `POST /v1/chat/threads/<id>/messages` va `/voice` da `ChatMessage.sender` ORM tayinlanishidagi `ValueError` (HTTP 500) bartaraf etildi; `text` maydoni `body` ga alias sifatida qabul qilinadi.
+  - Guruh chatlarida `ensure_group_threads` va `_serialize_threads` faol ustoz, `ClassroomEnrollment` / `StudentProfile` o'quvchilari va qo'shilgan adminlarni sinxronlab aniq `memberCount` qaytaradi (`0 members` xatosi tuzatildi); `MessengerView.tsx` xato toastida serverdan kelgan haqiqiy xato tafsilotini ko'rsatadi.
+- **Testlar va Tekshiruvlar (DB migratsiyasi qo'shilmadi)**:
+  - Backend: `python manage.py makemigrations --check --dry-run --settings=config.settings.test` (`No changes detected`), `pytest` (86 passed, 14 subtests passed).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**181/181** test files, **1,231/1,231** tests passed — jumladan `SmartBulkImportModal.spec.ts`, `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts`, `design-system.spec.ts`).
+
 ### 74-BLOK: Live Vocab Battle — Strict Anti-Cheating, Live Teacher Alerts & Excel (.xlsx) Export (branch `feat/vocab-battle-anticheat-and-excel`)
 - **Backend Anti-Cheat Telemetry & Pure Django Migration (`apps/core/models.py`, `migrations/0039_vocab_battle_violations.py`, `vocab_battle.py`, `vocab_battle_views.py`, `urls.py`)**:
   - Qo'shimcha (additive, zero destructive SQL) `VocabBattleViolation` modeli va `0039_vocab_battle_violations` migratsiyasi qo'shildi (`test_migration_graph.py` yangilandi).

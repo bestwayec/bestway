@@ -146,7 +146,8 @@ export function ListeningSectionPanel({
   const sources = groupSourceStatuses(section.groups, "listening", detail.type !== "multilevel");
   const questionCount = section.groups.reduce((a, g) => a + g.questions.length, 0);
   const nextPartNo = parts.reduce((m, g) => Math.max(m, g.number), parts.length) + 1;
-  const canAddPart = parts.length < 4 && nextPartNo <= 4;
+  const maxParts = isMultilevel ? 6 : 4;
+  const canAddPart = parts.length < maxParts && nextPartNo <= maxParts;
 
   async function handleReorderParts(fromIndex: number, toIndex: number) {
     if (!section || reordering || fromIndex === toIndex) return;
@@ -303,10 +304,11 @@ export function ListeningSectionPanel({
             ]));
             const scoringPositions = questions.reduce((total, q) => total + objectivePositionCount(q), 0);
             const summary = partTypeSummary(questions.map((q) => q.type));
+            const hasPartAudio = Boolean(g.hasAudio || g.audioUrl || groups.some((grp) => grp.hasAudio || grp.audioUrl));
             const missing: string[] = [];
-            if (!g.hasAudio && n > 0) missing.push(tx(t, "audioMissingShort", "Audio missing"));
+            if (!hasPartAudio && n > 0) missing.push(tx(t, "audioMissingShort", "Audio missing"));
             if (n === 0) missing.push(tx(t, "noQuestionsShort", "No questions yet"));
-            if (issues > 0 && n > 0 && g.hasAudio)
+            if (issues > 0 && n > 0 && hasPartAudio)
               missing.push(
                 issues === 1
                   ? tx(t, "oneIssue", "1 issue")
@@ -372,7 +374,7 @@ export function ListeningSectionPanel({
                 {summary && <p className="mt-1 text-xs text-fg-muted">{summary}</p>}
                 <p className={`mt-1.5 flex items-center gap-1.5 text-[11px] ${missing.length ? "text-danger" : "text-success"}`}>
                   <Music className="size-3.5 shrink-0" aria-hidden />
-                  {g.hasAudio
+                  {hasPartAudio
                     ? tx(t, "audioReady", "Audio ready")
                     : tx(t, "audioMissingShort", "Audio missing")}
                   {missing.length > 0 && (

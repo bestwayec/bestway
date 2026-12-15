@@ -96,7 +96,15 @@ def mask_word_hint(english: str) -> str:
     return " ".join(out)
 
 
-def build_question(word, q_type: str, words: list, rng: random.Random) -> dict:
+def build_question(
+    word,
+    q_type: str,
+    words: list,
+    rng: random.Random,
+    *,
+    extra_uzbek: list[str] | None = None,
+    extra_english: list[str] | None = None,
+) -> dict:
     """One question for `word`. Never returns an answer key; the key is frozen server-side."""
     base = {
         "id": word.id, "wordId": word.id, "type": q_type, "options": [],
@@ -110,6 +118,8 @@ def build_question(word, q_type: str, words: list, rng: random.Random) -> dict:
     meanings_of = lambda w: {canon(t) for t in split_translations(w.uzbek)}
     if q_type == "listen_choose":
         pool = [w.uzbek for w in words if w.id != word.id and not (meanings_of(w) & meanings_of(word))]
+        if extra_uzbek:
+            pool.extend(extra_uzbek)
         base.update(prompt="", speak=word.english, options=_options(word.uzbek, pool, meanings_of(word), rng))
     elif q_type == "listen_type":
         base.update(prompt="", speak=word.english, firstLetter=word.english[:1].upper(), maskedHint=mask_word_hint(word.english))
@@ -117,12 +127,16 @@ def build_question(word, q_type: str, words: list, rng: random.Random) -> dict:
         base.update(prompt=blanked_sentence(word), firstLetter=word.english[:1].upper(), maskedHint=mask_word_hint(word.english))
     elif q_type == "context_meaning":
         pool = [w.uzbek for w in words if w.id != word.id and not (meanings_of(w) & meanings_of(word))]
+        if extra_uzbek:
+            pool.extend(extra_uzbek)
         base.update(prompt=word.english, contextSentence=word.context_sentence,
                     options=_options(word.uzbek, pool, meanings_of(word), rng))
     elif q_type == "synonym":
         synonyms = synonyms_of(word)
         excluded = {canon(s) for s in synonyms} | {canon(word.english)}
         pool = [w.english for w in words if w.id != word.id]
+        if extra_english:
+            pool.extend(extra_english)
         correct = rng.choice(synonyms)
         base.update(prompt=word.english, options=_options(correct, pool, excluded, rng))
     else:

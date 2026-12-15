@@ -89,8 +89,17 @@ export function MessengerView() {
 
   const resolveErrorToast = React.useCallback(
     (err: unknown, fallback: string) => {
-      if (err instanceof ApiError && err.message && (err.status === 400 || err.status === 403 || err.status === 404 || err.status === 409 || err.status === 413 || err.status === 429)) {
-        return err.message;
+      if (err instanceof ApiError) {
+        const detail = err.message?.trim();
+        if (detail) {
+          if (err.status >= 400 && err.status < 500) {
+            return detail;
+          }
+          return detail === fallback ? fallback : `${fallback} (${detail})`;
+        }
+      } else if (err instanceof Error && err.message?.trim()) {
+        const detail = err.message.trim();
+        return detail === fallback ? fallback : `${fallback} (${detail})`;
       }
       return fallback;
     },

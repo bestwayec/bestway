@@ -1,6 +1,7 @@
 """Atomic schema-1.0 package commit, media ledger, provenance and review routes."""
 import datetime
 import hashlib
+import math
 from datetime import timedelta
 
 from django.db import IntegrityError, OperationalError, connection, transaction
@@ -212,18 +213,45 @@ def commit_import(actor, pkg, bindings, checksum, raw_text=None, target_id=None,
                 base = max((g.sort_order for g in old_groups), default=-1) + 1
                 from .review_evidence import package_sources
                 sources = package_sources(section['groups'], section['skill'], exam.type)
+                section_audio = staged.get(section.get('audioRef')) if section['skill'] == 'listening' else None
+                imported_listening_ts: dict[int, dict] = {}
                 for gi, group in enumerate(section['groups']):
-                    audio, image = staged.get(group.get('audioRef')), staged.get(group.get('imageRef'))
+                    audio = staged.get(group.get('audioRef')) or section_audio
+                    image = staged.get(group.get('imageRef'))
+                    g_start = group.get('audioStartSeconds')
+                    g_end = group.get('audioEndSeconds')
+                    g_dur = group.get('audioDurationSec')
+                    if section['skill'] == 'listening':
+                        if isinstance(g_dur, (int, float)) and g_dur > 0:
+                            resolved_dur = int(math.ceil(g_dur))
+                        elif isinstance(g_start, (int, float)) and isinstance(g_end, (int, float)) and g_end > g_start:
+                            resolved_dur = int(math.ceil(g_end - g_start))
+                        else:
+                            resolved_dur = None
+                    else:
+                        resolved_dur = None
                     saved_group = MockQuestionGroup.objects.create(id=new_id(), section_id=saved_section.id, sort_order=base + gi,
                         title=group.get('title'), instructions=group.get('instructions'), passage_text=group.get('passageText') or None,
                         content_html=sanitize_content(group.get('contentHtml')), audio_script=sanitize_content(group.get('audioScript')),
                         content_layout=group.get('contentLayout'), options_reusable=group.get('optionsReusable'),
                         part_number=group.get('partNumber') if section['skill'] == 'listening' else None,
-                        audio_play_limit=group.get('audioPlayLimit', 1), audio_duration_sec=None,
+                        audio_play_limit=group.get('audioPlayLimit', 1), audio_duration_sec=resolved_dur,
                         audio_key=audio.storage_key if audio else None, image_key=image.storage_key if image else None,
                         max_score=group.get('maxScore') if section['skill'] in ('writing', 'speaking') else None,
                         stimulus_ref=group.get('stimulusRef') if section['skill'] in ('reading', 'writing') else None, created_at=stamp)
                     maps.append(('group', group['key'], saved_group.id))
+                    if section['skill'] == 'listening' and (g_start is not None or g_end is not None):
+                        p_no = int(group.get('partNumber') or (gi + 1))
+                        if p_no not in imported_listening_ts:
+                            imported_listening_ts[p_no] = {
+                                'partNumber': p_no,
+                                'groupId': saved_group.id,
+                                'label': group.get('title') or f'Part {p_no}',
+                                'startSec': round(float(g_start), 2) if g_start is not None else 0.0,
+                                'endSec': round(float(g_end), 2) if g_end is not None else None,
+                                'audioStartSeconds': round(float(g_start), 2) if g_start is not None else 0.0,
+                                'audioEndSeconds': round(float(g_end), 2) if g_end is not None else None,
+                            }
                     for qi, question in enumerate(group['questions']):
                         keys = question.get('correctAnswers', [])
                         if question['type'] in ('true_false_notgiven', 'yes_no_notgiven'):
@@ -234,6 +262,18 @@ def commit_import(actor, pkg, bindings, checksum, raw_text=None, target_id=None,
                             points=question.get('points', 1), word_limit=question.get('wordLimit'), answer_rule=question.get('answerRule'),
                             **optional_question_columns(question, saved_group, section['skill'], sources[id(group)][0]), created_at=stamp)
                         maps.append(('question', question['key'], saved_question.id))
+                if section['skill'] == 'listening' and imported_listening_ts:
+                    from .exam_import_service import save_listening_timestamps_in_tx
+                    first_audio_group = MockQuestionGroup.objects.filter(section_id=saved_section.id, audio_key__isnull=False).order_by('sort_order', 'id').first()
+                    save_listening_timestamps_in_tx(
+                        exam_id=exam.id,
+                        section_id=saved_section.id,
+                        timestamps=[imported_listening_ts[k] for k in sorted(imported_listening_ts)],
+                        audio_key=first_audio_group.audio_key if first_audio_group else None,
+                        audio_url=section.get('audioUrl'),
+                        duration_sec=int(math.ceil(section['audioDurationSec'])) if isinstance(section.get('audioDurationSec'), (int, float)) and section['audioDurationSec'] > 0 else None,
+                        first_group_id=first_audio_group.id if first_audio_group else None,
+                    )
             row = MockExamImport.objects.create(id=new_id(), **identity, schema_version='1.0', profile=pkg['profile'],
                 raw_checksum=checksum, normalized_checksum=checksum, validated_checksum=checksum, exam_id=exam.id, created_at=stamp)
             MockImportSourceMap.objects.bulk_create([MockImportSourceMap(id=new_id(), import_record_id=row.id,

@@ -992,15 +992,33 @@ def readiness(actor, exam_id: str, effective_profile: str | None = None) -> dict
                     texts = {' '.join((g['passageText'] or '').split()) for g in unit} - {''}
                     item('reading_passage', len(texts) == 1, f'Passage {ordinal} needs one source and an explicit shared reference for continuations')
             else:
+                shared_audio_key = None
+                try:
+                    from .exam_import_service import get_listening_timestamps
+                    ts_cfg = get_listening_timestamps(exam.id)
+                    if ts_cfg and ts_cfg.get('audioKey') and ts_cfg.get('timestamps'):
+                        shared_audio_key = ts_cfg['audioKey']
+                except Exception:
+                    shared_audio_key = None
                 for ordinal, unit in enumerate(units, 1):
                     keys = {g['audio'] for g in unit if g['audio']}
+                    if not keys and shared_audio_key:
+                        keys = {shared_audio_key}
                     item('listening_audio', len(keys) == 1, f'Part {unit[0]["partNumber"] or ordinal} needs one unambiguous recording')
                 from .exam_timing import validate_listening_schedule_fit
                 fit_err = validate_listening_schedule_fit(section, exam.type)
                 if fit_err:
                     item('listening_duration_fit', False, fit_err)
         elif skill == 'listening':
-            count = sum(bool(g.audio_key) for g in gs)
+            shared_audio_key = None
+            try:
+                from .exam_import_service import get_listening_timestamps
+                ts_cfg = get_listening_timestamps(exam.id)
+                if ts_cfg and ts_cfg.get('audioKey') and ts_cfg.get('timestamps'):
+                    shared_audio_key = ts_cfg['audioKey']
+            except Exception:
+                shared_audio_key = None
+            count = sum(bool(g.audio_key or shared_audio_key) for g in gs)
             item('listening_audio', bool(gs) and count == len(gs), f'{count}/{len(gs)} groups with audio')
         if skill == 'writing':
             if is_full and ielts:

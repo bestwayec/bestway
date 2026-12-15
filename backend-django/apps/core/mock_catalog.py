@@ -280,9 +280,27 @@ def get_exam(user, exam_id: str):
         from .exam_import_service import get_listening_timestamps
         ts_cfg = get_listening_timestamps(exam.id)
         if ts_cfg and ts_cfg.get("timestamps"):
-            output["listeningTimestamps"] = ts_cfg["timestamps"]
+            ts_list = ts_cfg["timestamps"]
+            output["listeningTimestamps"] = ts_list
+            output["audioTimestamps"] = ts_list
             if ts_cfg.get("audioUrl"):
                 output["listeningAudioUrl"] = ts_cfg["audioUrl"]
+            ts_by_part = {int(t["partNumber"]): t for t in ts_list if t.get("partNumber") is not None}
+            ts_by_group = {t["groupId"]: t for t in ts_list if t.get("groupId")}
+            for sec in output.get("sections") or []:
+                if sec.get("skill") != "listening":
+                    continue
+                for g_idx, grp in enumerate(sec.get("groups") or []):
+                    p_no = grp.get("partNumber") or (g_idx + 1)
+                    matched_ts = ts_by_group.get(grp.get("id")) or ts_by_part.get(int(p_no))
+                    if matched_ts:
+                        grp["startSec"] = matched_ts.get("startSec")
+                        grp["endSec"] = matched_ts.get("endSec")
+                        grp["audioStartSeconds"] = matched_ts.get("startSec")
+                        grp["audioEndSeconds"] = matched_ts.get("endSec")
+                    if ts_cfg.get("audioUrl") and not grp.get("audioUrl"):
+                        grp["audioUrl"] = ts_cfg["audioUrl"]
+                        grp["hasAudio"] = True
     except Exception:
         pass
     return output

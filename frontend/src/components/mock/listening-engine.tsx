@@ -64,6 +64,8 @@ export interface ListeningPartGroupLike {
   partNumber?: number | null;
   startSec?: number | null;
   endSec?: number | null;
+  audioStartSeconds?: number | null;
+  audioEndSeconds?: number | null;
   stimulusRef?: unknown;
   audioScript?: string | null;
 }
@@ -129,8 +131,20 @@ export function resolveListeningPartMedia<T extends ListeningPartGroupLike>({
       ? (audioGroup.stimulusRef as { startSec?: number | null; endSec?: number | null })
       : null;
 
-  const startSec = audioGroup.startSec ?? stimTs?.startSec ?? matchedTs?.startSec ?? null;
-  const endSec = audioGroup.endSec ?? stimTs?.endSec ?? matchedTs?.endSec ?? null;
+  const startSec =
+    audioGroup.startSec ??
+    audioGroup.audioStartSeconds ??
+    stimTs?.startSec ??
+    matchedTs?.startSec ??
+    matchedTs?.audioStartSeconds ??
+    null;
+  const endSec =
+    audioGroup.endSec ??
+    audioGroup.audioEndSeconds ??
+    stimTs?.endSec ??
+    matchedTs?.endSec ??
+    matchedTs?.audioEndSeconds ??
+    null;
 
   const src = audioGroup.hasAudio
     ? `/api/backend/mock/groups/${audioGroup.id}/audio${strict ? `?attemptId=${attemptId}` : ""}`
@@ -253,7 +267,11 @@ export function UnifiedListeningExamBar({
       if (!el || !objectUrl || loadedSrc !== src) return;
       try {
         const target = baseSec + Math.max(0, offsetSec);
-        if (Math.abs(el.currentTime - target) > 1.2) {
+        if (
+          Math.abs(el.currentTime - target) > 0.75 ||
+          el.currentTime < baseSec ||
+          (endSec != null && endSec > 0 && el.currentTime >= endSec)
+        ) {
           el.currentTime = target;
         }
         await el.play();
@@ -262,7 +280,7 @@ export function UnifiedListeningExamBar({
         setNeedsGesture(true);
       }
     },
-    [baseSec, loadedSrc, objectUrl, src],
+    [baseSec, endSec, loadedSrc, objectUrl, src],
   );
 
   React.useEffect(() => {
@@ -309,7 +327,9 @@ export function UnifiedListeningExamBar({
     state.stage === "PART_1" ||
     state.stage === "PART_2" ||
     state.stage === "PART_3" ||
-    state.stage === "PART_4";
+    state.stage === "PART_4" ||
+    state.stage === "PART_5" ||
+    state.stage === "PART_6";
 
   const statusText =
     state.stage === "IDLE"
@@ -588,6 +608,16 @@ function ScheduledListeningAudio({
           onWaiting={() => setBuffering(true)}
           onStalled={() => setBuffering(true)}
           onPlaying={() => { setBuffering(false); setMediaError(false); }}
+          onTimeUpdate={() => {
+            const el = audioRef.current;
+            if (!el || endSec == null || endSec <= 0 || endedRef.current) return;
+            if (el.currentTime >= endSec) {
+              endedRef.current = true;
+              el.pause();
+              onEnded?.();
+              if (reviewAtEnd) setReviewLeft(REVIEW_SEC);
+            }
+          }}
           onError={() => setMediaError(true)}
         >
           <track kind="captions" />
@@ -680,6 +710,8 @@ function PlainListeningAudio({
   const [speed, setSpeed] = React.useState(1);
   const [reviewLeft, setReviewLeft] = React.useState<number | null>(null);
   const doneRef = React.useRef(false);
+  const endedByBoundRef = React.useRef(false);
+  const freeSeekRef = React.useRef(false);
   const lastSeekSecRef = React.useRef<number | null>(null);
 
   const [activeSrc, setActiveSrc] = React.useState<string>(() => {
@@ -689,6 +721,8 @@ function PlainListeningAudio({
 
   React.useEffect(() => {
     lastSeekSecRef.current = null;
+    endedByBoundRef.current = false;
+    freeSeekRef.current = false;
     setCurrentTime(startSec != null && startSec > 0 ? startSec : 0);
     setPlaying(false);
     if (!src || src.startsWith("blob:") || src.startsWith("data:")) {
@@ -713,7 +747,7 @@ function PlainListeningAudio({
       alive = false;
       ctrl.abort();
     };
-  }, [src, startSec]);
+  }, [src, startSec, endSec]);
 
   // Seek to startSec when switching Listening parts or when metadata loads
   const applyStartSeek = React.useCallback((targetSec: number | null | undefined) => {
@@ -761,6 +795,21 @@ function PlainListeningAudio({
   function handleTimeUpdate() {
     const el = audioRef.current;
     if (!el) return;
+    if (endSec != null && endSec > 0 && el.currentTime >= endSec && (strict || !freeSeekRef.current)) {
+      el.pause();
+      try {
+        el.currentTime = endSec;
+      } catch {
+        // ignore seek clamp error
+      }
+      setCurrentTime(endSec);
+      setPlaying(false);
+      if (strict && !endedByBoundRef.current) {
+        endedByBoundRef.current = true;
+        handleEnded();
+      }
+      return;
+    }
     setCurrentTime(el.currentTime || 0);
     if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
   }
@@ -770,16 +819,26 @@ function PlainListeningAudio({
     const skip = (delta: number) => {
       const el = audioRef.current;
       if (!el) return;
-      const maxTime = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : Number.POSITIVE_INFINITY;
-      const next = Math.min(maxTime, Math.max(0, el.currentTime + delta));
+      const minTime = startSec != null && startSec > 0 ? startSec : 0;
+      const mediaMax = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : Number.POSITIVE_INFINITY;
+      const maxTime = endSec != null && endSec > minTime ? Math.min(mediaMax, endSec) : mediaMax;
+      const next = Math.min(maxTime, Math.max(minTime, el.currentTime + delta));
       el.currentTime = next;
       setCurrentTime(next);
     };
     const togglePlay = () => {
       const el = audioRef.current;
       if (!el) return;
-      if (el.paused) void el.play().catch(() => {});
-      else el.pause();
+      if (el.paused) {
+        const minTime = startSec != null && startSec > 0 ? startSec : 0;
+        if ((endSec != null && endSec > 0 && el.currentTime >= endSec - 0.15) || el.currentTime < minTime) {
+          el.currentTime = minTime;
+          setCurrentTime(minTime);
+        }
+        void el.play().catch(() => {});
+      } else {
+        el.pause();
+      }
     };
     return (
       <div
@@ -842,6 +901,7 @@ function PlainListeningAudio({
           aria-label={t("listeningSeek")}
           onChange={(e) => {
             const next = Number(e.target.value);
+            freeSeekRef.current = endSec != null && next >= endSec;
             if (audioRef.current) audioRef.current.currentTime = next;
             setCurrentTime(next);
           }}
@@ -887,6 +947,7 @@ function PlainListeningAudio({
                 type="button"
                 onClick={() => {
                   if (audioRef.current) {
+                    freeSeekRef.current = endSec != null && ts.startSec >= endSec;
                     audioRef.current.currentTime = ts.startSec;
                     void audioRef.current.play().catch(() => {});
                   }

@@ -686,8 +686,8 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   const serverOffset = openingOffset;
   const activeSectionData = exam?.sections[activeSection];
   const examAudioTimestamps: AudioTimestampItem[] = React.useMemo(
-    () => audioTimestampsQ.data?.timestamps ?? exam?.audioTimestamps ?? [],
-    [audioTimestampsQ.data?.timestamps, exam?.audioTimestamps],
+    () => audioTimestampsQ.data?.timestamps ?? exam?.listeningTimestamps ?? exam?.audioTimestamps ?? [],
+    [audioTimestampsQ.data?.timestamps, exam?.audioTimestamps, exam?.listeningTimestamps],
   );
   const sharedSingleAudioUrl =
     audioTimestampsQ.data?.audioUrl ??

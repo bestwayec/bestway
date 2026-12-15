@@ -397,3 +397,203 @@ class ListeningImportSyncAndCanonicalAttemptTests(TestCase):
         self.assertEqual(practice_scripts["m1-ga"], "Canonical Part 1 transcript shared across all sub-groups.")
         self.assertEqual(practice_scripts["m1-gb"], "Canonical Part 1 transcript shared across all sub-groups.")
         self.assertEqual(practice_scripts, review_scripts)
+
+    def test_single_audio_with_part_timestamps_validates_for_ielts_academic_general_and_multilevel(self):
+        # 1. IELTS Academic & IELTS General: single shared audioRef + audioStartSeconds/audioEndSeconds across 4 parts
+        #    with Part 1 split into two question groups (Q1-4, Q5-10).
+        for exam_type in ("ielts_academic", "ielts_general"):
+            with self.subTest(exam_type=exam_type):
+                groups = [
+                    dict(
+                        key="p1_a", title="Questions 1-4", instructions="Complete notes", passageText="",
+                        contentHtml="", contentLayout="notes", audioScript="Part 1 script", partNumber=1,
+                        audioPlayLimit=1, audioStartSeconds=0, audioEndSeconds=300,
+                        questions=[dict(key=f"q{i}", sourceRef="P1", number=i, type="short_answer", prompt=f"Q{i}",
+                                        options=[], correctAnswers=["ans"], acceptedVariants=[], points=1, wordLimit=2) for i in range(1, 5)],
+                    ),
+                    dict(
+                        key="p1_b", title="Questions 5-10", instructions="Complete notes", passageText="",
+                        contentHtml="", contentLayout="notes", audioScript="", partNumber=1,
+                        audioPlayLimit=1, audioStartSeconds=0, audioEndSeconds=300,
+                        questions=[dict(key=f"q{i}", sourceRef="P1", number=i, type="short_answer", prompt=f"Q{i}",
+                                        options=[], correctAnswers=["ans"], acceptedVariants=[], points=1, wordLimit=2) for i in range(5, 11)],
+                    ),
+                    dict(
+                        key="p2", title="Part 2", instructions="Complete notes", passageText="",
+                        contentHtml="", contentLayout="notes", audioScript="Part 2 script", partNumber=2,
+                        audioPlayLimit=1, audioStartSeconds=300, audioEndSeconds=600,
+                        questions=[dict(key=f"q{i}", sourceRef="P2", number=i, type="short_answer", prompt=f"Q{i}",
+                                        options=[], correctAnswers=["ans"], acceptedVariants=[], points=1, wordLimit=2) for i in range(11, 21)],
+                    ),
+                    dict(
+                        key="p3", title="Part 3", instructions="Complete notes", passageText="",
+                        contentHtml="", contentLayout="notes", audioScript="Part 3 script", partNumber=3,
+                        audioPlayLimit=1, audioStartSeconds=600, audioEndSeconds=900,
+                        questions=[dict(key=f"q{i}", sourceRef="P3", number=i, type="short_answer", prompt=f"Q{i}",
+                                        options=[], correctAnswers=["ans"], acceptedVariants=[], points=1, wordLimit=2) for i in range(21, 31)],
+                    ),
+                    dict(
+                        key="p4", title="Part 4", instructions="Complete notes", passageText="",
+                        contentHtml="", contentLayout="notes", audioScript="Part 4 script", partNumber=4,
+                        audioPlayLimit=1, audioStartSeconds=900, audioEndSeconds=1200,
+                        questions=[dict(key=f"q{i}", sourceRef="P4", number=i, type="short_answer", prompt=f"Q{i}",
+                                        options=[], correctAnswers=["ans"], acceptedVariants=[], points=1, wordLimit=2) for i in range(31, 41)],
+                    ),
+                ]
+                pkg = dict(
+                    schemaVersion="1.0",
+                    packageId=f"single-audio-{exam_type.replace('_', '-')}",
+                    revision=1,
+                    profile="practice",
+                    source=dict(kind="original_practice", label="Single Audio QA"),
+                    exam=dict(
+                        type=exam_type,
+                        title=f"Single Audio {exam_type}",
+                        description="",
+                        level="",
+                        isDemo=False,
+                        price=0,
+                        isFreeForApproved=False,
+                        sections=[
+                            dict(
+                                key="listening",
+                                skill="listening",
+                                title="Listening",
+                                instructions="",
+                                durationMinutes=30,
+                                audioRef="full_listening",
+                                audioDurationSec=1200,
+                                groups=groups,
+                            )
+                        ],
+                    ),
+                    media=[dict(key="full_listening", kind="audio", fileName="full.mp3", requiredForPublish=False)],
+                    reviewIssues=[],
+                )
+                report = validate_package(pkg)
+                self.assertTrue(report["canImport"], report["issues"])
+                self.assertTrue(report["canPublish"], report["issues"])
+                codes = {i["code"] for i in report["issues"]}
+                self.assertNotIn("UNKNOWN_FIELD", codes)
+                self.assertNotIn("PART_AUDIO", codes)
+
+        # 2. Multilevel (6 parts) single shared audio + timestamps + overlap rejection
+        ml_groups = []
+        for p in range(1, 7):
+            ml_groups.append(
+                dict(
+                    key=f"ml_p{p}", title=f"Part {p}", instructions="Listen and answer", passageText="",
+                    contentHtml="", contentLayout="notes", audioScript=f"Part {p} transcript", partNumber=p,
+                    audioPlayLimit=2, audioStartSeconds=(p - 1) * 180, audioEndSeconds=p * 180,
+                    questions=[dict(key=f"ml_q{p}", sourceRef=f"P{p}", number=p, type="short_answer", prompt=f"Q{p}",
+                                    options=[], correctAnswers=["word"], acceptedVariants=[], points=1, wordLimit=1)],
+                )
+            )
+        ml_pkg = dict(
+            schemaVersion="1.0",
+            packageId="single-audio-multilevel",
+            revision=1,
+            profile="practice",
+            source=dict(kind="original_practice", label="Single Audio Multilevel QA"),
+            exam=dict(
+                type="multilevel",
+                title="Single Audio Multilevel",
+                description="",
+                level="",
+                isDemo=False,
+                price=0,
+                isFreeForApproved=False,
+                sections=[
+                    dict(
+                        key="listening", skill="listening", title="Listening", instructions="",
+                        durationMinutes=45, audioRef="ml_full_audio", audioDurationSec=1080, groups=ml_groups,
+                    )
+                ],
+            ),
+            media=[dict(key="ml_full_audio", kind="audio", fileName="ml_full.mp3", requiredForPublish=False)],
+            reviewIssues=[],
+        )
+        ml_report = validate_package(ml_pkg)
+        self.assertTrue(ml_report["canImport"], ml_report["issues"])
+        self.assertTrue(ml_report["canPublish"], ml_report["issues"])
+
+        # Overlapping timestamps must be rejected
+        bad_ml = copy.deepcopy(ml_pkg)
+        bad_ml["exam"]["sections"][0]["groups"][1]["audioStartSeconds"] = 100  # overlaps Part 1 end (180)
+        bad_report = validate_package(bad_ml)
+        self.assertFalse(bad_report["canImport"])
+        self.assertIn("AUDIO_TIMESTAMP_OVERLAP", {i["code"] for i in bad_report["issues"]})
+
+    def test_save_listening_timestamps_maps_to_parts_and_passes_publish_readiness(self):
+        import tempfile
+        from pathlib import Path
+        from django.test import override_settings
+        from apps.core.mock_authoring import readiness
+        from common.api.exceptions import ContractAPIException
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            audio_rel = "mock/audio/shared-full.mp3"
+            full_path = Path(tmpdir) / audio_rel
+            full_path.parent.mkdir(parents=True, exist_ok=True)
+            full_path.write_bytes(b"ID3\x03\x00" + b"\x00" * 128)
+
+            with override_settings(MEDIA_ROOT=tmpdir):
+                stamp = timezone.now()
+                # IELTS exam with Part 1 split across two question groups + Parts 2..4
+                exam = MockExam.objects.create(
+                    id="m1-single-audio-ielts", type="ielts_academic", title="IELTS Single Audio Publish",
+                    is_published=False, is_demo=False, price=0, is_free_for_approved=False,
+                    created_by_id=TEACHER.id, profile="practice", content_version=1, created_at=stamp, updated_at=stamp,
+                )
+                sec = MockSection.objects.create(
+                    id="m1-sa-sec", exam_id=exam.id, skill="listening", title="Listening", sort_order=0, duration_minutes=30,
+                )
+                g1a = MockQuestionGroup.objects.create(
+                    id="m1-sa-g1a", section_id=sec.id, sort_order=0, title="Q1-4", part_number=1, audio_play_limit=1, created_at=stamp,
+                )
+                g1b = MockQuestionGroup.objects.create(
+                    id="m1-sa-g1b", section_id=sec.id, sort_order=1, title="Q5-10", part_number=1, audio_play_limit=1, created_at=stamp,
+                )
+                g2 = MockQuestionGroup.objects.create(
+                    id="m1-sa-g2", section_id=sec.id, sort_order=2, title="Part 2", part_number=2, audio_play_limit=1, created_at=stamp,
+                )
+                for idx, grp in enumerate((g1a, g1b, g2), 1):
+                    MockQuestion.objects.create(
+                        id=f"m1-sa-q{idx}", group_id=grp.id, number=idx, sort_order=0, type="short_answer",
+                        prompt=f"Q{idx}", options=[], correct_answers=["ok"], accepted_variants=[], points=1, created_at=stamp,
+                    )
+
+                # Invalid overlap must raise 400 VALIDATION_ERROR
+                with self.assertRaises(ContractAPIException):
+                    save_listening_timestamps(
+                        TEACHER,
+                        exam.id,
+                        [
+                            {"partNumber": 1, "audioStartSeconds": 0, "audioEndSeconds": 300},
+                            {"partNumber": 2, "audioStartSeconds": 250, "audioEndSeconds": 600},
+                        ],
+                        audio_key=audio_rel,
+                        duration_sec=600,
+                    )
+
+                # Valid part timestamps assign shared audio_key consistently across all Part 1 groups + Part 2
+                saved = save_listening_timestamps(
+                    TEACHER,
+                    exam.id,
+                    [
+                        {"partNumber": 1, "audioStartSeconds": 0, "audioEndSeconds": 300},
+                        {"partNumber": 2, "audioStartSeconds": 300, "audioEndSeconds": 600},
+                    ],
+                    audio_key=audio_rel,
+                    duration_sec=600,
+                )
+                self.assertEqual(len(saved["timestamps"]), 2)
+                self.assertEqual(saved["timestamps"][0]["audioStartSeconds"], 0.0)
+                self.assertEqual(saved["timestamps"][0]["audioEndSeconds"], 300.0)
+                for grp in (g1a, g1b, g2):
+                    grp.refresh_from_db()
+                    self.assertEqual(grp.audio_key, audio_rel)
+                    self.assertEqual(grp.audio_duration_sec, 300)
+
+                report = readiness(TEACHER, exam.id)
+                self.assertTrue(report["ready"], [i for i in report["items"] if not i["ok"]])

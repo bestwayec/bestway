@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import {
-  AlertCircle,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
@@ -14,19 +13,18 @@ import {
   FileSpreadsheet,
   FileText,
   Headphones,
-  HelpCircle,
-  Layers,
   Loader2,
   Mic,
   Music,
+  Pause,
   PenTool,
   Play,
   RotateCcw,
   Sparkles,
   Upload,
-  Volume2,
   Wand2,
 } from "lucide-react";
+import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -49,6 +47,7 @@ import {
   useSmartParseQuestions,
 } from "@/hooks/use-mock";
 import { api, ApiError } from "@/lib/api-client";
+import { examContentUnits } from "@/lib/exam-content-units";
 import type {
   AudioTimestampItem,
   MockExamType,
@@ -470,16 +469,16 @@ Let's discuss public transportation systems and urban planning.
 
 const SKILL_CONFIG: Record<
   MockSkill,
-  { label: string; shortHint: string; icon: React.ComponentType<{ className?: string }> }
+  { label: string; hintKey: string; icon: React.ComponentType<{ className?: string }> }
 > = {
-  listening: { label: "Listening", shortHint: "4 Sections / 40 savol", icon: Headphones },
-  reading: { label: "Reading", shortHint: "3 Passages / 40 savol", icon: BookOpen },
-  writing: { label: "Writing", shortHint: "Task 1 va Task 2", icon: PenTool },
-  speaking: { label: "Speaking", shortHint: "Parts 1, 2, 3", icon: Mic },
-  rw_module_1: { label: "R&W Module 1", shortHint: "32 min · MCQ", icon: BookOpen },
-  rw_module_2: { label: "R&W Module 2", shortHint: "32 min · MCQ", icon: BookOpen },
-  math_module_1: { label: "Math Module 1", shortHint: "35 min · MCQ + SPR", icon: PenTool },
-  math_module_2: { label: "Math Module 2", shortHint: "35 min · MCQ + SPR", icon: PenTool },
+  listening: { label: "Listening", hintKey: "skillHintListening", icon: Headphones },
+  reading: { label: "Reading", hintKey: "skillHintReading", icon: BookOpen },
+  writing: { label: "Writing", hintKey: "skillHintWriting", icon: PenTool },
+  speaking: { label: "Speaking", hintKey: "skillHintSpeaking", icon: Mic },
+  rw_module_1: { label: "R&W Module 1", hintKey: "skillHintReading", icon: BookOpen },
+  rw_module_2: { label: "R&W Module 2", hintKey: "skillHintReading", icon: BookOpen },
+  math_module_1: { label: "Math Module 1", hintKey: "skillHintWriting", icon: PenTool },
+  math_module_2: { label: "Math Module 2", hintKey: "skillHintWriting", icon: PenTool },
 };
 
 function getSampleTextForSkill(targetSkill: MockSkill): string {
@@ -496,28 +495,150 @@ function getSampleTextForSkill(targetSkill: MockSkill): string {
   }
 }
 
-function formatSecondsToMmSs(sec: number): string {
+export function formatSecondsToMmSs(sec: number): string {
   const safe = Math.max(0, Math.floor(Number(sec) || 0));
   const m = Math.floor(safe / 60);
   const s = safe % 60;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function parseMmSsToSeconds(raw: string): number {
+export function parseMmSsStrict(raw: string): number | null {
   const clean = raw.trim();
-  if (!clean) return 0;
+  if (!clean) return null;
   if (/^\d+(\.\d+)?$/.test(clean)) {
-    return Math.max(0, Math.round(Number(clean)));
+    const val = Number(clean);
+    return Number.isFinite(val) && val >= 0 ? Math.round(val) : null;
   }
-  const parts = clean.split(":").map((p) => Number(p.trim()));
-  if (parts.some((n) => Number.isNaN(n) || n < 0)) return 0;
+  const parts = clean.split(":");
+  if (parts.length !== 2 && parts.length !== 3) return null;
+  if (parts.some((p) => !/^\d+$/.test(p.trim()))) return null;
+  const nums = parts.map((p) => Number(p.trim()));
   if (parts.length === 2) {
-    return parts[0] * 60 + parts[1];
+    if (nums[1] >= 60) return null;
+    return nums[0] * 60 + nums[1];
   }
-  if (parts.length === 3) {
-    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (nums[1] >= 60 || nums[2] >= 60) return null;
+  return nums[0] * 3600 + nums[1] * 60 + nums[2];
+}
+
+export interface ListeningPartMeta {
+  partNumber: number;
+  groupId?: string;
+  defaultLabel: string;
+  questionRange: string | null;
+  questionCount: number;
+  startSec?: number | null;
+  endSec?: number | null;
+}
+
+const SUBGROUP_RANGE_TITLE_RE = /^(?:questions?\s*)?\d+\s*[-–—]\s*\d+$/i;
+
+/**
+ * Groups flat Listening question groups into actual Listening Parts (IELTS 1–4, Multilevel 1–6)
+ * so multi-group parts (e.g. Q1–4, Q5–7, Q8–10 all inside Part 1) map to a single Part row
+ * with aggregated question range "Q1–10".
+ */
+export function deriveListeningPartMeta(
+  listeningGroups: readonly MockGroup[],
+  examType: MockExamType = "ielts_academic",
+): ListeningPartMeta[] {
+  const partCount = examType === "multilevel" ? 6 : 4;
+  const sorted = [...listeningGroups].sort((a, b) => a.sortOrder - b.sortOrder);
+  // Always group by partNumber when present so sub-groups inside the same Part collapse cleanly.
+  const units = examContentUnits(sorted, "listening", true);
+
+  return Array.from({ length: partCount }, (_, idx) => {
+    const partNo = idx + 1;
+    const unit =
+      units.find((u) => u.source.partNumber === partNo) ??
+      units.find((u) => u.number === partNo) ??
+      units[idx];
+
+    const questions = unit ? unit.groups.flatMap((g) => g.questions ?? []) : [];
+    const nums = questions.flatMap((q) => [
+      q.displayNumber ?? q.number,
+      q.displayNumberEnd ?? q.displayNumber ?? q.number,
+    ]);
+    const minQ = nums.length ? Math.min(...nums) : null;
+    const maxQ = nums.length ? Math.max(...nums) : null;
+    const questionRange =
+      minQ != null && maxQ != null ? (minQ === maxQ ? `Q${minQ}` : `Q${minQ}–${maxQ}`) : null;
+
+    const rawTitle = unit?.source.title?.trim() ?? "";
+    const isNarrowSubgroupTitle =
+      (unit?.groups.length ?? 0) > 1 &&
+      (SUBGROUP_RANGE_TITLE_RE.test(rawTitle) || /\bQ\s*\d+\s*[-–—]\s*\d+\b/i.test(rawTitle));
+    const defaultLabel =
+      rawTitle && !isNarrowSubgroupTitle ? rawTitle : `Part ${partNo}`;
+
+    return {
+      partNumber: partNo,
+      groupId: unit?.source.id,
+      defaultLabel,
+      questionRange,
+      questionCount: questions.length,
+      startSec: unit?.source.startSec ?? unit?.source.audioStartSeconds ?? null,
+      endSec: unit?.source.endSec ?? unit?.source.audioEndSeconds ?? null,
+    };
+  });
+}
+
+export interface TimestampRowDraft {
+  partNumber: number;
+  groupId?: string;
+  label: string;
+  questionRange: string | null;
+  questionCount: number;
+  startMmSs: string;
+  endMmSs: string;
+}
+
+export interface TimestampValidationIssue {
+  partNumber: number;
+  code: "invalid_format" | "start_after_end" | "exceeds_duration" | "overlap" | "order";
+  prevPart?: number;
+}
+
+export function validateTimestampDrafts(
+  rows: readonly TimestampRowDraft[],
+  audioDurationSec?: number,
+): TimestampValidationIssue[] {
+  const issues: TimestampValidationIssue[] = [];
+  const parsed: Array<{ partNumber: number; start: number; end: number | null }> = [];
+
+  for (const row of rows) {
+    const start = parseMmSsStrict(row.startMmSs);
+    const hasEnd = row.endMmSs.trim() !== "";
+    const end = hasEnd ? parseMmSsStrict(row.endMmSs) : null;
+
+    if (start === null || (hasEnd && end === null)) {
+      issues.push({ partNumber: row.partNumber, code: "invalid_format" });
+      continue;
+    }
+    if (end !== null && end <= start) {
+      issues.push({ partNumber: row.partNumber, code: "start_after_end" });
+      continue;
+    }
+    if (audioDurationSec != null && audioDurationSec > 0) {
+      if (start >= audioDurationSec || (end !== null && end > audioDurationSec + 0.5)) {
+        issues.push({ partNumber: row.partNumber, code: "exceeds_duration" });
+        continue;
+      }
+    }
+    parsed.push({ partNumber: row.partNumber, start, end });
   }
-  return 0;
+
+  for (let i = 1; i < parsed.length; i += 1) {
+    const prev = parsed[i - 1];
+    const curr = parsed[i];
+    if (curr.start < prev.start) {
+      issues.push({ partNumber: curr.partNumber, code: "order", prevPart: prev.partNumber });
+    } else if (prev.end !== null && prev.end > curr.start) {
+      issues.push({ partNumber: curr.partNumber, code: "overlap", prevPart: prev.partNumber });
+    }
+  }
+
+  return issues;
 }
 
 export function SmartBulkImportModal({
@@ -532,6 +653,7 @@ export function SmartBulkImportModal({
   listeningGroups = [],
   onImported,
 }: SmartBulkImportModalProps) {
+  const t = useTranslations("smartImport");
   const [activeTab, setActiveTab] = React.useState<SmartImportTab>(defaultTab);
   const [skill, setSkill] = React.useState<MockSkill>(defaultSkill || "reading");
   const [targetScope, setTargetScope] = React.useState<"exam" | "group">(
@@ -539,7 +661,7 @@ export function SmartBulkImportModal({
   );
   const [replaceExisting, setReplaceExisting] = React.useState(false);
 
-  // Smart Import V2: 3-step workflow state
+  // Smart Import V2: 4-step workflow state
   const [currentStep, setCurrentStep] = React.useState<SmartImportStep>(1);
   const [uploadedFile, setUploadedFile] = React.useState<File | null>(null);
   const [rawText, setRawText] = React.useState("");
@@ -547,7 +669,6 @@ export function SmartBulkImportModal({
   const [isDragging, setIsDragging] = React.useState(false);
 
   // Analysis & Edit state
-  const [parseResult, setParseResult] = React.useState<SmartParseResult | null>(null);
   const [editableQuestions, setEditableQuestions] = React.useState<SmartParseQuestion[]>([]);
   const [editableAnswers, setEditableAnswers] = React.useState<Record<string, string>>({});
   const [editablePassages, setEditablePassages] = React.useState<SmartParsePart[]>([]);
@@ -566,26 +687,44 @@ export function SmartBulkImportModal({
   const [audioFile, setAudioFile] = React.useState<File | null>(null);
   const [localAudioUrl, setLocalAudioUrl] = React.useState<string | null>(null);
   const [audioDurationSec, setAudioDurationSec] = React.useState<number | undefined>(undefined);
+  const [previewingPart, setPreviewingPart] = React.useState<{ partNumber: number; endSec: number | null } | null>(null);
   const audioPlayerRef = React.useRef<HTMLAudioElement | null>(null);
   const audioInputRef = React.useRef<HTMLInputElement | null>(null);
 
-  const partCount = examType === "multilevel" ? 6 : 4;
-  const [timestampRows, setTimestampRows] = React.useState<
-    Array<{
-      partNumber: number;
-      groupId?: string;
-      label: string;
-      startMmSs: string;
-      endMmSs: string;
-    }>
-  >(() =>
-    Array.from({ length: partCount }, (_, idx) => ({
-      partNumber: idx + 1,
-      groupId: listeningGroups[idx]?.id,
-      label: listeningGroups[idx]?.title || `Part ${idx + 1}`,
-      startMmSs: formatSecondsToMmSs(idx * 420),
-      endMmSs: formatSecondsToMmSs((idx + 1) * 420),
-    })),
+  const partMeta = React.useMemo(
+    () => deriveListeningPartMeta(listeningGroups, examType),
+    [listeningGroups, examType],
+  );
+
+  const buildRowsFromMeta = React.useCallback(
+    (serverRows?: AudioTimestampItem[] | null): TimestampRowDraft[] =>
+      partMeta.map((meta, idx) => {
+        const found = serverRows?.find((r) => r.partNumber === meta.partNumber);
+        const start =
+          found?.startSec ??
+          found?.audioStartSeconds ??
+          meta.startSec ??
+          idx * 420;
+        const end =
+          found?.endSec ??
+          found?.audioEndSeconds ??
+          meta.endSec ??
+          (idx + 1) * 420;
+        return {
+          partNumber: meta.partNumber,
+          groupId: found?.groupId ?? meta.groupId,
+          label: found?.label || meta.defaultLabel,
+          questionRange: meta.questionRange,
+          questionCount: meta.questionCount,
+          startMmSs: formatSecondsToMmSs(start),
+          endMmSs: end != null ? formatSecondsToMmSs(end) : "",
+        };
+      }),
+    [partMeta],
+  );
+
+  const [timestampRows, setTimestampRows] = React.useState<TimestampRowDraft[]>(() =>
+    buildRowsFromMeta(),
   );
 
   const smartParseMut = useSmartParseQuestions();
@@ -601,32 +740,20 @@ export function SmartBulkImportModal({
       setSkill(defaultSkill || "reading");
       setTargetScope(groupId ? "group" : "exam");
       setCurrentStep(1);
+      setPreviewingPart(null);
+      setTimestampRows(buildRowsFromMeta(timestampsQ.data?.timestamps));
     }
-  }, [open, defaultTab, defaultSkill, groupId]);
+  }, [open, defaultTab, defaultSkill, groupId, buildRowsFromMeta, timestampsQ.data?.timestamps]);
 
   React.useEffect(() => {
-    if (!timestampsQ.data?.timestamps?.length) return;
-    const serverRows = timestampsQ.data.timestamps;
-    setTimestampRows(
-      Array.from({ length: partCount }, (_, idx) => {
-        const partNo = idx + 1;
-        const found = serverRows.find((r) => r.partNumber === partNo);
-        return {
-          partNumber: partNo,
-          groupId: found?.groupId ?? listeningGroups[idx]?.id,
-          label: found?.label || listeningGroups[idx]?.title || `Part ${partNo}`,
-          startMmSs: formatSecondsToMmSs(found?.startSec ?? idx * 420),
-          endMmSs:
-            found?.endSec != null
-              ? formatSecondsToMmSs(found.endSec)
-              : formatSecondsToMmSs((idx + 1) * 420),
-        };
-      }),
-    );
+    if (!timestampsQ.data) return;
+    if (timestampsQ.data.timestamps?.length) {
+      setTimestampRows(buildRowsFromMeta(timestampsQ.data.timestamps));
+    }
     if (timestampsQ.data.durationSec) {
       setAudioDurationSec(timestampsQ.data.durationSec);
     }
-  }, [timestampsQ.data, partCount, listeningGroups]);
+  }, [timestampsQ.data, buildRowsFromMeta]);
 
   React.useEffect(
     () => () => {
@@ -635,10 +762,36 @@ export function SmartBulkImportModal({
     [localAudioUrl],
   );
 
+  const timestampIssues = React.useMemo(
+    () => validateTimestampDrafts(timestampRows, audioDurationSec),
+    [timestampRows, audioDurationSec],
+  );
+
+  const formatTimestampIssue = React.useCallback(
+    (issue: TimestampValidationIssue): string => {
+      switch (issue.code) {
+        case "invalid_format":
+          return t("errInvalidTimeFormat", { part: issue.partNumber });
+        case "start_after_end":
+          return t("errStartAfterEnd", { part: issue.partNumber });
+        case "exceeds_duration":
+          return t("errExceedsDuration", {
+            part: issue.partNumber,
+            duration: formatSecondsToMmSs(audioDurationSec ?? 0),
+          });
+        case "overlap":
+          return t("errOverlap", { prev: issue.prevPart ?? issue.partNumber - 1, curr: issue.partNumber });
+        case "order":
+          return t("errOrder", { prev: issue.prevPart ?? issue.partNumber - 1, curr: issue.partNumber });
+      }
+    },
+    [audioDurationSec, t],
+  );
+
   // Trigger analysis from uploaded file or pasted text
   async function handleAnalyze() {
     if (!uploadedFile && !rawText.trim()) {
-      toast.error("Iltimos, avval fayl yuklang yoki matn kiriting");
+      toast.error(t("toastNeedInput"));
       return;
     }
 
@@ -660,10 +813,9 @@ export function SmartBulkImportModal({
 
       if (res.skill && res.skill !== skill) {
         setSkill(res.skill);
-        toast.info(`Fayl mazmuni bo'yicha ${res.skill.toUpperCase()} bo'limi aniqlandi`);
+        toast.info(t("toastSkillDetected", { skill: res.skill.toUpperCase() }));
       }
 
-      setParseResult(res);
       setEditableQuestions(res.questions ?? []);
       setEditableAnswers(res.answers ?? {});
       setEditableInstructions(res.instructions ?? "");
@@ -688,23 +840,21 @@ export function SmartBulkImportModal({
       const reviewCount = res.summary?.needsReviewCount ?? (res.needsReview?.length || 0);
 
       if (reviewCount > 0) {
-        toast.warning(
-          `${qCount} ta savol ajratildi. ${reviewCount} ta savolda diqqat talab etiladi (Needs Review).`,
-        );
+        toast.warning(t("toastParsedWithReview", { count: qCount, review: reviewCount }));
       } else {
-        toast.success(`${qCount} ta savol va matnlar muvaffaqiyatli ajratildi!`);
+        toast.success(t("toastParsedSuccess", { count: qCount }));
       }
 
       setCurrentStep(2);
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Faylni tahlil qilishda xatolik yuz berdi");
+      toast.error(e instanceof ApiError ? e.message : t("toastParseError"));
     }
   }
 
   // Commit and save import
   async function handleCommitSmartImport() {
     if (editableQuestions.length === 0) {
-      toast.error("Saqlash uchun kamida 1 ta savol bo'lishi kerak");
+      toast.error(t("toastNeedOneQuestion"));
       return;
     }
 
@@ -733,7 +883,7 @@ export function SmartBulkImportModal({
           instructions: editableInstructions || undefined,
           replaceExisting,
         });
-        toast.success(`${res.added ?? preparedQuestions.length} ta savol guruhga muvaffaqiyatli saqlandi!`);
+        toast.success(t("toastSavedGroup", { count: res.added ?? preparedQuestions.length }));
         onImported?.(res.questions as ImportedServerQuestion[] | undefined);
       } else {
         const res = await examBulkMut.mutateAsync({
@@ -746,12 +896,12 @@ export function SmartBulkImportModal({
           instructions: editableInstructions || undefined,
           replaceExisting,
         });
-        toast.success(`${res.added ?? preparedQuestions.length} ta savol imtihonga to'liq saqlandi!`);
+        toast.success(t("toastSavedExam", { count: res.added ?? preparedQuestions.length }));
         onImported?.(res.questions as ImportedServerQuestion[] | undefined);
       }
       onOpenChange(false);
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Bazaga saqlashda xatolik yuz berdi");
+      toast.error(e instanceof ApiError ? e.message : t("toastSaveError"));
     }
   }
 
@@ -771,9 +921,9 @@ export function SmartBulkImportModal({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      toast.success("Excel (.xlsx) shablon yuklab olindi");
+      toast.success(t("toastTemplateDownloaded"));
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Shablonni yuklab olishda xatolik");
+      toast.error(e instanceof ApiError ? e.message : t("toastTemplateError"));
     } finally {
       setDownloadingTemplate(false);
     }
@@ -781,7 +931,7 @@ export function SmartBulkImportModal({
 
   async function handleUploadExcel() {
     if (!excelFile) {
-      toast.error("Avval .xlsx yoki .csv faylni tanlang");
+      toast.error(t("toastSelectExcel"));
       return;
     }
     const form = new FormData();
@@ -794,24 +944,35 @@ export function SmartBulkImportModal({
 
     try {
       const res = await excelImportMut.mutateAsync(form);
-      toast.success(`${res.added ?? 0} ta savol Excel jadvalidan muvaffaqiyatli yuklandi!`);
+      toast.success(t("toastExcelImported", { count: res.added ?? 0 }));
       onImported?.(res.questions as ImportedServerQuestion[] | undefined);
       setExcelFile(null);
       onOpenChange(false);
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Excel faylni yuklashda xatolik");
+      toast.error(e instanceof ApiError ? e.message : t("toastExcelError"));
     }
   }
 
   // Audio timestamps handlers
   async function handleSaveTimestamps() {
-    const timestamps: AudioTimestampItem[] = timestampRows.map((row) => ({
-      partNumber: row.partNumber,
-      groupId: row.groupId,
-      label: row.label,
-      startSec: parseMmSsToSeconds(row.startMmSs),
-      endSec: row.endMmSs.trim() ? parseMmSsToSeconds(row.endMmSs) : undefined,
-    }));
+    if (timestampIssues.length > 0) {
+      toast.error(formatTimestampIssue(timestampIssues[0]));
+      return;
+    }
+
+    const timestamps: AudioTimestampItem[] = timestampRows.map((row) => {
+      const startSec = parseMmSsStrict(row.startMmSs) ?? 0;
+      const endSec = row.endMmSs.trim() ? (parseMmSsStrict(row.endMmSs) ?? undefined) : undefined;
+      return {
+        partNumber: row.partNumber,
+        groupId: row.groupId,
+        label: row.label.trim() || t("partBadge", { number: row.partNumber }),
+        startSec,
+        endSec,
+        audioStartSeconds: startSec,
+        audioEndSeconds: endSec ?? null,
+      };
+    });
 
     try {
       if (audioFile) {
@@ -829,10 +990,11 @@ export function SmartBulkImportModal({
           timestamps,
         });
       }
-      toast.success("Yagona audio va Part vaqt belgilari (timestamps) saqlandi!");
+      toast.success(t("toastTimestampsSaved"));
+      onImported?.();
       onOpenChange(false);
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Timestamps saqlashda xatolik yuz berdi");
+      toast.error(e instanceof ApiError ? e.message : t("toastTimestampsError"));
     }
   }
 
@@ -868,32 +1030,35 @@ export function SmartBulkImportModal({
     isCompleteIeltsSpeaking;
 
   const filteredQuestions = filterNeedsReviewOnly ? needsReviewList : editableQuestions;
+  const itemUnitLabel = skill === "writing" ? t("unitTask") : t("unitQuestion");
+  const sectionUnitLabel =
+    skill === "listening" ? "Section" : skill === "writing" ? "Task" : skill === "speaking" ? "Part" : "Passage";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl p-0 overflow-hidden border-border bg-surface shadow-2xl">
-        {/* Header with Badges */}
-        <DialogHeader className="border-b border-border bg-bg-subtle/80 px-6 pt-5 pb-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+      <DialogContent className="flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-5xl flex-col overflow-hidden border-border bg-surface p-0 shadow-2xl">
+        {/* Sticky Header */}
+        <DialogHeader className="shrink-0 border-b border-border bg-bg-subtle/80 px-6 pt-5 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
+            <div className="flex flex-wrap items-center gap-2">
               <Badge variant="brand" className="gap-1 font-semibold">
                 <Sparkles className="size-3.5" />
-                Smart Import v2.0
+                {t("badgeTitle")}
               </Badge>
               <Badge variant="info">
-                {examType === "multilevel" ? "Multi-Level (0–75)" : "IELTS Academic / General"}
+                {examType === "multilevel" ? t("examMultilevel") : t("examIelts")}
               </Badge>
               {groupLabel && <Badge variant="neutral">{groupLabel}</Badge>}
             </div>
             {activeTab === "smart-text" && (
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-fg-muted">Bosqich:</span>
+                <span className="text-xs font-semibold text-fg-muted">{t("stepLabel")}</span>
                 <div className="flex items-center gap-1">
                   {[
-                    { step: 1, label: "Yuklash" },
-                    { step: 2, label: "Tahlil" },
-                    { step: 3, label: "Xaritalash" },
-                    { step: 4, label: "Tasdiqlash" },
+                    { step: 1, label: t("step1") },
+                    { step: 2, label: t("step2") },
+                    { step: 3, label: t("step3") },
+                    { step: 4, label: t("step4") },
                   ].map((s, idx) => (
                     <React.Fragment key={s.step}>
                       {idx > 0 && <div className="h-0.5 w-3 bg-border" />}
@@ -917,11 +1082,10 @@ export function SmartBulkImportModal({
           </div>
 
           <DialogTitle className="mt-1.5 text-lg font-bold text-fg">
-            Savollarni Ommaviy Kiritish (Smart Import 3.0 / Excel / Audio)
+            {t("modalTitle")}
           </DialogTitle>
           <DialogDescription className="text-xs text-fg-muted">
-            HTML, PDF, DOCX, TXT yoki Excel fayldan barcha savollar va reading matnlarini avtomatik
-            ajratish va xavfsiz import qilish.
+            {t("modalDescription")}
           </DialogDescription>
 
           {/* Top navigation tabs */}
@@ -936,7 +1100,7 @@ export function SmartBulkImportModal({
               }`}
             >
               <Wand2 className="size-3.5" />
-              <span>1. Smart Import V2 (HTML, PDF, DOCX, TXT)</span>
+              <span>{t("tabSmartText")}</span>
             </button>
             <button
               type="button"
@@ -948,7 +1112,7 @@ export function SmartBulkImportModal({
               }`}
             >
               <FileSpreadsheet className="size-3.5" />
-              <span>2. Excel / CSV (.xlsx)</span>
+              <span>{t("tabExcel")}</span>
             </button>
             <button
               type="button"
@@ -960,40 +1124,41 @@ export function SmartBulkImportModal({
               }`}
             >
               <Headphones className="size-3.5" />
-              <span>3. Yagona Audio & Timestamps</span>
+              <span>{t("tabAudioTimestamps")}</span>
             </button>
           </div>
         </DialogHeader>
 
-        <DialogBody className="max-h-[74vh] overflow-y-auto px-6 py-4 space-y-4">
+        {/* Scrollable Body */}
+        <DialogBody className="min-h-0 flex-1 overflow-y-auto px-6 py-4 space-y-4">
           {/* Scope & Skill Controls */}
           {activeTab !== "audio-timestamps" && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-bg-subtle/60 p-3">
               <div className="flex flex-wrap items-center gap-3">
                 <label className="flex items-center gap-2 text-xs font-medium text-fg">
-                  <span>Bo&apos;lim (Skill):</span>
+                  <span>{t("skillLabel")}</span>
                   <select
                     value={skill}
                     onChange={(e) => setSkill(e.target.value as MockSkill)}
                     className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-fg"
                   >
-                    <option value="listening">🎧 Listening (Tinglash - 4 Sections)</option>
-                    <option value="reading">📖 Reading (O&apos;qish - 3 Passages)</option>
-                    <option value="writing">✍️ Writing (Yozish - Task 1 &amp; 2)</option>
-                    <option value="speaking">🎙️ Speaking (Gapirish - Parts 1, 2, 3)</option>
+                    <option value="listening">{t("skillListeningOption")}</option>
+                    <option value="reading">{t("skillReadingOption")}</option>
+                    <option value="writing">{t("skillWritingOption")}</option>
+                    <option value="speaking">{t("skillSpeakingOption")}</option>
                   </select>
                 </label>
 
                 {groupId && (
                   <label className="flex items-center gap-2 text-xs font-medium text-fg">
-                    <span>Qayerga:</span>
+                    <span>{t("targetScopeLabel")}</span>
                     <select
                       value={targetScope}
                       onChange={(e) => setTargetScope(e.target.value as "exam" | "group")}
                       className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-fg"
                     >
-                      <option value="group">Faqat joriy qismga ({groupLabel || "Group"})</option>
-                      <option value="exam">Butun {skill} bo&apos;limiga (Passage/Partlarga bo&apos;lib)</option>
+                      <option value="group">{t("targetGroupOnly", { label: groupLabel || "Group" })}</option>
+                      <option value="exam">{t("targetWholeSection", { skill })}</option>
                     </select>
                   </label>
                 )}
@@ -1006,27 +1171,30 @@ export function SmartBulkImportModal({
                   onChange={(e) => setReplaceExisting(e.target.checked)}
                   className="size-4 rounded border-border accent-brand"
                 />
-                <span>Mavjud savollarni almashtirish (Replace existing)</span>
+                <span>{t("replaceExisting")}</span>
               </label>
             </div>
           )}
 
-          {/* TAB 1: SMART IMPORT V2 (3-STEP WIZARD) */}
+          {/* TAB 1: SMART IMPORT V2 */}
           {activeTab === "smart-text" && (
             <div className="space-y-4">
               {/* STEP 1: UPLOAD */}
               {currentStep === 1 && (
                 <div className="space-y-4">
-                  {/* Skill Selector 4 Cards */}
                   <div className="space-y-1.5">
                     <label className="text-xs font-bold uppercase tracking-wider text-fg-muted">
-                      1. Bo&apos;limni tanlang (IELTS Skill):
+                      {t("selectSkillStep")}
                     </label>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {(["listening", "reading", "writing", "speaking"] as MockSkill[]).map((sk) => {
                         const cfg = SKILL_CONFIG[sk];
                         const Icon = cfg.icon;
                         const isSelected = skill === sk;
+                        const hintText =
+                          sk === "listening" && examType === "multilevel"
+                            ? t("skillHintListeningMultilevel")
+                            : t(cfg.hintKey as Parameters<typeof t>[0]);
                         return (
                           <button
                             key={sk}
@@ -1045,7 +1213,7 @@ export function SmartBulkImportModal({
                           >
                             <Icon className="size-5 mb-1.5" />
                             <span className="text-xs font-bold text-fg">{cfg.label}</span>
-                            <span className="text-[10px] text-fg-muted mt-0.5">{cfg.shortHint}</span>
+                            <span className="text-[10px] text-fg-muted mt-0.5">{hintText}</span>
                           </button>
                         );
                       })}
@@ -1068,7 +1236,7 @@ export function SmartBulkImportModal({
                       const file = e.dataTransfer.files?.[0];
                       if (file) {
                         setUploadedFile(file);
-                        toast.info(`Fayl tanlandi: ${file.name}`);
+                        toast.info(t("toastFileSelected", { name: file.name }));
                       }
                     }}
                     className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-all ${
@@ -1082,13 +1250,8 @@ export function SmartBulkImportModal({
                     <div className="flex size-14 items-center justify-center rounded-full bg-brand/10 text-brand">
                       <Upload className="size-7" />
                     </div>
-                    <h3 className="mt-3 text-sm font-bold text-fg">
-                      Faylni shu yerga tashlang yoki tanlang
-                    </h3>
-                    <p className="mt-1 text-xs text-fg-muted max-w-md">
-                      Qo&apos;llab-quvvatlanadi: <strong>HTML</strong>, <strong>PDF</strong>,{" "}
-                      <strong>DOCX</strong>, <strong>TXT</strong> va <strong>Excel (.xlsx)</strong>
-                    </p>
+                    <h3 className="mt-3 text-sm font-bold text-fg">{t("dropTitle")}</h3>
+                    <p className="mt-1 text-xs text-fg-muted max-w-md">{t("dropHint")}</p>
 
                     <input
                       ref={fileInputRef}
@@ -1099,7 +1262,7 @@ export function SmartBulkImportModal({
                         const file = e.target.files?.[0];
                         if (file) {
                           setUploadedFile(file);
-                          toast.info(`Fayl tanlandi: ${file.name}`);
+                          toast.info(t("toastFileSelected", { name: file.name }));
                         }
                       }}
                     />
@@ -1112,7 +1275,7 @@ export function SmartBulkImportModal({
                         onClick={() => fileInputRef.current?.click()}
                       >
                         <Upload className="size-4 mr-1.5" />
-                        {uploadedFile ? "Boshqa fayl tanlash" : "Fayl tanlash"}
+                        {uploadedFile ? t("chooseAnotherFile") : t("chooseFile")}
                       </Button>
                       <Button
                         type="button"
@@ -1121,7 +1284,7 @@ export function SmartBulkImportModal({
                         onClick={() => setShowPasteArea(!showPasteArea)}
                       >
                         <FileText className="size-4 mr-1.5" />
-                        {showPasteArea ? "Matn oynasini yopish" : "Matn nusxalash (Paste)"}
+                        {showPasteArea ? t("hidePasteArea") : t("pasteText")}
                       </Button>
                     </div>
 
@@ -1139,7 +1302,7 @@ export function SmartBulkImportModal({
                             setUploadedFile(null);
                           }}
                           className="ml-2 text-fg-muted hover:text-danger text-xs font-bold"
-                          title="Faylni olib tashlash"
+                          title={t("removeFile")}
                         >
                           ✕
                         </button>
@@ -1155,7 +1318,7 @@ export function SmartBulkImportModal({
                           htmlFor="smart-raw-text"
                           className="text-xs font-bold uppercase tracking-wider text-fg-muted"
                         >
-                          Matn nusxasi (Passage + 1..40 Savollar + Answers)
+                          {t("pasteLabel")}
                         </label>
                         <div className="flex items-center gap-2">
                           <Button
@@ -1169,7 +1332,7 @@ export function SmartBulkImportModal({
                             className="h-7 text-xs"
                           >
                             <Sparkles className="size-3.5 mr-1 text-brand" />
-                            Namuna {SKILL_CONFIG[skill]?.label || "IELTS"} test
+                            {t("loadSample", { skill: SKILL_CONFIG[skill]?.label || "IELTS" })}
                           </Button>
                           {rawText && (
                             <Button
@@ -1179,7 +1342,7 @@ export function SmartBulkImportModal({
                               onClick={() => setRawText("")}
                               className="h-7 text-xs text-fg-muted"
                             >
-                              Tozalash
+                              {t("clearText")}
                             </Button>
                           )}
                         </div>
@@ -1199,7 +1362,7 @@ export function SmartBulkImportModal({
                               ? "PART 1\n1. Where do you live?\n\nPART 2\nDescribe a memorable journey...\nYou should say:\n- where you went\n\nPART 3\nDiscussion..."
                               : skill === "listening"
                                 ? "SECTION 1 Questions 1-10\n1. Customer name: ___\n\nAnswers:\n1: Smith"
-                                : "READING PASSAGE 1\nMatn sarlavhasi...\n\n1. Savol matni...\n\nAnswers:\n1: TRUE"
+                                : "READING PASSAGE 1\nPassage title...\n\n1. Question text...\n\nAnswers:\n1: TRUE"
                         }
                         className="min-h-48 font-mono text-xs leading-relaxed"
                       />
@@ -1210,14 +1373,14 @@ export function SmartBulkImportModal({
                   <div className="rounded-xl border border-border bg-bg-subtle/40 p-3 text-xs text-fg-muted space-y-1">
                     <p className="flex items-center gap-1.5 font-semibold text-fg">
                       <Sparkles className="size-3.5 text-brand" />
-                      Smart Import V2 imkoniyatlari:
+                      {t("capabilitiesTitle")}
                     </p>
                     <ul className="list-disc list-inside space-y-0.5 pl-1 text-[11px]">
-                      <li>IELTS 3 ta Passage va 40 ta savolni to&apos;liq ajratadi va saqlaydi</li>
-                      <li>TFNG, YNNG, Matching Headings, Features va Multi-select turlarini aniq ajratadi</li>
-                      <li>Q38–40 &ldquo;Choose THREE&rdquo; guruhini 3 ta mustaqil ball keltiruvchi savol sifatida saqlaydi</li>
-                      <li>Noma&apos;lum yoki tushunarsiz savollarni <strong>NEEDS REVIEW</strong> sifatida belgilaydi</li>
-                      <li>Xavfsiz: HTML ichidagi JavaScript kodlari aslo bajarilmaydi</li>
+                      <li>{t("cap1")}</li>
+                      <li>{t("cap2")}</li>
+                      <li>{t("cap3")}</li>
+                      <li>{t("cap4")}</li>
+                      <li>{t("cap5")}</li>
                     </ul>
                   </div>
                 </div>
@@ -1226,41 +1389,48 @@ export function SmartBulkImportModal({
               {/* STEP 2: PARSE & FAST PREVIEW */}
               {currentStep === 2 && (
                 <div className="space-y-4">
-                  {/* Status & Summary header */}
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-bg-subtle/50 p-4">
                     <div>
-                      <h4 className="text-sm font-bold text-fg flex items-center gap-2">
+                      <h4 className="text-sm font-bold text-fg flex flex-wrap items-center gap-2">
                         <CheckCircle2 className="size-4 text-success" />
-                        Tahlil Natijasi: {totalQuestions} ta {skill === "writing" ? "topshiriq" : "savol"} muvaffaqiyatli ajratildi
+                        {t("analysisResult", { count: totalQuestions, unit: itemUnitLabel })}
                         {isCompleteIeltsReading && (
                           <Badge variant="success" className="ml-1 text-[11px]">
-                            To&apos;liq 40/40 IELTS Reading
+                            {t("badgeFullReading")}
                           </Badge>
                         )}
                         {isCompleteIeltsListening && (
                           <Badge variant="success" className="ml-1 text-[11px]">
-                            To&apos;liq 40/40 IELTS Listening
+                            {t("badgeFullListening")}
                           </Badge>
                         )}
                         {isCompleteIeltsWriting && (
                           <Badge variant="success" className="ml-1 text-[11px]">
-                            To&apos;liq IELTS Writing (Task 1 &amp; 2)
+                            {t("badgeFullWriting")}
                           </Badge>
                         )}
                         {isCompleteIeltsSpeaking && (
                           <Badge variant="success" className="ml-1 text-[11px]">
-                            To&apos;liq IELTS Speaking (Parts 1, 2, 3)
+                            {t("badgeFullSpeaking")}
                           </Badge>
                         )}
                       </h4>
                       <p className="text-xs text-fg-muted mt-0.5">
                         {skill === "writing"
-                          ? "IELTS Writing: Task 1 va Task 2 insho matnlari ajratildi."
+                          ? t("summaryWriting")
                           : skill === "speaking"
-                            ? "IELTS Speaking: Part 1, Part 2 (Cue Card) va Part 3 savollari ajratildi."
+                            ? t("summarySpeaking")
                             : editablePassages.length > 0
-                              ? `${editablePassages.length} ta ${skill === "listening" ? "Section" : "Passage"} aniqlandi. ${questionsWithAnswers} / ${totalQuestions} savol javob kalitiga ega.`
-                              : `Yagona matn. ${questionsWithAnswers} / ${totalQuestions} savol javob kalitiga ega.`}
+                              ? t("summaryParts", {
+                                  parts: editablePassages.length,
+                                  unit: sectionUnitLabel,
+                                  withAnswers: questionsWithAnswers,
+                                  total: totalQuestions,
+                                })
+                              : t("summarySingle", {
+                                  withAnswers: questionsWithAnswers,
+                                  total: totalQuestions,
+                                })}
                       </p>
                     </div>
 
@@ -1273,7 +1443,7 @@ export function SmartBulkImportModal({
                         className="text-xs h-8"
                       >
                         <RotateCcw className="size-3.5 mr-1" />
-                        Boshqa fayl
+                        {t("anotherFile")}
                       </Button>
                       <Button
                         type="button"
@@ -1281,7 +1451,7 @@ export function SmartBulkImportModal({
                         onClick={() => setCurrentStep(3)}
                         className="text-xs h-8"
                       >
-                        Xaritalashga o&apos;tish
+                        {t("goToMapping")}
                         <ArrowRight className="size-3.5 ml-1" />
                       </Button>
                     </div>
@@ -1290,7 +1460,7 @@ export function SmartBulkImportModal({
                   {/* 4 Quick Stat Cards */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="rounded-xl border border-border bg-surface p-3.5 space-y-1">
-                      <span className="text-[11px] font-medium text-fg-muted">Ko&apos;nikma (Skill)</span>
+                      <span className="text-[11px] font-medium text-fg-muted">{t("statSkill")}</span>
                       <p className="text-base font-bold text-fg capitalize flex items-center gap-1.5">
                         {skill === "listening" && <Headphones className="size-4 text-brand" />}
                         {skill === "reading" && <BookOpen className="size-4 text-brand" />}
@@ -1299,22 +1469,22 @@ export function SmartBulkImportModal({
                         {skill}
                       </p>
                       <span className="text-[10px] text-fg-muted">
-                        {examType === "multilevel" ? "CEFR Multi-Level" : "IELTS Standard"}
+                        {examType === "multilevel" ? t("statExamMultilevel") : t("statExamIelts")}
                       </span>
                     </div>
 
                     <div className="rounded-xl border border-border bg-surface p-3.5 space-y-1">
                       <span className="text-[11px] font-medium text-fg-muted">
-                        {skill === "writing" ? "Topshiriqlar" : "Jami Savollar"}
+                        {skill === "writing" ? t("statTasks") : t("statTotalQuestions")}
                       </span>
                       <p className="text-base font-bold text-fg">
-                        {totalQuestions} {skill === "writing" ? "ta Task" : "ta"}
+                        {t("statItemsCount", { count: totalQuestions, unit: itemUnitLabel })}
                       </p>
                       <span className="text-[10px] text-brand">
                         {skill === "reading" || skill === "listening"
                           ? totalQuestions === 40
-                            ? "Standart 40 ta savol"
-                            : `${totalQuestions}/40 savol`
+                            ? t("statStandard40")
+                            : t("statCountOf40", { count: totalQuestions })
                           : skill === "writing"
                             ? "Task 1 & Task 2"
                             : "Parts 1, 2, 3"}
@@ -1323,29 +1493,35 @@ export function SmartBulkImportModal({
 
                     <div className="rounded-xl border border-border bg-surface p-3.5 space-y-1">
                       <span className="text-[11px] font-medium text-fg-muted">
-                        {skill === "writing" || skill === "speaking" ? "Baholash" : "Javob Kalitlari"}
+                        {skill === "writing" || skill === "speaking" ? t("statGrading") : t("statAnswerKeys")}
                       </span>
                       <p className="text-base font-bold text-fg">
                         {skill === "writing" || skill === "speaking"
-                          ? "O'qituvchi / AI"
+                          ? t("statTeacherAi")
                           : `${questionsWithAnswers} / ${totalQuestions}`}
                       </p>
                       <span className={`text-[10px] ${needsReviewList.length > 0 ? "text-warning font-semibold" : "text-success"}`}>
                         {needsReviewList.length > 0
-                          ? `${needsReviewList.length} ta kalit kiritilishi kerak`
-                          : "Barcha kalitlar mavjud"}
+                          ? t("statKeysNeeded", { count: needsReviewList.length })
+                          : t("statAllKeysReady")}
                       </span>
                     </div>
 
                     <div className="rounded-xl border border-border bg-surface p-3.5 space-y-1">
                       <span className="text-[11px] font-medium text-fg-muted">
-                        {skill === "writing" ? "Hajm" : skill === "speaking" ? "Qismlar" : skill === "listening" ? "Bo'limlar" : "Matnlar"}
+                        {skill === "writing"
+                          ? t("statVolume")
+                          : skill === "speaking"
+                            ? t("statParts")
+                            : skill === "listening"
+                              ? t("statSections")
+                              : t("statPassages")}
                       </span>
                       <p className="text-base font-bold text-fg">
-                        {editablePassages.length || 1} ta {skill === "listening" ? "Section" : skill === "writing" ? "Task" : skill === "speaking" ? "Part" : "Passage"}
+                        {t("statItemsCount", { count: editablePassages.length || 1, unit: sectionUnitLabel })}
                       </p>
                       <span className="text-[10px] text-fg-muted">
-                        {editablePassages.map((p) => `${skill === "listening" ? "S" : "P"}${p.partNumber}`).join(", ") || "Matn 1"}
+                        {editablePassages.map((p) => `${skill === "listening" ? "S" : "P"}${p.partNumber}`).join(", ") || "P1"}
                       </span>
                     </div>
                   </div>
@@ -1356,12 +1532,13 @@ export function SmartBulkImportModal({
                       <AlertTriangle className="size-5 text-warning shrink-0 mt-0.5" />
                       <div className="flex-1 text-xs">
                         <span className="font-bold text-warning">
-                          {needsReviewList.length} ta savolda javob kaliti topilmadi (Needs Review):
+                          {t("needsReviewBannerTitle", { count: needsReviewList.length })}
                         </span>
                         <p className="text-fg-muted text-[11px] mt-0.5">
-                          Savollar: {needsReviewList.map((q) => `Q${q.number}`).slice(0, 15).join(", ")}
-                          {needsReviewList.length > 15 ? ` va yana ${needsReviewList.length - 15} ta...` : ""}.
-                          Keyingi 3-bosqichda (Xaritalash) ularga to&apos;g&apos;ri javoblarni qo&apos;lda kiritishingiz yoki o&apos;zgartirishingiz mumkin.
+                          {t("needsReviewBannerBody", {
+                            list: needsReviewList.map((q) => `Q${q.number}`).slice(0, 15).join(", "),
+                            more: needsReviewList.length > 15 ? t("needsReviewMore", { count: needsReviewList.length - 15 }) : "",
+                          })}
                         </p>
                       </div>
                     </div>
@@ -1369,13 +1546,13 @@ export function SmartBulkImportModal({
 
                   {/* Question Types Distribution Chips */}
                   <div className="rounded-xl border border-border bg-surface p-4 space-y-2">
-                    <span className="text-xs font-bold text-fg">Aniqlangan Savol Turlari:</span>
+                    <span className="text-xs font-bold text-fg">{t("detectedTypesTitle")}</span>
                     <div className="flex flex-wrap gap-2 pt-1">
                       {Object.entries(
                         editableQuestions.reduce<Record<string, number>>((acc, q) => {
                           acc[q.type] = (acc[q.type] || 0) + 1;
                           return acc;
-                        }, {})
+                        }, {}),
                       ).map(([qType, count]) => (
                         <div
                           key={qType}
@@ -1385,7 +1562,7 @@ export function SmartBulkImportModal({
                             {QUESTION_TYPE_BADGE[qType]?.label || qType}
                           </span>
                           <Badge variant="brand" className="text-[10px] px-1.5 py-0 h-4">
-                            {count} ta
+                            {count}
                           </Badge>
                         </div>
                       ))}
@@ -1396,7 +1573,16 @@ export function SmartBulkImportModal({
                   {editablePassages.length > 0 && (
                     <div className="rounded-xl border border-border bg-surface p-4 space-y-2">
                       <span className="text-xs font-bold text-fg">
-                        Aniqlangan {skill === "listening" ? "Listening Bo'limlari" : skill === "writing" ? "Writing Topshiriqlari" : skill === "speaking" ? "Speaking Qismlari" : "Reading Matnlari"}:
+                        {t("detectedUnitsTitle", {
+                          unit:
+                            skill === "listening"
+                              ? t("detectedListeningUnits")
+                              : skill === "writing"
+                                ? t("detectedWritingUnits")
+                                : skill === "speaking"
+                                  ? t("detectedSpeakingUnits")
+                                  : t("detectedReadingUnits"),
+                        })}
                       </span>
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1">
                         {editablePassages.map((p) => (
@@ -1406,14 +1592,14 @@ export function SmartBulkImportModal({
                           >
                             <div className="flex items-center justify-between">
                               <span className="font-bold text-brand">
-                                {p.title || `${skill === "listening" ? "Section" : skill === "writing" ? "Task" : skill === "speaking" ? "Part" : "Passage"} ${p.partNumber}`}
+                                {p.title || `${sectionUnitLabel} ${p.partNumber}`}
                               </span>
                               <Badge variant="neutral" className="text-[10px]">
-                                {(p.passageText || "").length} belgi
+                                {t("charsCount", { count: (p.passageText || "").length })}
                               </Badge>
                             </div>
                             <p className="text-[11px] text-fg-muted line-clamp-3">
-                              {p.passageText || p.instructions || "Matn kiritilmagan"}
+                              {p.passageText || p.instructions || t("noTextYet")}
                             </p>
                           </div>
                         ))}
@@ -1426,41 +1612,48 @@ export function SmartBulkImportModal({
               {/* STEP 3: VALIDATE & MAP */}
               {currentStep === 3 && (
                 <div className="space-y-4">
-                  {/* Status & Summary header */}
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-bg-subtle/50 p-4">
                     <div>
-                      <h4 className="text-sm font-bold text-fg flex items-center gap-2">
+                      <h4 className="text-sm font-bold text-fg flex flex-wrap items-center gap-2">
                         <CheckCircle2 className="size-4 text-success" />
-                        Tahlil Natijasi: {totalQuestions} ta {skill === "writing" ? "topshiriq" : "savol"} ajratildi
+                        {t("analysisResult", { count: totalQuestions, unit: itemUnitLabel })}
                         {isCompleteIeltsReading && (
                           <Badge variant="success" className="ml-1 text-[11px]">
-                            To&apos;liq 40/40 IELTS Reading
+                            {t("badgeFullReading")}
                           </Badge>
                         )}
                         {isCompleteIeltsListening && (
                           <Badge variant="success" className="ml-1 text-[11px]">
-                            To&apos;liq 40/40 IELTS Listening
+                            {t("badgeFullListening")}
                           </Badge>
                         )}
                         {isCompleteIeltsWriting && (
                           <Badge variant="success" className="ml-1 text-[11px]">
-                            To&apos;liq IELTS Writing (Task 1 &amp; 2)
+                            {t("badgeFullWriting")}
                           </Badge>
                         )}
                         {isCompleteIeltsSpeaking && (
                           <Badge variant="success" className="ml-1 text-[11px]">
-                            To&apos;liq IELTS Speaking (Parts 1, 2, 3)
+                            {t("badgeFullSpeaking")}
                           </Badge>
                         )}
                       </h4>
                       <p className="text-xs text-fg-muted mt-0.5">
                         {skill === "writing"
-                          ? "IELTS Writing: Task 1 va Task 2 insho matnlari ajratildi."
+                          ? t("summaryWriting")
                           : skill === "speaking"
-                            ? "IELTS Speaking: Part 1, Part 2 (Cue Card) va Part 3 savollari ajratildi."
+                            ? t("summarySpeaking")
                             : editablePassages.length > 0
-                              ? `${editablePassages.length} ta ${skill === "listening" ? "Section" : "Passage"} aniqlandi. ${questionsWithAnswers} / ${totalQuestions} savol javob kalitiga ega.`
-                              : `Yagona matn. ${questionsWithAnswers} / ${totalQuestions} savol javob kalitiga ega.`}
+                              ? t("summaryParts", {
+                                  parts: editablePassages.length,
+                                  unit: sectionUnitLabel,
+                                  withAnswers: questionsWithAnswers,
+                                  total: totalQuestions,
+                                })
+                              : t("summarySingle", {
+                                  withAnswers: questionsWithAnswers,
+                                  total: totalQuestions,
+                                })}
                       </p>
                     </div>
 
@@ -1474,7 +1667,7 @@ export function SmartBulkImportModal({
                           className="text-xs h-8"
                         >
                           <AlertTriangle className="size-3.5 mr-1 text-warning" />
-                          Diqqat talab ({needsReviewList.length})
+                          {t("filterNeedsReview", { count: needsReviewList.length })}
                         </Button>
                       )}
                       <Button
@@ -1485,7 +1678,7 @@ export function SmartBulkImportModal({
                         className="text-xs h-8"
                       >
                         <ArrowLeft className="size-3.5 mr-1" />
-                        Prevyu
+                        {t("previewBtn")}
                       </Button>
                       <Button
                         type="button"
@@ -1493,7 +1686,7 @@ export function SmartBulkImportModal({
                         onClick={() => setCurrentStep(4)}
                         className="text-xs h-8"
                       >
-                        Tasdiqlash
+                        {t("confirmBtn")}
                         <ArrowRight className="size-3.5 ml-1" />
                       </Button>
                     </div>
@@ -1505,12 +1698,8 @@ export function SmartBulkImportModal({
                       <div className="rounded-xl border border-warning/30 bg-warning/5 p-3.5 text-xs text-fg flex items-start gap-2.5">
                         <PenTool className="size-4 text-warning shrink-0 mt-0.5" />
                         <div>
-                          <div className="font-bold text-warning">
-                            IELTS Writing (Task 1 va Task 2)
-                          </div>
-                          <p className="text-fg-muted text-[11px] mt-0.5">
-                            Har bir topshiriq o&apos;qituvchi tomonidan maxsus rubrika bo&apos;yicha baholanadi. Tizimda soxta avtomat band ball hisoblanmaydi.
-                          </p>
+                          <div className="font-bold text-warning">{t("writingBannerTitle")}</div>
+                          <p className="text-fg-muted text-[11px] mt-0.5">{t("writingBannerBody")}</p>
                         </div>
                       </div>
 
@@ -1520,17 +1709,17 @@ export function SmartBulkImportModal({
                           <div className="flex items-center gap-2">
                             <Badge variant="brand">Writing Task 1</Badge>
                             <span className="text-xs text-fg-muted font-medium">
-                              (Academic grafik/jadval yoki General Training xat)
+                              {t("writingTask1Hint")}
                             </span>
                           </div>
                           <div className="flex items-center gap-2 text-xs">
-                            <span className="text-fg-muted">Min:</span>
-                            <Badge variant="info">150 so&apos;z</Badge>
-                            <Badge variant="neutral">~20 daqiqa</Badge>
+                            <span className="text-fg-muted">{t("minLabel")}</span>
+                            <Badge variant="info">{t("wordsCount", { count: 150 })}</Badge>
+                            <Badge variant="neutral">{t("approxMinutes", { count: 20 })}</Badge>
                           </div>
                         </div>
 
-                        <Field label="Ko'rsatma (Instructions)">
+                        <Field label={t("instructionsLabel")}>
                           <Input
                             value={editablePassages[0]?.instructions || "You should spend about 20 minutes on this task. Write at least 150 words."}
                             onChange={(e) => {
@@ -1545,10 +1734,10 @@ export function SmartBulkImportModal({
                           />
                         </Field>
 
-                        <Field label="Rasm yoki Grafik URL (Image Key)">
+                        <Field label={t("imageKeyLabel")}>
                           <Input
                             value={editablePassages[0]?.imageKey || ""}
-                            placeholder="https://cdn.bestway.uz/charts/... yoki [Image: chart.png]"
+                            placeholder={t("imageKeyPlaceholder")}
                             onChange={(e) => {
                               const val = e.target.value;
                               setEditablePassages((prev) => {
@@ -1561,7 +1750,7 @@ export function SmartBulkImportModal({
                           />
                         </Field>
 
-                        <Field label="Task 1 Vazifa / Savol Matni (Prompt)">
+                        <Field label={t("task1PromptLabel")}>
                           <Textarea
                             value={editableQuestions.find((q) => q.number === 1)?.prompt || editablePassages[0]?.passageText || ""}
                             onChange={(e) => {
@@ -1584,16 +1773,16 @@ export function SmartBulkImportModal({
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
                           <div className="flex items-center gap-2">
                             <Badge variant="brand">Writing Task 2</Badge>
-                            <span className="text-xs text-fg-muted font-medium">Insho (Essay Topic)</span>
+                            <span className="text-xs text-fg-muted font-medium">{t("writingTask2Hint")}</span>
                           </div>
                           <div className="flex items-center gap-2 text-xs">
-                            <span className="text-fg-muted">Min:</span>
-                            <Badge variant="info">250 so&apos;z</Badge>
-                            <Badge variant="neutral">~40 daqiqa</Badge>
+                            <span className="text-fg-muted">{t("minLabel")}</span>
+                            <Badge variant="info">{t("wordsCount", { count: 250 })}</Badge>
+                            <Badge variant="neutral">{t("approxMinutes", { count: 40 })}</Badge>
                           </div>
                         </div>
 
-                        <Field label="Ko'rsatma (Instructions)">
+                        <Field label={t("instructionsLabel")}>
                           <Input
                             value={editablePassages[1]?.instructions || "You should spend about 40 minutes on this task. Write at least 250 words."}
                             onChange={(e) => {
@@ -1608,7 +1797,7 @@ export function SmartBulkImportModal({
                           />
                         </Field>
 
-                        <Field label="Task 2 Insho Mavzusi (Prompt)">
+                        <Field label={t("task2PromptLabel")}>
                           <Textarea
                             value={editableQuestions.find((q) => q.number === 2)?.prompt || editablePassages[1]?.passageText || ""}
                             onChange={(e) => {
@@ -1631,12 +1820,8 @@ export function SmartBulkImportModal({
                       <div className="rounded-xl border border-info/30 bg-info/5 p-3.5 text-xs text-fg flex items-start gap-2.5">
                         <Mic className="size-4 text-info shrink-0 mt-0.5" />
                         <div>
-                          <div className="font-bold text-info">
-                            IELTS Speaking (Part 1, Part 2 va Part 3)
-                          </div>
-                          <p className="text-fg-muted text-[11px] mt-0.5">
-                            Har bir qism audio yozib olish tizimi bilan integratsiya qilingan. Part 2 Cue card uchun 1 daqiqa tayyorgarlik va 2 daqiqa gapirish vaqti sozlangan.
-                          </p>
+                          <div className="font-bold text-info">{t("speakingBannerTitle")}</div>
+                          <p className="text-fg-muted text-[11px] mt-0.5">{t("speakingBannerBody")}</p>
                         </div>
                       </div>
 
@@ -1644,7 +1829,7 @@ export function SmartBulkImportModal({
                       <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
                         <div className="flex items-center justify-between border-b border-border pb-2">
                           <Badge variant="brand">Part 1: Introduction &amp; Interview</Badge>
-                          <span className="text-xs text-fg-muted">4–5 daqiqa</span>
+                          <span className="text-xs text-fg-muted">{t("duration4to5Min")}</span>
                         </div>
                         <div className="space-y-2">
                           {editableQuestions.filter((q) => q.partNumber === 1).map((q) => (
@@ -1668,11 +1853,11 @@ export function SmartBulkImportModal({
                         <div className="flex items-center justify-between border-b border-border pb-2">
                           <Badge variant="brand">Part 2: Long Turn (Cue Card)</Badge>
                           <div className="flex items-center gap-2 text-xs">
-                            <Badge variant="info">Tayyorgarlik: 60s</Badge>
-                            <Badge variant="neutral">Nutq: 120s</Badge>
+                            <Badge variant="info">{t("prep60s")}</Badge>
+                            <Badge variant="neutral">{t("speak120s")}</Badge>
                           </div>
                         </div>
-                        <Field label="Cue Card Mavzusi va Bandlari (You should say:)">
+                        <Field label={t("cueCardLabel")}>
                           <Textarea
                             value={editablePassages[1]?.passageText || editableQuestions.find((q) => q.partNumber === 2)?.prompt || ""}
                             onChange={(e) => {
@@ -1694,7 +1879,7 @@ export function SmartBulkImportModal({
                       <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
                         <div className="flex items-center justify-between border-b border-border pb-2">
                           <Badge variant="brand">Part 3: Two-way Discussion</Badge>
-                          <span className="text-xs text-fg-muted">4–5 daqiqa</span>
+                          <span className="text-xs text-fg-muted">{t("duration4to5Min")}</span>
                         </div>
                         <div className="space-y-2">
                           {editableQuestions.filter((q) => q.partNumber === 3).map((q) => (
@@ -1723,8 +1908,8 @@ export function SmartBulkImportModal({
                               <BookOpen className="size-4 text-brand" />
                               <span>
                                 {skill === "listening"
-                                  ? "Listening Bo'limlari (Sections)"
-                                  : "Reading Matnlari (Passages)"}
+                                  ? t("listeningSectionsHeader")
+                                  : t("readingPassagesHeader")}
                               </span>
                             </div>
                             <div className="flex flex-wrap gap-1">
@@ -1739,7 +1924,7 @@ export function SmartBulkImportModal({
                                       : "bg-bg-subtle text-fg-muted hover:text-fg"
                                   }`}
                                 >
-                                  {skill === "listening" ? "Section" : "Passage"} {p.partNumber}
+                                  {sectionUnitLabel} {p.partNumber}
                                 </button>
                               ))}
                             </div>
@@ -1750,7 +1935,7 @@ export function SmartBulkImportModal({
                             .map((p) => (
                               <div key={p.partNumber} className="space-y-2">
                                 <Input
-                                  value={p.title || `${skill === "listening" ? "Section" : "Passage"} ${p.partNumber}`}
+                                  value={p.title || `${sectionUnitLabel} ${p.partNumber}`}
                                   onChange={(e) => {
                                     const val = e.target.value;
                                     setEditablePassages((prev) =>
@@ -1761,7 +1946,7 @@ export function SmartBulkImportModal({
                                       ),
                                     );
                                   }}
-                                  placeholder={`${skill === "listening" ? "Section" : "Passage"} sarlavhasi...`}
+                                  placeholder={t("unitTitlePlaceholder", { unit: sectionUnitLabel })}
                                   className="h-8 text-xs font-bold"
                                 />
                                 <Textarea
@@ -1778,8 +1963,8 @@ export function SmartBulkImportModal({
                                   }}
                                   placeholder={
                                     skill === "listening"
-                                      ? "Audio skripti yoki bo'lim matni (ixtiyoriy)..."
-                                      : "Passage to'liq matni..."
+                                      ? t("listeningScriptPlaceholder")
+                                      : t("readingPassagePlaceholder")
                                   }
                                   className="min-h-28 text-xs font-serif leading-relaxed"
                                 />
@@ -1814,10 +1999,10 @@ export function SmartBulkImportModal({
                           <thead className="sticky top-0 border-b border-border bg-bg-subtle text-[11px] font-bold uppercase text-fg-muted z-10">
                             <tr>
                               <th className="px-3 py-2 w-14">#</th>
-                              <th className="px-3 py-2 w-44">Savol turi</th>
-                              <th className="px-3 py-2">Savol matni va variantlar</th>
-                              <th className="px-3 py-2 w-36">To&apos;g&apos;ri javob</th>
-                              <th className="px-3 py-2 w-28 text-center">Holat</th>
+                              <th className="px-3 py-2 w-44">{t("colType")}</th>
+                              <th className="px-3 py-2">{t("colPrompt")}</th>
+                              <th className="px-3 py-2 w-36">{t("colAnswer")}</th>
+                              <th className="px-3 py-2 w-28 text-center">{t("colStatus")}</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-border">
@@ -1899,7 +2084,7 @@ export function SmartBulkImportModal({
                                   <td className="px-3 py-2">
                                     <Input
                                       value={ansVal}
-                                      placeholder="Javob kaliti"
+                                      placeholder={t("answerPlaceholder")}
                                       onChange={(e) => {
                                         const val = e.target.value;
                                         setEditableAnswers((prev) => ({
@@ -1919,19 +2104,19 @@ export function SmartBulkImportModal({
                                       <Badge
                                         variant="warning"
                                         className="text-[10px] gap-1 cursor-help"
-                                        title={q.reviewReason || "Tekshirish zarur"}
+                                        title={q.reviewReason || t("reviewTooltip")}
                                       >
                                         <AlertTriangle className="size-3" />
-                                        Review
+                                        {t("statusReview")}
                                       </Badge>
                                     ) : ansVal.trim() ? (
                                       <Badge variant="success" className="text-[10px] gap-1">
                                         <CheckCircle2 className="size-3" />
-                                        Tayyor
+                                        {t("statusReady")}
                                       </Badge>
                                     ) : (
                                       <Badge variant="neutral" className="text-[10px]">
-                                        Javobsiz
+                                        {t("statusUnanswered")}
                                       </Badge>
                                     )}
                                   </td>
@@ -1949,55 +2134,57 @@ export function SmartBulkImportModal({
               {/* STEP 4: FINAL REVIEW AND SAVE */}
               {currentStep === 4 && (
                 <div className="space-y-4">
-                  {/* Summary Overview Card */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="rounded-xl border border-border bg-bg-subtle/50 p-4 space-y-1">
                       <span className="text-xs text-fg-muted font-medium">
                         {skill === "writing"
-                          ? "Topshiriqlar"
+                          ? t("detectedWritingUnits")
                           : skill === "speaking"
-                            ? "Speaking Qismlari"
+                            ? t("detectedSpeakingUnits")
                             : skill === "listening"
-                              ? "Listening Bo'limlari"
-                              : "Reading Matnlari"}
+                              ? t("detectedListeningUnits")
+                              : t("detectedReadingUnits")}
                       </span>
                       <p className="text-xl font-bold text-fg">
                         {skill === "writing"
-                          ? `${editableQuestions.length} ta Task`
+                          ? t("statItemsCount", { count: editableQuestions.length, unit: "Task" })
                           : skill === "speaking"
-                            ? `${editablePassages.length || 3} ta Part`
-                            : `${editablePassages.length || (skill === "listening" ? 4 : 3)} ta ${skill === "listening" ? "Section" : "Passage"}`}
+                            ? t("statItemsCount", { count: editablePassages.length || 3, unit: "Part" })
+                            : t("statItemsCount", {
+                                count: editablePassages.length || (skill === "listening" ? 4 : 3),
+                                unit: sectionUnitLabel,
+                              })}
                       </p>
                       <span className="text-[11px] text-brand">
                         {skill === "writing"
-                          ? "Task 1 va Task 2"
+                          ? "Task 1 & Task 2"
                           : skill === "speaking"
                             ? "Part 1, Part 2 (Cue Card), Part 3"
-                            : editablePassages.map((p) => `${skill === "listening" ? "Sec" : "P"}${p.partNumber}`).join(", ") || "Yagona matn"}
+                            : editablePassages.map((p) => `${skill === "listening" ? "Sec" : "P"}${p.partNumber}`).join(", ") || "P1"}
                       </span>
                     </div>
 
                     <div className="rounded-xl border border-border bg-bg-subtle/50 p-4 space-y-1">
                       <span className="text-xs text-fg-muted font-medium">
-                        {skill === "writing" ? "So'z Chegarasi" : "Jami Savollar"}
+                        {skill === "writing" ? t("wordLimitLabel") : t("statTotalQuestions")}
                       </span>
                       <p className="text-xl font-bold text-fg">
-                        {skill === "writing" ? "150 / 250 so'z" : `${totalQuestions} / 40`}
+                        {skill === "writing" ? t("wordLimitValue") : `${totalQuestions} / 40`}
                       </p>
                       <span className="text-[11px] text-success">
                         {isFullyComplete
-                          ? "To'liq standart hajm mavjud"
-                          : `${totalQuestions} ta element aniqlangan`}
+                          ? t("completeStandardHint")
+                          : t("detectedCountHint", { count: totalQuestions })}
                       </span>
                     </div>
 
                     <div className="rounded-xl border border-border bg-bg-subtle/50 p-4 space-y-1">
                       <span className="text-xs text-fg-muted font-medium">
-                        {skill === "writing" || skill === "speaking" ? "Baholash Tizimi" : "Javob Kalitlari"}
+                        {skill === "writing" || skill === "speaking" ? t("gradingSystemLabel") : t("statAnswerKeys")}
                       </span>
                       <p className="text-xl font-bold text-fg">
                         {skill === "writing" || skill === "speaking"
-                          ? "O'qituvchi tekshiruvi"
+                          ? t("teacherReviewValue")
                           : `${questionsWithAnswers} / ${totalQuestions}`}
                       </p>
                       <span
@@ -2008,26 +2195,24 @@ export function SmartBulkImportModal({
                         }`}
                       >
                         {skill === "writing"
-                          ? "IELTS baholash rubrikasi bo'yicha"
+                          ? t("writingRubricHint")
                           : skill === "speaking"
-                            ? "Audio yozuv tahlili bo'yicha"
+                            ? t("speakingAudioHint")
                             : questionsWithAnswers === totalQuestions
-                              ? "Barcha savollarda kalit bor"
-                              : `${totalQuestions - questionsWithAnswers} ta savolda javob kiritilmagan`}
+                              ? t("statAllKeysReady")
+                              : t("missingKeysHint", { count: totalQuestions - questionsWithAnswers })}
                       </span>
                     </div>
                   </div>
 
-                  {/* Safety & Integrity Warning */}
+                  {/* Safety & Integrity Notice */}
                   <div className="rounded-xl border border-brand/30 bg-brand/5 p-3.5 text-xs text-fg space-y-1">
                     <div className="flex items-center gap-2 font-bold text-brand">
                       <CheckCircle2 className="size-4" />
-                      Xavfsiz Tranzaksiyali Import (Transactional Safety)
+                      {t("transactionalTitle")}
                     </div>
                     <p className="text-fg-muted text-[11px] leading-relaxed">
-                      Savollar bazaga atomik tranzaksiya bilan yoziladi. Mavjud talabalar urinishlari
-                      (Student Attempts) daxlsiz qoladi va ularga hech qanday zarar yetkazilmaydi.
-                      Boshqa barcha bo&apos;limlar (Listening, Reading, Writing, Speaking) saqlanib qoladi.
+                      {t("transactionalBody")}
                     </p>
                   </div>
 
@@ -2036,10 +2221,10 @@ export function SmartBulkImportModal({
                     <div className="rounded-xl border border-warning/40 bg-warning/10 p-3.5 text-xs text-fg space-y-1">
                       <div className="flex items-center gap-2 font-bold text-warning">
                         <AlertTriangle className="size-4" />
-                        Audio biriktirilmagan (DRAFT holatida saqlanadi)
+                        {t("audioMissingTitle")}
                       </div>
                       <p className="text-fg-muted text-[11px] leading-relaxed">
-                        Listening savollari to&apos;liq saqlanadi, ammo audio yuklanmaganligi sababli test <strong>DRAFT</strong> bo&apos;lib qoladi. Talabalar test topshirishi uchun &ldquo;3. Yagona Audio &amp; Timestamps&rdquo; orqali audio yuklash shart.
+                        {t("audioMissingBody")}
                       </p>
                     </div>
                   )}
@@ -2049,10 +2234,10 @@ export function SmartBulkImportModal({
                     <div className="rounded-xl border border-danger/40 bg-danger/10 p-3.5 text-xs text-fg space-y-1">
                       <div className="flex items-center gap-2 font-bold text-danger">
                         <AlertTriangle className="size-4" />
-                        DIQQAT: Mavjud {skill.toUpperCase()} savollari yangilariga almashtiriladi
+                        {t("replaceWarningTitle", { skill: skill.toUpperCase() })}
                       </div>
                       <p className="text-fg-muted text-[11px] leading-relaxed">
-                        Faqat joriy {skill.toUpperCase()} bo&apos;limi yangilanadi. Boshqa bo&apos;limlar va mavjud talaba urinishlari (Student Attempts) butunligicha saqlanib qoladi.
+                        {t("replaceWarningBody", { skill: skill.toUpperCase() })}
                       </p>
                     </div>
                   )}
@@ -2062,14 +2247,14 @@ export function SmartBulkImportModal({
                     <div className="border-b border-border bg-bg-subtle px-4 py-2.5 flex items-center justify-between">
                       <span className="text-xs font-bold text-fg flex items-center gap-1.5">
                         <Eye className="size-3.5 text-brand" />
-                        Talaba ko&apos;rinishidagi test prevyusi (Student Preview)
+                        {t("studentPreviewHeader")}
                       </span>
                       <span className="text-[11px] text-fg-muted">
                         {skill === "writing"
-                          ? "Topshiriqlar: Task 1 va Task 2"
+                          ? t("previewTasksRange")
                           : skill === "speaking"
-                            ? "Speaking: Parts 1, 2, 3"
-                            : `Savollar: Q1–Q${totalQuestions}`}
+                            ? t("previewSpeakingRange")
+                            : t("previewQuestionsRange", { count: totalQuestions })}
                       </span>
                     </div>
 
@@ -2078,9 +2263,9 @@ export function SmartBulkImportModal({
                         <div className="space-y-4">
                           <div className="rounded-lg border border-border/80 bg-bg-subtle/30 p-3 space-y-2">
                             <div className="flex items-center justify-between">
-                              <Badge variant="brand">Task 1 (~20 daqiqa, 150+ so&apos;z)</Badge>
+                              <Badge variant="brand">Task 1 ({t("approxMinutes", { count: 20 })}, {t("wordsCount", { count: 150 })})</Badge>
                               {editablePassages[0]?.imageKey && (
-                                <Badge variant="info">Rasm biriktirilgan</Badge>
+                                <Badge variant="info">{t("imageAttached")}</Badge>
                               )}
                             </div>
                             <p className="text-xs font-semibold text-fg">
@@ -2088,7 +2273,7 @@ export function SmartBulkImportModal({
                             </p>
                           </div>
                           <div className="rounded-lg border border-border/80 bg-bg-subtle/30 p-3 space-y-2">
-                            <Badge variant="brand">Task 2 (~40 daqiqa, 250+ so&apos;z)</Badge>
+                            <Badge variant="brand">Task 2 ({t("approxMinutes", { count: 40 })}, {t("wordsCount", { count: 250 })})</Badge>
                             <p className="text-xs font-semibold text-fg">
                               {editableQuestions.find((q) => q.number === 2)?.prompt || editablePassages[1]?.passageText}
                             </p>
@@ -2108,7 +2293,7 @@ export function SmartBulkImportModal({
                             <div className="flex items-center justify-between">
                               <Badge variant="brand">Part 2: Cue Card</Badge>
                               <div className="flex items-center gap-1 text-[11px] text-fg-muted">
-                                <span>60s tayyorgarlik</span> • <span>120s nutq</span>
+                                <span>{t("prep60s")}</span> • <span>{t("speak120s")}</span>
                               </div>
                             </div>
                             <p className="text-xs font-semibold text-fg whitespace-pre-line">
@@ -2129,7 +2314,6 @@ export function SmartBulkImportModal({
                           const partQuestions = editableQuestions.filter(
                             (q) => q.partNumber === p.partNumber,
                           );
-                          const unitTitle = skill === "listening" ? "Section" : "Passage";
                           return (
                             <div
                               key={p.partNumber}
@@ -2137,12 +2321,12 @@ export function SmartBulkImportModal({
                             >
                               <h5 className="font-bold text-xs text-fg flex items-center justify-between">
                                 <span>
-                                  {p.title || `${unitTitle} ${p.partNumber}`} (Q
+                                  {p.title || `${sectionUnitLabel} ${p.partNumber}`} (Q
                                   {partQuestions[0]?.number || 1}–Q
                                   {partQuestions[partQuestions.length - 1]?.number || 40})
                                 </span>
                                 <Badge variant="info" className="text-[10px]">
-                                  {partQuestions.length} ta savol
+                                  {t("questionsCountBadge", { count: partQuestions.length })}
                                 </Badge>
                               </h5>
                               {p.passageText && (
@@ -2160,9 +2344,9 @@ export function SmartBulkImportModal({
                                       Q{q.number}. {q.prompt}
                                     </div>
                                     <div className="text-[10px] text-fg-muted mt-1 flex justify-between">
-                                      <span>Turi: {q.type}</span>
+                                      <span>{t("typePrefix", { type: q.type })}</span>
                                       <span className="text-brand font-bold">
-                                        Kalit: {editableAnswers[String(q.number)] || "—"}
+                                        {t("keyPrefix", { key: editableAnswers[String(q.number)] || "—" })}
                                       </span>
                                     </div>
                                   </div>
@@ -2184,13 +2368,8 @@ export function SmartBulkImportModal({
             <div className="space-y-4">
               <div className="flex flex-col gap-3 rounded-xl border border-border bg-bg-subtle/40 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="space-y-1">
-                  <h4 className="text-sm font-bold text-fg">
-                    1-qadam: Tayyor 40 savollik Excel (.xlsx) shablonni yuklab oling
-                  </h4>
-                  <p className="text-xs text-fg-muted">
-                    Shablonda savol raqami, turi, savol matni, A/B/C/D variantlar va to&apos;g&apos;ri
-                    javob ustunlari tayyorlangan.
-                  </p>
+                  <h4 className="text-sm font-bold text-fg">{t("excelStep1Title")}</h4>
+                  <p className="text-xs text-fg-muted">{t("excelStep1Desc")}</p>
                 </div>
                 <Button
                   type="button"
@@ -2201,7 +2380,7 @@ export function SmartBulkImportModal({
                   className="shrink-0"
                 >
                   <Download className="size-4 mr-1.5" />
-                  Shablonni yuklab olish (.xlsx)
+                  {t("downloadTemplate")}
                 </Button>
               </div>
 
@@ -2215,12 +2394,8 @@ export function SmartBulkImportModal({
                 className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border-strong bg-bg-subtle/30 p-8 text-center transition hover:border-brand"
               >
                 <FileSpreadsheet className="size-10 text-brand" />
-                <p className="mt-2 text-sm font-bold text-fg">
-                  2-qadam: To&apos;ldirilgan Excel (.xlsx) yoki CSV faylni shu yerga tashlang
-                </p>
-                <p className="mt-1 text-xs text-fg-muted">
-                  Barcha 40 ta savol va javob kalitlari bitta tugma bilan bazaga joylanadi
-                </p>
+                <p className="mt-2 text-sm font-bold text-fg">{t("excelStep2Title")}</p>
+                <p className="mt-1 text-xs text-fg-muted">{t("excelStep2Desc")}</p>
                 <input
                   ref={excelInputRef}
                   type="file"
@@ -2239,7 +2414,7 @@ export function SmartBulkImportModal({
                   onClick={() => excelInputRef.current?.click()}
                 >
                   <Upload className="size-4 mr-1.5" />
-                  {excelFile ? "Boshqa fayl tanlash" : "Fayl tanlash (.xlsx / .csv)"}
+                  {excelFile ? t("chooseAnotherFile") : t("selectSpreadsheet")}
                 </Button>
                 {excelFile && (
                   <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-brand/15 px-3 py-1 text-xs font-semibold text-brand-subtle-fg">
@@ -2262,12 +2437,14 @@ export function SmartBulkImportModal({
                   <div>
                     <h4 className="text-sm font-bold text-fg flex items-center gap-2">
                       <Music className="size-4 text-brand" />
-                      Yagona Listening Audio Fayli
+                      {t("audioCardTitle")}
+                      {audioDurationSec != null && audioDurationSec > 0 && (
+                        <Badge variant="neutral" className="text-[11px] font-mono">
+                          {t("audioDurationBadge", { duration: formatSecondsToMmSs(audioDurationSec) })}
+                        </Badge>
+                      )}
                     </h4>
-                    <p className="text-xs text-fg-muted">
-                      Audioni 4–6 bo&apos;lakka qirqish shart emas: bitta to&apos;liq audio yuklang va
-                      har bir Part boshlanish vaqtini belgilang.
-                    </p>
+                    <p className="text-xs text-fg-muted mt-0.5">{t("audioCardDesc")}</p>
                   </div>
                   <div>
                     <input
@@ -2281,6 +2458,7 @@ export function SmartBulkImportModal({
                         if (localAudioUrl) URL.revokeObjectURL(localAudioUrl);
                         setLocalAudioUrl(URL.createObjectURL(f));
                         setAudioFile(f);
+                        setPreviewingPart(null);
                       }}
                     />
                     <Button
@@ -2290,17 +2468,17 @@ export function SmartBulkImportModal({
                       onClick={() => audioInputRef.current?.click()}
                     >
                       <Upload className="size-4 mr-1.5" />
-                      {audioFile || playableAudioSrc
-                        ? "Audioni almashtirish"
-                        : "Yagona Audio yuklash"}
+                      {audioFile || playableAudioSrc ? t("replaceAudio") : t("uploadAudio")}
                     </Button>
                   </div>
                 </div>
 
                 {audioFile && (
                   <p className="text-xs text-brand font-medium">
-                    Tanlangan fayl: {audioFile.name} ({(audioFile.size / (1024 * 1024)).toFixed(2)}{" "}
-                    MB)
+                    {t("selectedFileInfo", {
+                      name: audioFile.name,
+                      sizeMb: (audioFile.size / (1024 * 1024)).toFixed(2),
+                    })}
                   </p>
                 )}
 
@@ -2316,131 +2494,227 @@ export function SmartBulkImportModal({
                           setAudioDurationSec(Math.round(d));
                         }
                       }}
+                      onTimeUpdate={(e) => {
+                        if (
+                          previewingPart?.endSec != null &&
+                          previewingPart.endSec > 0 &&
+                          e.currentTarget.currentTime >= previewingPart.endSec
+                        ) {
+                          e.currentTarget.pause();
+                          setPreviewingPart(null);
+                        }
+                      }}
+                      onPause={() => setPreviewingPart(null)}
+                      onEnded={() => setPreviewingPart(null)}
                       className="w-full h-10"
                     />
-                    <p className="text-[11px] text-fg-subtle">
-                      Maslahat: Audioni eshitib ko&apos;rib, kerakli joyda to&apos;xtating va
-                      &ldquo;Joriy vaqtni olish&rdquo; tugmasini bosing.
-                    </p>
+                    <p className="text-[11px] text-fg-subtle">{t("audioTip")}</p>
                   </div>
                 )}
               </div>
 
-              <div className="space-y-2">
+              {timestampIssues.length > 0 && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-xs text-danger space-y-1"
+                >
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    {t("errFixTimestamps")}
+                  </p>
+                  <ul className="list-disc list-inside space-y-0.5 pl-1">
+                    {timestampIssues.map((iss, idx) => (
+                      <li key={`${iss.partNumber}-${iss.code}-${idx}`}>{formatTimestampIssue(iss)}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-fg-muted flex items-center gap-1.5">
                     <Clock className="size-3.5" />
-                    Partlar bo&apos;yicha vaqt belgilari (Start / End Timestamps)
+                    {t("partTimestampsHeader")}
                   </h4>
                   {timestampsQ.isLoading && (
                     <Loader2 className="size-4 animate-spin text-fg-muted" />
                   )}
                 </div>
 
-                <div className="divide-y divide-border rounded-xl border border-border bg-surface overflow-hidden">
-                  {timestampRows.map((row, idx) => (
-                    <div
-                      key={row.partNumber}
-                      className="flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Badge variant="info" className="shrink-0">
-                          Part {row.partNumber}
-                        </Badge>
-                        <Input
-                          value={row.label}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setTimestampRows((prev) =>
-                              prev.map((r, i) => (i === idx ? { ...r, label: val } : r)),
-                            );
-                          }}
-                          className="h-8 text-xs max-w-52"
-                          placeholder={`Part ${row.partNumber} sarlavhasi`}
-                        />
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs text-fg-muted">Boshlanishi (MM:SS):</span>
-                          <Input
-                            value={row.startMmSs}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setTimestampRows((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, startMmSs: val } : r)),
-                              );
-                            }}
-                            placeholder="00:00"
-                            className="h-8 w-24 font-mono text-xs text-center"
-                          />
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs text-fg-muted">Tugashi:</span>
-                          <Input
-                            value={row.endMmSs}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setTimestampRows((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, endMmSs: val } : r)),
-                              );
-                            }}
-                            placeholder="07:00"
-                            className="h-8 w-24 font-mono text-xs text-center"
-                          />
-                        </div>
-
-                        {playableAudioSrc && (
-                          <div className="flex items-center gap-1">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              className="h-8 px-2 text-xs"
-                              title="Pleerdagi joriy vaqtni Boshlanish vaqtiga yozish"
-                              onClick={() => {
-                                const cur = audioPlayerRef.current?.currentTime ?? 0;
+                <div className="space-y-2.5">
+                  {timestampRows.map((row, idx) => {
+                    const rowIssue = timestampIssues.find((iss) => iss.partNumber === row.partNumber);
+                    const isPreviewing = previewingPart?.partNumber === row.partNumber;
+                    return (
+                      <div
+                        key={row.partNumber}
+                        data-testid={`listening-timestamp-part-${row.partNumber}`}
+                        className={`rounded-xl border bg-surface p-3.5 transition ${
+                          rowIssue ? "border-danger-border bg-danger-bg/40" : "border-border"
+                        }`}
+                      >
+                        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                            <Badge variant="info" className="shrink-0 font-semibold">
+                              {t("partBadge", { number: row.partNumber })}
+                              {row.questionRange ? ` (${row.questionRange})` : ""}
+                            </Badge>
+                            {row.questionCount > 0 && (
+                              <span className="text-[11px] font-medium text-fg-muted shrink-0">
+                                {t("partQuestionCount", { count: row.questionCount })}
+                              </span>
+                            )}
+                            <Input
+                              value={row.label}
+                              onChange={(e) => {
+                                const val = e.target.value;
                                 setTimestampRows((prev) =>
-                                  prev.map((r, i) =>
-                                    i === idx
-                                      ? { ...r, startMmSs: formatSecondsToMmSs(cur) }
-                                      : r,
-                                  ),
+                                  prev.map((r, i) => (i === idx ? { ...r, label: val } : r)),
                                 );
                               }}
-                            >
-                              Joriy vaqt
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-8 px-2 text-xs"
-                              title="Shu Part boshlanish vaqtidan eshitib ko'rish"
-                              onClick={() => {
-                                const el = audioPlayerRef.current;
-                                if (!el) return;
-                                el.currentTime = parseMmSsToSeconds(row.startMmSs);
-                                void el.play();
-                              }}
-                            >
-                              <Play className="size-3" />
-                            </Button>
+                              className="h-8 text-xs min-w-[140px] max-w-56 flex-1"
+                              placeholder={t("partTitlePlaceholder", { number: row.partNumber })}
+                            />
                           </div>
+
+                          <div className="flex flex-wrap items-end gap-2.5">
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[11px] font-medium text-fg-muted">
+                                {t("startTimeLabel")}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <Input
+                                  value={row.startMmSs}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setTimestampRows((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, startMmSs: val } : r)),
+                                    );
+                                  }}
+                                  placeholder="00:00"
+                                  aria-label={`Part ${row.partNumber} ${t("startTimeLabel")}`}
+                                  className="h-8 w-20 font-mono text-xs text-center tabular-nums"
+                                />
+                                {playableAudioSrc && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-8 px-2 text-[11px]"
+                                    title={t("setStartTitle")}
+                                    onClick={() => {
+                                      const cur = audioPlayerRef.current?.currentTime ?? 0;
+                                      setTimestampRows((prev) =>
+                                        prev.map((r, i) =>
+                                          i === idx
+                                            ? { ...r, startMmSs: formatSecondsToMmSs(cur) }
+                                            : r,
+                                        ),
+                                      );
+                                    }}
+                                  >
+                                    {t("setStartNow")}
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[11px] font-medium text-fg-muted">
+                                {t("endTimeLabel")}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <Input
+                                  value={row.endMmSs}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setTimestampRows((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, endMmSs: val } : r)),
+                                    );
+                                  }}
+                                  placeholder="07:00"
+                                  aria-label={`Part ${row.partNumber} ${t("endTimeLabel")}`}
+                                  className="h-8 w-20 font-mono text-xs text-center tabular-nums"
+                                />
+                                {playableAudioSrc && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-8 px-2 text-[11px]"
+                                    title={t("setEndTitle")}
+                                    onClick={() => {
+                                      const cur = audioPlayerRef.current?.currentTime ?? 0;
+                                      setTimestampRows((prev) =>
+                                        prev.map((r, i) =>
+                                          i === idx
+                                            ? { ...r, endMmSs: formatSecondsToMmSs(cur) }
+                                            : r,
+                                        ),
+                                      );
+                                    }}
+                                  >
+                                    {t("setEndNow")}
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+
+                            {playableAudioSrc && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={isPreviewing ? "subtle" : "outline"}
+                                className="h-8 gap-1 px-2.5 text-xs"
+                                title={t("previewPartTitle")}
+                                onClick={() => {
+                                  const el = audioPlayerRef.current;
+                                  if (!el) return;
+                                  if (isPreviewing) {
+                                    el.pause();
+                                    setPreviewingPart(null);
+                                    return;
+                                  }
+                                  const sSec = parseMmSsStrict(row.startMmSs) ?? 0;
+                                  const eSec = row.endMmSs.trim() ? parseMmSsStrict(row.endMmSs) : null;
+                                  el.currentTime = sSec;
+                                  setPreviewingPart({ partNumber: row.partNumber, endSec: eSec });
+                                  void el.play().catch(() => setPreviewingPart(null));
+                                }}
+                              >
+                                {isPreviewing ? (
+                                  <>
+                                    <Pause className="size-3" />
+                                    {t("stopPreview")}
+                                  </>
+                                ) : (
+                                  <>
+                                    <Play className="size-3" />
+                                    {t("previewPart")}
+                                  </>
+                                )}
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                        {rowIssue && (
+                          <p className="mt-2 text-[11px] font-medium text-danger">
+                            {formatTimestampIssue(rowIssue)}
+                          </p>
                         )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>
           )}
         </DialogBody>
 
-        <DialogFooter className="border-t border-border bg-bg-subtle/60 px-6 py-3 flex flex-wrap items-center justify-between gap-2">
+        {/* Sticky Footer */}
+        <DialogFooter className="shrink-0 border-t border-border bg-bg-subtle/60 px-6 py-3 flex flex-wrap items-center justify-between gap-2">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            Yopish
+            {t("close")}
           </Button>
 
           {activeTab === "smart-text" && (
@@ -2454,7 +2728,7 @@ export function SmartBulkImportModal({
                   onClick={() => void handleAnalyze()}
                 >
                   <Wand2 className="size-4 mr-1.5" />
-                  Avtomatik tahlil qilish (Analyze)
+                  {t("analyzeBtn")}
                   <ArrowRight className="size-4 ml-1.5" />
                 </Button>
               )}
@@ -2468,7 +2742,7 @@ export function SmartBulkImportModal({
                     onClick={() => setCurrentStep(1)}
                   >
                     <ArrowLeft className="size-4 mr-1.5" />
-                    Ortga (Fayl)
+                    {t("backToFile")}
                   </Button>
                   <Button
                     type="button"
@@ -2476,7 +2750,7 @@ export function SmartBulkImportModal({
                     disabled={editableQuestions.length === 0}
                     onClick={() => setCurrentStep(3)}
                   >
-                    Oldinga: Savollarni xaritalash
+                    {t("nextToMapping")}
                     <ArrowRight className="size-4 ml-1.5" />
                   </Button>
                 </>
@@ -2491,7 +2765,7 @@ export function SmartBulkImportModal({
                     onClick={() => setCurrentStep(2)}
                   >
                     <ArrowLeft className="size-4 mr-1.5" />
-                    Ortga (Prevyu)
+                    {t("backToPreview")}
                   </Button>
                   <Button
                     type="button"
@@ -2499,7 +2773,7 @@ export function SmartBulkImportModal({
                     disabled={editableQuestions.length === 0}
                     onClick={() => setCurrentStep(4)}
                   >
-                    Oldinga: Yakuniy tasdiqlash
+                    {t("nextToConfirm")}
                     <ArrowRight className="size-4 ml-1.5" />
                   </Button>
                 </>
@@ -2514,7 +2788,7 @@ export function SmartBulkImportModal({
                     onClick={() => setCurrentStep(3)}
                   >
                     <ArrowLeft className="size-4 mr-1.5" />
-                    Ortga (Tahrirlash)
+                    {t("backToEdit")}
                   </Button>
                   <Button
                     type="button"
@@ -2525,8 +2799,8 @@ export function SmartBulkImportModal({
                   >
                     <CheckCircle2 className="size-4 mr-1.5" />
                     {isFullyComplete
-                      ? `Bazaga to'liq saqlash (${editableQuestions.length} ta ${skill === "writing" ? "topshiriq" : "savol"})`
-                      : `Qoralama (DRAFT) sifatida saqlash (${editableQuestions.length} ta ${skill === "writing" ? "topshiriq" : "savol"})`}
+                      ? t("saveCompleteBtn", { count: editableQuestions.length, unit: itemUnitLabel })
+                      : t("saveDraftBtn", { count: editableQuestions.length, unit: itemUnitLabel })}
                   </Button>
                 </>
               )}
@@ -2542,7 +2816,7 @@ export function SmartBulkImportModal({
               onClick={() => void handleUploadExcel()}
             >
               <Upload className="size-4 mr-1.5" />
-              Excel jadvalni bazaga yuklash
+              {t("uploadExcelBtn")}
             </Button>
           )}
 
@@ -2550,11 +2824,12 @@ export function SmartBulkImportModal({
             <Button
               type="button"
               size="sm"
+              disabled={timestampIssues.length > 0}
               loading={saveTimestampsMut.isPending}
               onClick={() => void handleSaveTimestamps()}
             >
               <CheckCircle2 className="size-4 mr-1.5" />
-              Audio va Timestampsni saqlash
+              {t("saveAudioTimestampsBtn")}
             </Button>
           )}
         </DialogFooter>

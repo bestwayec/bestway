@@ -2523,6 +2523,165 @@ def import_spreadsheet_to_exam(
     return res
 
 
+def _extract_timestamp_number(item: dict, *keys: str) -> float | None:
+    for k in keys:
+        if k in item and item[k] is not None and str(item[k]).strip() != "":
+            try:
+                val = float(item[k])
+            except (TypeError, ValueError):
+                raise ContractAPIException("VALIDATION_ERROR", f"Invalid timestamp value for {k}", 400)
+            if not math.isfinite(val):
+                raise ContractAPIException("VALIDATION_ERROR", f"Non-finite timestamp value for {k}", 400)
+            return val
+    return None
+
+
+def validate_and_normalize_listening_timestamps(
+    timestamps: list[dict],
+    *,
+    exam_type: str = "ielts_academic",
+    duration_sec: int | float | None = None,
+) -> list[dict]:
+    """Validate and normalize part-level listening timestamps for IELTS (1–4) and Multilevel (1–6)."""
+    max_parts = 6 if exam_type == "multilevel" else 4
+    normalized_ts: list[dict] = []
+    seen_parts: set[int] = set()
+
+    if not isinstance(timestamps, list):
+        return []
+
+    for idx, item in enumerate(timestamps):
+        if not isinstance(item, dict):
+            continue
+        raw_part = item.get("partNumber") if item.get("partNumber") is not None else item.get("part", idx + 1)
+        try:
+            part_num = int(raw_part)
+        except (TypeError, ValueError):
+            raise ContractAPIException("VALIDATION_ERROR", f"Invalid partNumber: {raw_part}", 400)
+        if not 1 <= part_num <= max_parts:
+            raise ContractAPIException(
+                "VALIDATION_ERROR",
+                f"Part number {part_num} is outside the allowed range (1–{max_parts}) for {exam_type}.",
+                400,
+            )
+        if part_num in seen_parts:
+            raise ContractAPIException(
+                "VALIDATION_ERROR",
+                f"Duplicate timestamp entry for Part {part_num}.",
+                400,
+            )
+        seen_parts.add(part_num)
+
+        start_val = _extract_timestamp_number(item, "startSec", "audioStartSeconds", "audioStartSec", "start")
+        start_sec = 0.0 if start_val is None else start_val
+        end_sec = _extract_timestamp_number(item, "endSec", "audioEndSeconds", "audioEndSec", "end")
+
+        if start_sec < 0:
+            raise ContractAPIException(
+                "VALIDATION_ERROR",
+                f"Part {part_num}: start time cannot be negative.",
+                400,
+            )
+        if end_sec is not None:
+            if end_sec <= start_sec:
+                raise ContractAPIException(
+                    "VALIDATION_ERROR",
+                    f"Part {part_num}: end time ({end_sec}s) must be greater than start time ({start_sec}s).",
+                    400,
+                )
+            if duration_sec is not None and duration_sec > 0 and end_sec > duration_sec + 0.5:
+                raise ContractAPIException(
+                    "VALIDATION_ERROR",
+                    f"Part {part_num}: end time ({end_sec}s) exceeds audio duration ({duration_sec}s).",
+                    400,
+                )
+        if duration_sec is not None and duration_sec > 0 and start_sec >= duration_sec:
+            raise ContractAPIException(
+                "VALIDATION_ERROR",
+                f"Part {part_num}: start time ({start_sec}s) must be less than audio duration ({duration_sec}s).",
+                400,
+            )
+
+        rounded_start = round(start_sec, 2)
+        rounded_end = round(end_sec, 2) if end_sec is not None else None
+        normalized_ts.append(
+            {
+                "partNumber": part_num,
+                "groupId": item.get("groupId"),
+                "label": str(item.get("label") or f"Part {part_num}"),
+                "startSec": rounded_start,
+                "endSec": rounded_end,
+                "audioStartSeconds": rounded_start,
+                "audioEndSeconds": rounded_end,
+            }
+        )
+
+    normalized_ts.sort(key=lambda x: x["partNumber"])
+
+    # Enforce monotonic order and disallow invalid overlaps between consecutive parts
+    for prev_item, curr_item in zip(normalized_ts, normalized_ts[1:]):
+        if curr_item["startSec"] < prev_item["startSec"]:
+            raise ContractAPIException(
+                "VALIDATION_ERROR",
+                f"Part {curr_item['partNumber']} start ({curr_item['startSec']}s) cannot precede Part {prev_item['partNumber']} start ({prev_item['startSec']}s).",
+                400,
+            )
+        if prev_item["endSec"] is not None and prev_item["endSec"] > curr_item["startSec"]:
+            raise ContractAPIException(
+                "VALIDATION_ERROR",
+                f"Part {prev_item['partNumber']} end ({prev_item['endSec']}s) overlaps Part {curr_item['partNumber']} start ({curr_item['startSec']}s).",
+                400,
+            )
+
+    return normalized_ts
+
+
+def save_listening_timestamps_in_tx(
+    *,
+    exam_id: str,
+    section_id: str | None,
+    timestamps: list[dict],
+    audio_key: str | None = None,
+    audio_url: str | None = None,
+    duration_sec: int | None = None,
+    first_group_id: str | None = None,
+) -> None:
+    """Upsert MockListeningConfig inside an existing transaction (used by JSON import & timestamp editor)."""
+    ensure_listening_config_table()
+    resolved_url = audio_url
+    if not resolved_url and first_group_id and audio_key:
+        resolved_url = media_url(first_group_id, "audio")
+    if duration_sec is None and timestamps:
+        max_end = max((t.get("endSec") or t.get("startSec") or 0 for t in timestamps), default=0)
+        if max_end > 0:
+            duration_sec = int(math.ceil(max_end))
+    ts_json = json.dumps(timestamps)
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT 1 FROM "MockListeningConfig" WHERE "exam_id"=%s', [exam_id])
+        exists = bool(cursor.fetchone())
+        if exists:
+            cursor.execute(
+                """
+                UPDATE "MockListeningConfig"
+                SET "section_id"=%s, "audio_key"=COALESCE(%s, "audio_key"),
+                    "audio_url"=COALESCE(%s, "audio_url"),
+                    "duration_sec"=COALESCE(%s, "duration_sec"),
+                    "timestamps"=%s, "updated_at"=CURRENT_TIMESTAMP
+                WHERE "exam_id"=%s
+                """,
+                [section_id, audio_key, resolved_url, duration_sec, ts_json, exam_id],
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT INTO "MockListeningConfig"
+                ("exam_id", "section_id", "audio_key", "audio_url", "duration_sec", "timestamps", "updated_at")
+                VALUES (%s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                """,
+                [exam_id, section_id, audio_key, resolved_url, duration_sec, ts_json],
+            )
+
+
 def save_listening_timestamps(
     actor,
     exam_id: str,
@@ -2541,25 +2700,11 @@ def save_listening_timestamps(
 
     _assert_staff_author(actor, exam)
 
-    normalized_ts: list[dict] = []
-    if isinstance(timestamps, list):
-        for idx, item in enumerate(timestamps):
-            if not isinstance(item, dict):
-                continue
-            part_num = int(item.get("partNumber") or item.get("part") or (idx + 1))
-            start_sec = float(item.get("startSec") or item.get("start") or 0.0)
-            raw_end = item.get("endSec") if item.get("endSec") is not None else item.get("end")
-            end_sec = float(raw_end) if raw_end is not None and str(raw_end).strip() != "" else None
-            normalized_ts.append(
-                {
-                    "partNumber": part_num,
-                    "groupId": item.get("groupId"),
-                    "label": str(item.get("label") or f"Part {part_num}"),
-                    "startSec": max(0.0, round(start_sec, 2)),
-                    "endSec": max(0.0, round(end_sec, 2)) if end_sec is not None else None,
-                }
-            )
-    normalized_ts.sort(key=lambda x: x["partNumber"])
+    normalized_ts = validate_and_normalize_listening_timestamps(
+        timestamps,
+        exam_type=exam.type,
+        duration_sec=duration_sec,
+    )
 
     with transaction.atomic():
         exam = MockExam.objects.select_for_update().get(id=exam.id)
@@ -2574,30 +2719,63 @@ def save_listening_timestamps(
             else []
         )
 
-        for ts_item in normalized_ts:
+        # Preserve existing shared audio_key when updating timestamps without re-uploading audio
+        if not audio_key:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT "audio_key" FROM "MockListeningConfig" WHERE "exam_id"=%s', [exam_id])
+                existing_row = cursor.fetchone()
+                if existing_row and existing_row[0]:
+                    audio_key = existing_row[0]
+        if not audio_key and groups:
+            audio_key = next((g.audio_key for g in groups if g.audio_key), None)
+
+        # Group existing Listening blocks into actual Parts (not flat question groups)
+        groups_by_part: dict[int, list[MockQuestionGroup]] = {}
+        unassigned: list[MockQuestionGroup] = []
+        for g in groups:
+            if g.part_number is not None:
+                groups_by_part.setdefault(g.part_number, []).append(g)
+            else:
+                unassigned.append(g)
+        for idx, g in enumerate(unassigned):
+            target_part = idx + 1
+            while target_part in groups_by_part:
+                target_part += 1
+            groups_by_part.setdefault(target_part, []).append(g)
+
+        for idx_ts, ts_item in enumerate(normalized_ts):
             p_num = ts_item["partNumber"]
-            part_groups = [group for group in groups if group.part_number == p_num]
+            part_groups = groups_by_part.get(p_num, [])
             matched = (
                 next((group for group in part_groups if group.id == ts_item["groupId"]), None)
                 or next((group for group in part_groups if group.audio_key), None)
                 or next(iter(part_groups), None)
-                or next((group for group in groups if group.part_number is None and group.sort_order == p_num - 1), None)
             )
+            # Compute this part's slice duration cleanly
+            part_dur: int | None = None
+            if ts_item["endSec"] is not None and ts_item["endSec"] > ts_item["startSec"]:
+                part_dur = int(math.ceil(ts_item["endSec"] - ts_item["startSec"]))
+            elif idx_ts + 1 < len(normalized_ts) and normalized_ts[idx_ts + 1]["startSec"] > ts_item["startSec"]:
+                part_dur = int(math.ceil(normalized_ts[idx_ts + 1]["startSec"] - ts_item["startSec"]))
+            elif duration_sec and duration_sec > ts_item["startSec"]:
+                part_dur = int(math.ceil(duration_sec - ts_item["startSec"]))
+
             if matched:
                 ts_item["groupId"] = matched.id
-                upd = []
-                if audio_key:
-                    matched.audio_key = audio_key
-                    upd.append("audio_key")
-                if ts_item["endSec"] is not None and ts_item["endSec"] > ts_item["startSec"]:
-                    part_dur = int(math.ceil(ts_item["endSec"] - ts_item["startSec"]))
-                    matched.audio_duration_sec = part_dur
-                    upd.append("audio_duration_sec")
-                elif duration_sec and not matched.audio_duration_sec:
-                    matched.audio_duration_sec = int(duration_sec)
-                    upd.append("audio_duration_sec")
-                if upd:
-                    matched.save(update_fields=upd)
+                for grp in part_groups:
+                    upd = []
+                    if audio_key and grp.audio_key != audio_key:
+                        grp.audio_key = audio_key
+                        upd.append("audio_key")
+                    if grp.id == matched.id:
+                        if part_dur is not None and grp.audio_duration_sec != part_dur:
+                            grp.audio_duration_sec = part_dur
+                            upd.append("audio_duration_sec")
+                    elif part_dur is not None and grp.audio_duration_sec != part_dur:
+                        grp.audio_duration_sec = part_dur
+                        upd.append("audio_duration_sec")
+                    if upd:
+                        grp.save(update_fields=upd)
 
         if audio_key and groups:
             for g in groups:
@@ -2605,44 +2783,16 @@ def save_listening_timestamps(
                     g.audio_key = audio_key
                     g.save(update_fields=["audio_key"])
 
-        resolved_url = audio_url
-        if not resolved_url and groups and groups[0].audio_key:
-            resolved_url = media_url(groups[0].id, "audio")
-        if not audio_key and groups and groups[0].audio_key:
-            audio_key = groups[0].audio_key
-
-        if duration_sec is None and normalized_ts:
-            max_end = max((t["endSec"] or t["startSec"] for t in normalized_ts), default=0)
-            if max_end > 0:
-                duration_sec = int(math.ceil(max_end))
-
-        ts_json = json.dumps(normalized_ts)
-        section_id = section.id if section else None
-
-        with connection.cursor() as cursor:
-            cursor.execute('SELECT 1 FROM "MockListeningConfig" WHERE "exam_id"=%s', [exam_id])
-            exists = bool(cursor.fetchone())
-            if exists:
-                cursor.execute(
-                    """
-                    UPDATE "MockListeningConfig"
-                    SET "section_id"=%s, "audio_key"=COALESCE(%s, "audio_key"),
-                        "audio_url"=COALESCE(%s, "audio_url"),
-                        "duration_sec"=COALESCE(%s, "duration_sec"),
-                        "timestamps"=%s, "updated_at"=CURRENT_TIMESTAMP
-                    WHERE "exam_id"=%s
-                    """,
-                    [section_id, audio_key, resolved_url, duration_sec, ts_json, exam_id],
-                )
-            else:
-                cursor.execute(
-                    """
-                    INSERT INTO "MockListeningConfig"
-                    ("exam_id", "section_id", "audio_key", "audio_url", "duration_sec", "timestamps", "updated_at")
-                    VALUES (%s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
-                    """,
-                    [exam_id, section_id, audio_key, resolved_url, duration_sec, ts_json],
-                )
+        first_group_id = next((g.id for g in groups if g.audio_key), groups[0].id if groups else None)
+        save_listening_timestamps_in_tx(
+            exam_id=exam_id,
+            section_id=section.id if section else None,
+            timestamps=normalized_ts,
+            audio_key=audio_key,
+            audio_url=audio_url,
+            duration_sec=duration_sec,
+            first_group_id=first_group_id,
+        )
         bump(exam)
 
     return get_listening_timestamps(exam_id)
@@ -2672,7 +2822,22 @@ def get_listening_timestamps(exam_id: str) -> dict:
                 ts_val = []
         audio_key = row[2]
         audio_url = row[3]
-        timestamps = ts_val if isinstance(ts_val, list) else []
+        raw_timestamps = ts_val if isinstance(ts_val, list) else []
+        timestamps = []
+        for item in raw_timestamps:
+            if not isinstance(item, dict):
+                continue
+            start_v = item.get("startSec") if item.get("startSec") is not None else item.get("audioStartSeconds", 0.0)
+            end_v = item.get("endSec") if item.get("endSec") is not None else item.get("audioEndSeconds")
+            timestamps.append(
+                {
+                    **item,
+                    "startSec": start_v,
+                    "endSec": end_v,
+                    "audioStartSeconds": start_v,
+                    "audioEndSeconds": end_v,
+                }
+            )
 
         # Verify cached single-audio config still matches the current Listening groups
         # so re-importing/replacing groups can never leave a stale demo recording active.
