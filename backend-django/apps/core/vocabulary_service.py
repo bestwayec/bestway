@@ -235,13 +235,19 @@ def borrow_platform_distractors(
         collected.append(clean)
         return len(collected) >= needed
 
-    base_qs = VocabularyWord.objects.filter(is_archived=False)
-    set_id = getattr(vocab_set, "id", None)
-    if set_id:
-        base_qs = base_qs.exclude(set_id=set_id)
+    base_qs = None
+    try:
+        candidate_qs = VocabularyWord.objects.filter(is_archived=False)
+        if hasattr(candidate_qs, "exclude") and hasattr(candidate_qs, "filter"):
+            set_id = getattr(vocab_set, "id", None)
+            if set_id:
+                candidate_qs = candidate_qs.exclude(set_id=set_id)
+            base_qs = candidate_qs
+    except Exception:
+        base_qs = None
 
     # 1. Same exam_track or same level first
-    if vocab_set is not None:
+    if base_qs is not None and vocab_set is not None:
         from django.db.models import Q
 
         track = (getattr(vocab_set, "exam_track", None) or "").strip().lower()
@@ -262,20 +268,21 @@ def borrow_platform_distractors(
                 pass
 
     # 2. General platform pool (public sets first, then all active sets)
-    try:
-        pub_rows = list(base_qs.filter(set__is_public=True).values_list(field, flat=True)[:60])
-        random.shuffle(pub_rows)
-        for row in pub_rows:
-            if _add(row):
-                return collected
-        if len(collected) < needed:
-            any_rows = list(base_qs.values_list(field, flat=True)[:60])
-            random.shuffle(any_rows)
-            for row in any_rows:
+    if base_qs is not None:
+        try:
+            pub_rows = list(base_qs.filter(set__is_public=True).values_list(field, flat=True)[:60])
+            random.shuffle(pub_rows)
+            for row in pub_rows:
                 if _add(row):
                     return collected
-    except Exception:
-        pass
+            if len(collected) < needed:
+                any_rows = list(base_qs.values_list(field, flat=True)[:60])
+                random.shuffle(any_rows)
+                for row in any_rows:
+                    if _add(row):
+                        return collected
+        except Exception:
+            pass
 
     # 3. Built-in fallback pool
     fallback = list(BUILTIN_FALLBACK_UZBEK if field == "uzbek" else BUILTIN_FALLBACK_ENGLISH)
