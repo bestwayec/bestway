@@ -82,9 +82,13 @@ def task_scope(tree, media_exists):
         part_audio = {}
         if skill == 'listening' and exam_type != 'multilevel':
             for unit in exam_content_units(groups, skill):
-                owners = [g['audioKey'] for g in unit if g.get('audioKey')]
+                # Every group in a shared-audio part points at the same recording key.
+                # Count distinct owners, not the number of groups, so continuation
+                # groups in one part are not mistaken for conflicting audio owners.
+                owners = {g['audioKey'] for g in unit if g.get('audioKey')}
                 if len(owners) == 1:
-                    part_audio.update((id(group), owners[0]) for group in unit)
+                    owner = next(iter(owners))
+                    part_audio.update((id(group), owner) for group in unit)
         for index, group in enumerate(groups):
             if exam_type == 'multilevel':
                 if index >= len(spec[skill]['parts']):

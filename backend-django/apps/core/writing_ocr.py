@@ -28,7 +28,8 @@ WRITING_EVAL_SYSTEM_PROMPT = (
     "task_achievement (number), coherence_cohesion (number), lexical_resource (number), "
     "grammatical_range (number), overall_band (number), strengths (array of strings), "
     "weaknesses (array of strings), feedback (string), mistakes_and_fixes (array of {original, corrected, explanation}), "
-    "vocabulary_upgrades (array of {original, alternative, explanation}), band_8_rewrite (string)."
+    "improvement_tips (array of strings), vocabulary_upgrades (array of {original, alternative, explanation}), "
+    "band_8_rewrite (string)."
 )
 
 DEFAULT_GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
@@ -345,9 +346,17 @@ def _normalize_eval_dict(raw: dict, word_count: int, provider: str) -> dict:
     feedback = str(raw.get("feedback") or "").strip() or (
         f"Overall Band {overall:.1f} (TA: {ta:.1f}, CC: {cc:.1f}, LR: {lr:.1f}, GRA: {gra:.1f})."
     )
-    mistakes = raw.get("mistakes_and_fixes") if isinstance(raw.get("mistakes_and_fixes"), list) else []
+    raw_mistakes = raw.get("mistakes_and_fixes")
+    if not isinstance(raw_mistakes, list):
+        raw_mistakes = raw.get("corrections")
+    if not isinstance(raw_mistakes, list):
+        raw_mistakes = raw.get("specific_corrections")
+    mistakes = raw_mistakes if isinstance(raw_mistakes, list) else []
     vocab = raw.get("vocabulary_upgrades") if isinstance(raw.get("vocabulary_upgrades"), list) else []
-    rewrite = str(raw.get("band_8_rewrite") or "").strip()
+    tips = raw.get("improvement_tips") if isinstance(raw.get("improvement_tips"), list) else None
+    if tips is None:
+        tips = raw.get("tips") if isinstance(raw.get("tips"), list) else weaknesses
+    rewrite = str(raw.get("band_8_rewrite") or raw.get("model_answer") or "").strip()
 
     return {
         "task_achievement": ta,
@@ -360,6 +369,8 @@ def _normalize_eval_dict(raw: dict, word_count: int, provider: str) -> dict:
         "weaknesses": weaknesses,
         "feedback": feedback,
         "mistakes_and_fixes": mistakes,
+        "corrections": mistakes,
+        "improvement_tips": [str(t) for t in tips if t],
         "vocabulary_upgrades": vocab,
         "band_8_rewrite": rewrite,
         "provider": provider,
@@ -371,6 +382,7 @@ def _normalize_eval_dict(raw: dict, word_count: int, provider: str) -> dict:
         "grammaticalRange": gra,
         "overallBand": overall,
         "wordCount": word_count,
+        "improvementTips": [str(t) for t in tips if t],
         "criteriaScores": {
             "task_achievement": ta,
             "coherence_cohesion": cc,
@@ -415,37 +427,38 @@ def evaluate_writing_text(text: str, task_prompt: str = "", task_type: str = "ta
         f"Student Essay:\n{text}"
     )
 
-    # Tier 1: OpenRouter
+    # Tier 1: OpenRouter free-model chain (openrouter/free first, then free fallbacks)
     or_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if or_key:
-        try:
-            base_url = (os.environ.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
-            model = (os.environ.get("OPENROUTER_EVAL_MODEL") or os.environ.get("OPENROUTER_MODEL", "deepseek/deepseek-v4.1-flash")).strip() or "deepseek/deepseek-v4.1-flash"
-            resp = _post_json(
-                f"{base_url}/chat/completions",
-                {
-                    "model": model,
-                    "messages": [
-                        {"role": "system", "content": WRITING_EVAL_SYSTEM_PROMPT},
-                        {"role": "user", "content": user_message},
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "temperature": 0.2,
-                    "max_tokens": 1500,
-                },
-                {
-                    "Authorization": f"Bearer {or_key}",
-                    "HTTP-Referer": "https://bestwayec.uz",
-                    "X-Title": "BestWay Writing Evaluator",
-                },
-                timeout=8.0,
-            )
-            content = (((resp.get("choices") or [{}])[0]).get("message") or {}).get("content", "")
-            parsed = _parse_json_object(content)
-            if parsed:
-                return _normalize_eval_dict(parsed, word_count=word_count, provider="openrouter")
-        except Exception as e:
-            logger.warning("OpenRouter evaluate_writing_text failed: %s", e)
+        from .openrouter_free import free_models, openrouter_url
+        base_url = openrouter_url()
+        for model in free_models():
+            try:
+                resp = _post_json(
+                    base_url,
+                    {
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": WRITING_EVAL_SYSTEM_PROMPT},
+                            {"role": "user", "content": user_message},
+                        ],
+                        "response_format": {"type": "json_object"},
+                        "temperature": 0.2,
+                        "max_tokens": 1500,
+                    },
+                    {
+                        "Authorization": f"Bearer {or_key}",
+                        "HTTP-Referer": "https://bestwayec.uz",
+                        "X-Title": "BestWay Writing Evaluator",
+                    },
+                    timeout=8.0,
+                )
+                content = (((resp.get("choices") or [{}])[0]).get("message") or {}).get("content", "")
+                parsed = _parse_json_object(content)
+                if parsed:
+                    return _normalize_eval_dict(parsed, word_count=word_count, provider="openrouter")
+            except Exception as e:
+                logger.warning("OpenRouter evaluate_writing_text failed for %s: %s", model, type(e).__name__)
 
     # Tier 2: xKiro
     xk_key = os.environ.get("XKIRO_API_KEY", "").strip()

@@ -340,6 +340,20 @@ def _generate_c1_model_answer(prompt: str, user_text: str, skill: str = "writing
     return f"### {topic_title} (C1 Academic Model Answer)\n\n{intro}\n\n{body1}\n\n{body2}\n\n{conclusion}"
 
 
+def _cefr_for_band(band: float) -> str:
+    if band >= 8.5:
+        return "C2"
+    if band >= 7.0:
+        return "C1"
+    if band >= 5.5:
+        return "B2"
+    if band >= 4.0:
+        return "B1"
+    if band >= 3.0:
+        return "A2"
+    return "A1"
+
+
 def evaluate_text_instant(
     text: str,
     prompt: str = "",
@@ -347,11 +361,69 @@ def evaluate_text_instant(
     task_type: str = "task2",
     program: str = "IELTS",
 ) -> Dict[str, Any]:
-    """Fail closed until an evidence-backed instant assessment is available."""
-    from common.api.exceptions import ContractAPIException
+    """Evaluate Writing (Task 1/2) or Speaking (Parts 1-3) through OpenRouter free AI.
 
-    raise ContractAPIException(
-        'INSTANT_ASSESSMENT_UNAVAILABLE',
-        'Tezkor baholash vaqtincha mavjud emas. Imtihon natijalari sahifasidan foydalaning.',
-        503,
-    )
+    The call fails closed with 503 when OpenRouter or every free fallback model
+    is unavailable; no synthetic band is invented.
+    """
+    from common.api.exceptions import ContractAPIException
+    from . import openrouter_free
+
+    normalized_skill = "speaking" if str(skill).lower() == "speaking" else "writing"
+    try:
+        result = openrouter_free.evaluate_ielts_response(
+            skill=normalized_skill,
+            text=text,
+            prompt=prompt,
+            task_type=task_type,
+            word_count=len(str(text).split()),
+        )
+    except openrouter_free.OpenRouterUnavailable:
+        raise ContractAPIException(
+            'INSTANT_ASSESSMENT_UNAVAILABLE',
+            'Tezkor baholash vaqtincha mavjud emas. Imtihon natijalari sahifasidan foydalaning.',
+            503,
+        ) from None
+
+    criteria = result["criteria"]
+    criterion_labels = {
+        "task_achievement": "Task Achievement / Task Response",
+        "coherence_cohesion": "Coherence and Cohesion",
+        "lexical_resource": "Lexical Resource",
+        "grammatical_range": "Grammatical Range and Accuracy",
+        "fluency_coherence": "Fluency and Coherence",
+        "pronunciation": "Pronunciation",
+    }
+    criteria_scores = {
+        key: {
+            "criterion": criterion_labels.get(key, key.replace("_", " ").title()),
+            "score": value,
+            "band": value,
+            "feedback": next((s for s in result.get("strengths", []) if s), ""),
+        }
+        for key, value in criteria.items()
+    }
+    overall = result["overall_band"]
+    return {
+        "skill": normalized_skill,
+        "program": program,
+        "available": True,
+        "provider": result["provider"],
+        "model": result["model"],
+        "band": overall,
+        "overall_band": overall,
+        "overallBand": overall,
+        "cefr_level": _cefr_for_band(overall),
+        "word_count": result.get("word_count", len(str(text).split())),
+        "criteria": criteria,
+        "criteria_scores": criteria_scores,
+        "strengths": result["strengths"],
+        "weaknesses": result["weaknesses"],
+        "corrections": result["corrections"],
+        "mistakes_and_fixes": result["corrections"],
+        "grammar_corrections": result["corrections"],
+        "improvement_tips": result["improvement_tips"],
+        "vocabulary_upgrades": result["vocabulary_upgrades"],
+        "model_answer": result.get("model_answer") or result.get("band_8_rewrite") or "",
+        "summary": result["feedback"],
+    }

@@ -5,6 +5,10 @@ export interface ContentGroup {
   stimulusRef?: string | null;
   partNumber?: number | null;
   hasAudio?: boolean;
+  audioStartSeconds?: number | null;
+  audioEndSeconds?: number | null;
+  startSec?: number | null;
+  endSec?: number | null;
 }
 
 export interface ContentUnit<T extends ContentGroup> {
@@ -23,9 +27,31 @@ export function examContentUnits<T extends ContentGroup>(
   const explicit = new Map<string, ContentUnit<T>>();
   let previousText = "";
   let previousPassage: string | undefined;
+  let previousListeningRef: string | null = null;
+  let previousListeningSlice: string | null = null;
   for (const [index, group] of groups.entries()) {
-    const ref = skill === "reading" ? group.stimulusRef :
-      skill === "listening" && canonicalListening && group.partNumber ? String(group.partNumber) : null;
+    let ref: string | null = null;
+    if (skill === "reading") {
+      ref = group.stimulusRef ?? null;
+    } else if (skill === "listening" && canonicalListening) {
+      const start = group.audioStartSeconds ?? group.startSec;
+      const end = group.audioEndSeconds ?? group.endSec;
+      const slice = start != null && end != null ? `${start}:${end}` : null;
+      if (group.partNumber) {
+        ref = String(group.partNumber);
+      } else {
+        // Continuation groups can arrive without an explicit partNumber in legacy
+        // content. Resolve them from an authored "Part N" title, their shared audio
+        // slice, or the preceding part instead of creating a bogus extra tab.
+        const titlePart = group.title?.match(/\bpart\s+([1-9][0-9]*)\b/i)?.[1];
+        const sameSlice = slice != null && slice === previousListeningSlice;
+        if (titlePart) ref = titlePart;
+        else if (slice && !sameSlice) ref = `time:${slice}`;
+        else ref = previousListeningRef;
+      }
+      if (ref) previousListeningRef = ref;
+      previousListeningSlice = slice;
+    }
     const text = skill === "reading" && !ref ? (group.passageText ?? "").trim().replace(/\s+/g, " ") : "";
     const passage = text ? group.title?.match(/\bpassage\s+([1-9][0-9]*)\b/i)?.[1] : undefined;
     const samePassage = !passage || !previousPassage || passage === previousPassage;

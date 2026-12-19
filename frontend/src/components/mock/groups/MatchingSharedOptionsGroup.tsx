@@ -117,8 +117,8 @@ export function MatchingSharedOptionsGroup({
               onClick={() => review?.onLocate?.(q.id)}
               className="scroll-mt-[var(--bw-sticky-offset,7rem)] py-2"
             >
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <div className="w-full min-w-0">
+                <div className="flex w-full min-w-0 items-start gap-2.5">
                   <span
                     className={cn(
                       "mt-0.5 grid h-7 min-w-7 shrink-0 place-items-center rounded-field px-1 text-xs font-bold tabular-nums sm:text-sm",
@@ -127,7 +127,7 @@ export function MatchingSharedOptionsGroup({
                   >
                     {numberLabel}
                   </span>
-                  <div className="min-w-0 flex-1 pt-0.5 text-sm leading-snug text-fg sm:text-[15px]">
+                  <div className="w-full min-w-0 flex-1 break-words pt-0.5 text-sm leading-snug text-fg sm:text-[15px]">
                     {q.prompt?.trim() ? (
                       <AnnotatableQuestionText
                         inline
@@ -142,7 +142,7 @@ export function MatchingSharedOptionsGroup({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                <div className="mt-3 flex w-full min-w-0 flex-wrap items-center gap-2">
                   {useSelect ? (
                     <select
                       aria-label={tg("questionOptions", { number: numberLabel })}
@@ -170,7 +170,7 @@ export function MatchingSharedOptionsGroup({
                     </select>
                   ) : (
                     <div
-                      className="flex flex-wrap gap-1"
+                      className="flex min-w-0 flex-wrap gap-2"
                       role="radiogroup"
                       aria-label={tg("questionOptions", { number: numberLabel })}
                     >
@@ -209,14 +209,16 @@ export function MatchingSharedOptionsGroup({
                       })}
                     </div>
                   )}
-                  {review ? (
-                    <ReviewInlinePill questionId={q.id} state={rState} onLocate={review.onLocate} />
-                  ) : (
-                    <QuestionFlagButton
-                      isFlagged={flaggedQuestions?.has(q.id)}
-                      onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-                    />
-                  )}
+                  <span className="ml-auto shrink-0">
+                    {review ? (
+                      <ReviewInlinePill questionId={q.id} state={rState} onLocate={review.onLocate} />
+                    ) : (
+                      <QuestionFlagButton
+                        isFlagged={flaggedQuestions?.has(q.id)}
+                        onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+                      />
+                    )}
+                  </span>
                 </div>
               </div>
 

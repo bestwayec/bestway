@@ -174,9 +174,8 @@ def rate(job,input,role,grader):
     cached=AssessmentEvaluation.objects.filter(job_id=job.id,role=role,status='SUCCEEDED').order_by('-completed_at').first()
     if cached:
         identity = (cached.provider, cached.model)
-        if cached.input_hash != input_hash or (grader is providers.assess and identity not in (
-            (provider, model), ('SYSTEM_FALLBACK', 'ZERO_FALLBACK'),
-        )):
+        accepted = set(providers.accepted_models(role)) | {('SYSTEM_FALLBACK', 'ZERO_FALLBACK')}
+        if cached.input_hash != input_hash or (grader is providers.assess and identity not in accepted):
             raise results.ProviderError('ASSESSMENT_PROVIDER_CHANGED')
         return cached.id,results.validate(cached.result,input)
     with transaction.atomic():
