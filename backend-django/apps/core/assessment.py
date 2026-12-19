@@ -1,8 +1,10 @@
 """Durable assessment ledger, authorized projections and serialized review."""
+import copy
 import math
 import os
 from random import uniform
 from datetime import timedelta
+from types import SimpleNamespace
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -108,10 +110,16 @@ def for_attempt(actor,identifier):
         value.update(teacherReviewed=final_visible and (job.final_score_source=='TEACHER' or job.id in reviewed_ids),
             evaluation=dict(result=evaluation.result,provider=evaluation.provider,model=evaluation.model) if evaluation and evaluation.result else None,
             parts=[{k:p[k] for k in ('id','max','task','context','imageGroupId') if k in p} for p in input['parts']],submissions=[])
+        if isinstance(value.get('approvedFeedback'), dict) and value['approvedFeedback'].get('writingReport'):
+            value['writingReport'] = value['approvedFeedback']['writingReport']
+        elif isinstance(value.get('finalResult'), dict) and value['finalResult'].get('writingReport'):
+            value['writingReport'] = value['finalResult']['writingReport']
         if input.get('practiceMode')=='PARTIAL':value.update(practiceMode='PARTIAL',rawMax=sum(p['max'] for p in input['parts']))
         active_res = value['approvedFeedback'] or value['finalResult'] or (evaluation.result if evaluation else None)
         if active_res:
             value['diagnosticFeedback'] = results.format_diagnostic_feedback(active_res, input)
+            if isinstance(value['diagnosticFeedback'], dict) and value['diagnosticFeedback'].get('writingReport'):
+                value['writingReport'] = value['diagnosticFeedback']['writingReport']
             tr = active_res.get('topic_relevance') or active_res.get('topicRelevance') or 'on_topic'
             otr = str(active_res.get('off_topic_reason') or active_res.get('offTopicReason') or '').strip()
             is_ot = bool(active_res.get('off_topic') or active_res.get('offTopic') or tr in ('off_topic', 'memorized_or_irrelevant'))
@@ -365,14 +373,30 @@ def validate_draft_parts(snapshot, parts):
             results.fail('Unknown rubric part')
         try:
             if snapshot['program'] == 'MULTILEVEL':
-                if 'criteria' in part:
+                if snapshot.get('skill') == 'writing' and 'criteria' in part:
+                    # Multilevel Writing v2: four criteria per task, optionally with an explicit task score.
+                    allowed = set(results.writing_rubric.MULTILEVEL_CRITERIA)
+                    criteria = part.get('criteria') or {}
+                    if not isinstance(criteria, dict) or not set(criteria) <= allowed:
+                        results.invalid()
+                    for value in criteria.values():
+                        results.number(value, limits[part['id']], half=True)
+                    if 'rawScore' in part:
+                        results.number(part['rawScore'], limits[part['id']], half=True)
+                else:
+                    if 'criteria' in part:
+                        results.invalid()
+                    if 'rawScore' in part:
+                        results.number(part['rawScore'], limits[part['id']], half=True)
+            else:
+                criteria = part.get('criteria') or {}
+                if not set(criteria) <= set(results.keys(snapshot)):
                     results.invalid()
                 if 'rawScore' in part:
-                    results.number(part['rawScore'], limits[part['id']], half=True)
-            else:
-                if 'rawScore' in part or not set(part.get('criteria') or {}) <= set(results.keys(snapshot)):
-                    results.invalid()
-                for value in (part.get('criteria') or {}).values():
+                    if snapshot.get('skill') != 'writing':
+                        results.invalid()
+                    results.number(part['rawScore'], 9, half=True)
+                for value in criteria.values():
                     results.number(value, 9, half=True)
         except results.ProviderError:
             results.fail('Draft scores must use the configured criteria and score limits')
@@ -442,7 +466,33 @@ def review(actor,identifier,data):
                 audit_details['evaluationId'] = evaluated.id
             else:
                 parts = validate_draft_parts(input, data.get('parts') or [])
-                result=results.teacher_result(input,job.final_result or results.empty(input),parts)
+                base_result = job.final_result or (evaluated.result if evaluated else None) or results.empty(input)
+                result=results.teacher_result(input,base_result,parts)
+                if data.get('feedback') is not None:
+                    feedback_payload = copy.deepcopy(data['feedback'])
+                    if isinstance(feedback_payload, dict) and isinstance(feedback_payload.get('parts'), list):
+                        result_parts = {p['id']: p for p in result['parts']}
+                        synced_parts = []
+                        for feedback_part in feedback_payload['parts']:
+                            if not isinstance(feedback_part, dict):
+                                continue
+                            feedback_part = dict(feedback_part)
+                            scored = result_parts.get(feedback_part.get('id'))
+                            if scored is not None:
+                                feedback_part['rawScore'] = scored['rawScore']
+                                feedback_part['criteria'] = scored['criteria']
+                                feedback_part.setdefault('evidence', scored['evidence'])
+                                feedback_part.setdefault('feedback', scored['feedback'])
+                                if 'evidenceQuotes' in scored:
+                                    feedback_part.setdefault('evidenceQuotes', scored['evidenceQuotes'])
+                                else:
+                                    feedback_part.pop('evidenceQuotes', None)
+                            synced_parts.append(feedback_part)
+                        feedback_payload['parts'] = synced_parts
+                    try:
+                        result=results.feedback_edit(feedback_payload,result)
+                    except results.ProviderError:
+                        fail('ASSESSMENT_INVALID_FEEDBACK','Feedback must use the saved parts and valid text fields')
                 audit_details['parts'] = parts
             score=results.score(input,result)['score']
             if score is None:results.fail('Complete rubric scores are required')
@@ -615,6 +665,153 @@ def record_legacy_grade(attempt_id,question_id):
     update(job,teacher_score=score,final_score=score,final_score_source='TEACHER',final_result=result,approved_feedback=result,status='SUCCEEDED',failure_code=None,lease_token=None,lease_expires_at=None,completed_at=timezone.now(),version=F('version')+1)
 
 
+def _extract_writing_task_overrides(data):
+    for key in ('writing_tasks', 'writingTasks', 'tasks', 'parts'):
+        value = data.get(key)
+        if isinstance(value, list) and value:
+            return value
+    return []
+
+
+def _list_of_strings(value, limit=3):
+    if isinstance(value, str):
+        value = [line.strip() for line in value.splitlines() if line.strip()]
+    if not isinstance(value, list):
+        return []
+    cleaned = []
+    for item in value:
+        text_value = str(item).strip() if item is not None else ''
+        if text_value and text_value not in cleaned:
+            cleaned.append(text_value)
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
+
+def _normalize_writing_task_override(task, *, is_multilevel):
+    from . import writing_rubric
+
+    if not isinstance(task, dict):
+        fail('VALIDATION_ERROR', 'Writing task must be an object', 400)
+    identifier = str(task.get('id') or task.get('partId') or task.get('questionId') or '').strip()
+    if not identifier:
+        fail('VALIDATION_ERROR', 'Writing task id is required', 400)
+    raw_max = task.get('max', task.get('maxScore'))
+    if raw_max is None:
+        raw_max = writing_rubric.MULTILEVEL_TASK_MAX.get(identifier, 6) if is_multilevel else 9
+    try:
+        maximum = float(raw_max)
+    except (TypeError, ValueError):
+        fail('SCORE_OUT_OF_RANGE', 'Invalid writing task maximum', 400)
+    if not math.isfinite(maximum) or maximum <= 0:
+        fail('SCORE_OUT_OF_RANGE', 'Invalid writing task maximum', 400)
+    criteria_keys = writing_rubric.MULTILEVEL_CRITERIA if is_multilevel else writing_rubric.IELTS_CRITERIA_KEYS
+    raw_criteria = task.get('criteria') if isinstance(task.get('criteria'), dict) else {}
+    explicit = task.get('rawScore', task.get('taskScore', task.get('band')))
+    if explicit is None and isinstance(task.get('score'), (int, float)) and not isinstance(task.get('score'), bool):
+        explicit = task.get('score')
+    criteria = {}
+    if raw_criteria:
+        try:
+            criteria = writing_rubric.normalize_criteria(raw_criteria, criteria_keys, maximum=maximum, require_all=True)
+        except ValueError:
+            fail('VALIDATION_ERROR', 'Each writing task needs all four criteria in 0.5 steps within its maximum', 400)
+    if criteria:
+        computed = (
+            writing_rubric.multilevel_task_score(criteria, maximum)
+            if is_multilevel
+            else writing_rubric.ielts_task_band(criteria)
+        )
+        if computed is None:
+            fail('VALIDATION_ERROR', 'Writing task criteria are incomplete', 400)
+    else:
+        computed = None
+    if explicit is not None:
+        if isinstance(explicit, bool) or not isinstance(explicit, (int, float)) or not math.isfinite(float(explicit)):
+            fail('SCORE_OUT_OF_RANGE', 'Writing task score must be a number', 400)
+        if not 0 <= float(explicit) <= maximum or not writing_rubric.is_half_step(float(explicit)):
+            fail('SCORE_OUT_OF_RANGE', f'Writing task score must use 0.5 steps between 0 and {maximum:g}', 400)
+        task_score = float(explicit)
+    elif computed is not None:
+        task_score = computed
+    else:
+        fail('SCORE_REQUIRED', 'Provide four criteria or a task score for each writing task', 400)
+    corrections = []
+    source_corrections = task.get('corrections') if isinstance(task.get('corrections'), list) else []
+    for item in source_corrections:
+        if not isinstance(item, dict):
+            continue
+        original = str(item.get('original') or item.get('mistake') or '').strip()
+        corrected = str(item.get('corrected') or item.get('fix') or item.get('correction') or '').strip()
+        reason = str(item.get('reason') or item.get('explanation') or item.get('why') or '').strip()
+        if original and corrected:
+            corrections.append(dict(original=original, corrected=corrected, reason=reason))
+    summary = task.get('summary')
+    if not isinstance(summary, str):
+        summary = task.get('feedback') if isinstance(task.get('feedback'), str) else ''
+    feedback_value = task.get('feedback') if isinstance(task.get('feedback'), dict) else {}
+    task_type = 'task2' if ('task2' in identifier.lower() or str(task.get('type') or '') == 'essay_task2' or identifier == 'publication') else 'task1'
+    return dict(
+        id=identifier,
+        taskType=task_type,
+        max=maximum,
+        maxScore=maximum,
+        criteria=criteria,
+        taskScore=task_score,
+        band=task_score,
+        score=task_score,
+        strengths=_list_of_strings(task.get('strengths') if task.get('strengths') is not None else feedback_value.get('strengths')),
+        improvements=_list_of_strings(task.get('improvements') if task.get('improvements') is not None else feedback_value.get('issues')),
+        corrections=corrections,
+        summary=str(summary or '').strip(),
+    )
+
+
+def _existing_writing_tasks(job, *, is_multilevel):
+    result = getattr(job, 'final_result', None) or getattr(job, 'approved_feedback', None)
+    if not isinstance(result, dict) or not isinstance(result.get('parts'), list):
+        return []
+    tasks = []
+    for part in result['parts']:
+        if not isinstance(part, dict) or not part.get('id'):
+            continue
+        if not isinstance(part.get('criteria'), dict) or not part.get('criteria'):
+            continue
+        if not is_multilevel and not any(k in part['criteria'] for k in ('ta', 'cc', 'lr', 'gra')):
+            continue
+        try:
+            tasks.append(_normalize_writing_task_override(dict(part, rawScore=part.get('rawScore')), is_multilevel=is_multilevel))
+        except Exception:
+            continue
+    return tasks
+
+
+def _build_writing_report(tasks, *, is_multilevel, partial=False):
+    from .writing_grading import build_writing_report
+
+    report = build_writing_report(tasks, program='MULTILEVEL' if is_multilevel else 'IELTS', partial=partial)
+    return report
+
+
+def _update_writing_answers(attempt_id, actor, job, tasks, fallback_comment, now):
+    snapshot = getattr(job, 'input_snapshot', None)
+    if not isinstance(snapshot, dict):
+        return
+    response_map = {}
+    for part in snapshot.get('parts') or []:
+        if isinstance(part, dict) and part.get('id'):
+            response_map[part['id']] = [r.get('questionId') for r in part.get('responses') or [] if isinstance(r, dict) and r.get('questionId')]
+    for task in tasks:
+        qids = response_map.get(task['id'], [])
+        if not qids:
+            continue
+        feedback_text = task.get('summary') or fallback_comment
+        values = dict(score=task['taskScore'], is_graded=True, graded_by_id=actor.id, rubric_scores=task['criteria'], updated_at=now)
+        if feedback_text:
+            values['feedback'] = feedback_text
+        MockAnswer.objects.filter(attempt_id=attempt_id, question_id__in=qids).update(**values)
+
+
 def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
     if actor.role not in ('teacher', 'admin', 'super_admin'):
         fail('FORBIDDEN', 'Staff access required', 403)
@@ -642,8 +839,9 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
         speaking_score = data.get('speakingScore')
     teacher_comment = str(data.get('teacher_comment') or data.get('teacherComment') or data.get('comment') or '').strip()
     criteria_scores = data.get('criteria_scores') or data.get('criteriaScores') or {}
+    is_multilevel = attempt.exam.type == 'multilevel'
 
-    maximum = 75 if attempt.exam.type == 'multilevel' else 9
+    maximum = 75 if is_multilevel else 9
     def validated_score(value):
         if value is None:
             return None
@@ -659,13 +857,74 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
     w_score_val = validated_score(writing_score)
     s_score_val = validated_score(speaking_score)
 
-    if final_score_val is None and w_score_val is None and s_score_val is None:
+    if final_score_val is None and w_score_val is None and s_score_val is None and not _extract_writing_task_overrides(data):
         fail('SCORE_REQUIRED', 'Baho kiritilishi shart', 400)
 
     now = timezone.now()
     jobs = list(AssessmentJob.objects.filter(attempt_id=attempt_id))
     if any(job.status != 'SUCCEEDED' for job in jobs):
         fail('ASSESSMENT_SKILL_REVIEW_REQUIRED', 'Review the pending Writing and Speaking skills separately', 409)
+    writing_job = next((job for job in jobs if job.skill == 'writing'), None)
+    raw_writing_tasks = _extract_writing_task_overrides(data)
+    writing_tasks = []
+    writing_report = None
+    writing_feedback_payload = data.get('writing_feedback') or data.get('writingFeedback')
+    if not isinstance(writing_feedback_payload, dict):
+        writing_feedback_payload = data.get('feedback') if isinstance(data.get('feedback'), dict) else {}
+    if raw_writing_tasks:
+        normalized_overrides = [_normalize_writing_task_override(task, is_multilevel=is_multilevel) for task in raw_writing_tasks]
+        override_by_id = {task['id']: task for task in normalized_overrides}
+        existing = _existing_writing_tasks(writing_job, is_multilevel=is_multilevel) if writing_job else []
+        merged = [existing_task for existing_task in existing if existing_task['id'] not in override_by_id]
+        merged.extend(normalized_overrides)
+        order = [task['id'] for task in existing]
+        merged.sort(key=lambda task: order.index(task['id']) if task['id'] in order else len(order))
+        writing_tasks = merged
+        partial_writing = bool(
+            getattr(attempt, 'flow_mode', None) == 'partial_practice'
+            or (
+                writing_job is not None
+                and isinstance(getattr(writing_job, 'input_snapshot', None), dict)
+                and writing_job.input_snapshot.get('practiceMode') == 'PARTIAL'
+            )
+        )
+        writing_report = _build_writing_report(writing_tasks, is_multilevel=is_multilevel, partial=partial_writing)
+        computed_writing_score = writing_report.get('overallBand') if not is_multilevel else writing_report.get('overallScore')
+        if computed_writing_score is not None:
+            w_score_val = validated_score(computed_writing_score)
+        # Carrier feedback explicitly supplied by the teacher (strengths / corrections / summary).
+        if writing_feedback_payload:
+            tasks_by_id = {task['id']: task for task in writing_tasks}
+            for patch_task in writing_feedback_payload.get('tasks') or []:
+                if not isinstance(patch_task, dict):
+                    continue
+                target = tasks_by_id.get(str(patch_task.get('id') or patch_task.get('partId') or ''))
+                if target is None:
+                    continue
+                if 'strengths' in patch_task:
+                    target['strengths'] = _list_of_strings(patch_task.get('strengths'))
+                if 'improvements' in patch_task:
+                    target['improvements'] = _list_of_strings(patch_task.get('improvements'))
+                if 'summary' in patch_task:
+                    target['summary'] = str(patch_task.get('summary') or '').strip()
+                if isinstance(patch_task.get('corrections'), list):
+                    cleaned_corrections = []
+                    for item in patch_task['corrections']:
+                        if isinstance(item, dict):
+                            original = str(item.get('original') or '').strip()
+                            corrected = str(item.get('corrected') or '').strip()
+                            reason = str(item.get('reason') or item.get('explanation') or '').strip()
+                            if original and corrected:
+                                cleaned_corrections.append(dict(original=original, corrected=corrected, reason=reason))
+                    target['corrections'] = cleaned_corrections
+            writing_report = _build_writing_report(writing_tasks, is_multilevel=is_multilevel, partial=partial_writing)
+            if isinstance(writing_feedback_payload.get('summary'), str) and writing_feedback_payload['summary'].strip():
+                writing_report['summary'] = writing_feedback_payload['summary'].strip()
+            if isinstance(writing_feedback_payload.get('strengths'), list):
+                writing_report['strengths'] = _list_of_strings(writing_feedback_payload['strengths'])
+            if isinstance(writing_feedback_payload.get('improvements'), list):
+                writing_report['improvements'] = _list_of_strings(writing_feedback_payload['improvements'])
+
     for job in jobs:
         score_to_apply = None
         if job.skill == 'writing':
@@ -676,11 +935,65 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
             score_to_apply = final_score_val
 
         if score_to_apply is not None:
-            approved = dict(job.approved_feedback or job.final_result or {})
+            base_result = job.approved_feedback or job.final_result or {}
+            approved = dict(base_result) if isinstance(base_result, dict) else {}
+            approved.setdefault('parts', [])
+            approved.setdefault('overallStrengths', [])
+            approved.setdefault('priorityImprovements', [])
+            approved.setdefault('grammarCorrections', [])
+            approved.setdefault('vocabularyUpgrades', [])
+            approved.setdefault('improvedExamples', [])
+            approved.setdefault('recommendedPractice', [])
+            approved.setdefault('confidence', 0)
+            approved.setdefault('pronunciationEvidence', 'UNAVAILABLE')
             approved['teacherComment'] = teacher_comment
             approved['teacher_comment'] = teacher_comment
             if criteria_scores and job.skill == 'writing':
                 approved['criteriaScores'] = criteria_scores
+            if job.skill == 'writing' and writing_tasks:
+                approved['writingTasks'] = writing_tasks
+                approved['writingReport'] = writing_report
+                part_by_id = {str(p.get('id')): p for p in approved.get('parts', []) if isinstance(p, dict)}
+                new_parts = list(approved.get('parts') or [])
+                for task in writing_tasks:
+                    part = part_by_id.get(task['id'])
+                    if part is None:
+                        part = dict(id=task['id'], rawScore=task['taskScore'], criteria=task['criteria'], evidence={}, feedback={})
+                        new_parts.append(part)
+                    else:
+                        part = dict(part)
+                        part['rawScore'] = task['taskScore']
+                        part['criteria'] = task['criteria']
+                    part_by_id[task['id']] = part
+                approved['parts'] = [part_by_id[str(p.get('id'))] if str(p.get('id')) in part_by_id else p for p in new_parts]
+                if writing_report.get('corrections'):
+                    approved['grammarCorrections'] = [
+                        dict(original=item['original'], corrected=item['corrected'], reason=item.get('reason', ''), explanation=item.get('reason', ''))
+                        for item in writing_report['corrections']
+                    ]
+                if writing_report.get('strengths') and not (writing_feedback_payload or {}).get('strengths'):
+                    approved['overallStrengths'] = writing_report['strengths']
+                if writing_report.get('improvements') and not (writing_feedback_payload or {}).get('improvements'):
+                    approved['priorityImprovements'] = writing_report['improvements']
+            if writing_feedback_payload and job.skill == 'writing':
+                for key in ('overallStrengths', 'priorityImprovements', 'recommendedPractice'):
+                    if isinstance(writing_feedback_payload.get(key), list):
+                        approved[key] = _list_of_strings(writing_feedback_payload[key])
+                if isinstance(writing_feedback_payload.get('grammarCorrections'), list):
+                    approved['grammarCorrections'] = [
+                        {
+                            'original': str(item.get('original') or ''),
+                            'corrected': str(item.get('corrected') or ''),
+                            'explanation': str(item.get('explanation') or item.get('reason') or ''),
+                            'reason': str(item.get('reason') or item.get('explanation') or ''),
+                        }
+                        for item in writing_feedback_payload['grammarCorrections'] if isinstance(item, dict)
+                    ]
+                if isinstance(writing_feedback_payload.get('summary'), str) and writing_feedback_payload['summary'].strip():
+                    approved['summary'] = writing_feedback_payload['summary'].strip()
+                    if writing_report is not None:
+                        writing_report['summary'] = writing_feedback_payload['summary'].strip()
+                        approved['writingReport'] = writing_report
             AssessmentJob.objects.filter(id=job.id).update(
                 teacher_score=score_to_apply,
                 final_score=score_to_apply,
@@ -701,15 +1014,24 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
         is_graded=True,
         updated_at=now
     )
+    if writing_job is not None and writing_tasks:
+        _update_writing_answers(attempt_id, actor, writing_job, writing_tasks, teacher_comment, now)
+    elif writing_tasks:
+        _update_writing_answers(attempt_id, actor, SimpleNamespace(input_snapshot=None), writing_tasks, teacher_comment, now)
 
     from .mock_scoring import multilevel_level, round_half
-    is_multilevel = attempt.exam.type == 'multilevel'
 
     sec_bands = dict(attempt.section_bands or {})
     if w_score_val is not None:
         sec_bands['writing'] = w_score_val
     elif final_score_val is not None and ('writing' in sec_bands or not sec_bands):
         sec_bands['writing'] = final_score_val
+    else:
+        try:
+            if 'writing' in sec_bands:
+                sec_bands['writing'] = None
+        except TypeError:
+            sec_bands = dict(sec_bands or {}, writing=None)
 
     if s_score_val is not None:
         sec_bands['speaking'] = s_score_val
@@ -717,7 +1039,16 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
     std_scores = dict(attempt.standard_scores or {})
     if w_score_val is not None:
         if is_multilevel and isinstance(std_scores.get('writing'), dict):
-            std_scores['writing'] = {**std_scores['writing'], 'estimatedStandardScore': w_score_val, 'level': multilevel_level(w_score_val)}
+            level = multilevel_level(w_score_val)
+            std_scores['writing'] = {
+                **std_scores['writing'],
+                'estimatedStandardScore': w_score_val,
+                'level': level,
+                'cefrLevel': level if level != 'BELOW_B1' else 'A2',
+            }
+            if writing_report:
+                writing_report['level'] = level
+                writing_report['cefrLevel'] = level if level != 'BELOW_B1' else 'A2'
         else:
             std_scores['writing'] = w_score_val
     if s_score_val is not None:
@@ -768,7 +1099,7 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
 
     propagate_attempt_finalization(attempt, actor=actor, now=now, notify_in_app=True)
 
-    return {
+    response = {
         'success': True,
         'attemptId': attempt_id,
         'isTeacherReviewed': True,
@@ -778,10 +1109,17 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
         'final_score': calculated_overall,
         'totalScore': calculated_overall,
         'total_score': calculated_overall,
-        'final_score': calculated_overall,
         'sectionBands': sec_bands,
         'section_bands': sec_bands,
         'teacherComment': teacher_comment,
         'teacher_comment': teacher_comment,
         'reviewedBy': actor.name or actor.id,
     }
+    if writing_report is not None:
+        response.update(
+            writingTasks=writing_tasks,
+            writing_tasks=writing_tasks,
+            writingReport=writing_report,
+            writing_report=writing_report,
+        )
+    return response

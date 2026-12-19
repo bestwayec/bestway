@@ -96,3 +96,20 @@ export function useTeacherGradeAttempt(attemptId: string) {
     },
   });
 }
+
+export function useAiGradeWriting(attemptId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input?: { partIds?: string[] }) =>
+      api.post(`/assessment/attempts/${encodeURIComponent(attemptId)}/writing/ai-grade`, input ?? {}),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["attempt-assessments", attemptId] });
+      qc.invalidateQueries({ queryKey: ["mock-attempt", attemptId] });
+      qc.invalidateQueries({ queryKey: ["mock-attempts"] });
+      qc.invalidateQueries({ queryKey: ["mock-attempts-mine"] });
+      qc.invalidateQueries({ queryKey: ["group-ai-ranking"] });
+      qc.invalidateQueries({ queryKey: ["group-exam-analytics"] });
+      qc.invalidateQueries({ queryKey: ["assessment-overview"] });
+    },
+  });
+}

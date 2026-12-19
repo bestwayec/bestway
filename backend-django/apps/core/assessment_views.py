@@ -87,6 +87,16 @@ def teacher_grade(request, attempt_id):
     assessment.authorize_attempt(request.user, attempt, grade=True)
     return success(assessment.teacher_grade_attempt(request.user, attempt_id, request.data or {}), 200)
 
+
+@api_view(['POST'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+@transaction.atomic
+def writing_ai_grade(request, attempt_id):
+    """One-click synchronous AI grade / re-grade for the Writing tasks via OpenRouter free chain."""
+    from . import writing_grading
+
+    return success(writing_grading.ai_grade_writing(request.user, attempt_id, request.data or {}), 200)
+
 @api_view(['POST'])
 @permission_classes([roles('teacher','admin','super_admin')])
 def review(request,job_id):

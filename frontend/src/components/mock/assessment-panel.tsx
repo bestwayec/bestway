@@ -9,16 +9,39 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Textarea } from "@/components/ui/input";
-import { useAttemptAssessments, useReviewAssessment, useTeacherGradeAttempt } from "@/hooks/use-assessment";
+import { useAiGradeWriting, useAttemptAssessments, useReviewAssessment, useTeacherGradeAttempt } from "@/hooks/use-assessment";
 import { ImageZoomModal } from "./writing-image-ocr";
 import { ApiError } from "@/lib/api-client";
-import { assessmentAudioPath, assessmentStatusKey, canAcceptAssessment, criterionKeys, hasActiveAssessments, overrideParts, splitFeedbackLines } from "@/lib/assessment-model";
-import type { AssessmentJobView, AssessmentPartFeedback, AssessmentResult, AssessmentReviewAction, AssessmentReviewInput, AttemptAssessments } from "@/lib/assessment-types";
+import { assessmentAudioPath, assessmentStatusKey, canAcceptAssessment, criterionKeys, hasActiveAssessments, isMultilevelWriting, MULTILEVEL_WRITING_KEYS, overrideParts, splitFeedbackLines } from "@/lib/assessment-model";
+import { ieltsTaskBand, liveWritingSummary, multilevelTaskScore } from "@/lib/writing-grading";
+import type { AssessmentJobView, AssessmentPartFeedback, AssessmentResult, AssessmentReviewAction, AssessmentReviewInput, AttemptAssessments, WritingReport } from "@/lib/assessment-types";
+import { deriveWritingReportFromAssessment, WritingFeedbackReport } from "./writing-feedback-report";
 
 type Translate = ReturnType<typeof useTranslations>;
 const TEXT_FEEDBACK = ["taskCoverage", "grammar", "vocabulary", "fluencyCohesion", "ideaDevelopment", "register", "spellingPunctuation", "position", "argumentBalance"] as const;
 const LIST_FEEDBACK = ["strengths", "issues", "missedPrompts", "usefulPhrases"] as const;
 const ACTIONS: AssessmentReviewAction[] = ["ACCEPT", "OVERRIDE", "SAVE_DRAFT", "EDIT_FEEDBACK", "REGRADE", "NEEDS_REVIEW"];
+
+function AiWritingGradeButton({ attemptId, hasEvaluation }: { attemptId: string; hasEvaluation: boolean }) {
+  const t = useTranslations("assessment");
+  const mutation = useAiGradeWriting(attemptId);
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      loading={mutation.isPending}
+      onClick={() => mutation.mutate({}, {
+        onSuccess: () => toast.success(t("liveWriting.aiGradeSuccess")),
+        onError: (error) => toast.error(t("liveWriting.aiGradeFailed")),
+      })}
+      data-testid="ai-writing-grade-button"
+    >
+      <Sparkles className="size-3.5" aria-hidden />
+      {mutation.isPending ? t("liveWriting.aiGrading") : t(hasEvaluation ? "liveWriting.aiRegrade" : "liveWriting.aiGrade")}
+    </Button>
+  );
+}
 
 export function TeacherAttemptOverrideCard({
   attemptId,
@@ -260,6 +283,9 @@ export function AssessmentCard({ job, attemptId, isStaff }: { job: AssessmentJob
   const result = isStaff
     ? job.approvedFeedback ?? job.finalResult ?? job.evaluation?.result
     : job.status === "SUCCEEDED" || job.finalScoreSource === "TEACHER" ? job.approvedFeedback ?? job.finalResult : null;
+  const writingReport: WritingReport | null = job.skill === "writing" && result
+    ? (job.writingReport ?? result.writingReport ?? deriveWritingReportFromAssessment(job, result))
+    : null;
   const partial = job.practiceMode === "PARTIAL";
   const title = partial ? t("partialPractice", { skill: job.skill === "writing" ? "Writing" : "Speaking" }) : job.program === "MULTILEVEL" ? t(`multilevel.${job.skill}`) : t(`ielts.${job.skill}`);
   const reviewed = job.finalScoreSource === "TEACHER";
@@ -283,6 +309,9 @@ export function AssessmentCard({ job, attemptId, isStaff }: { job: AssessmentJob
         <div className="flex flex-wrap items-start justify-between gap-2">
           <h3 className="font-semibold text-fg">{title}</h3>
           <div className="flex flex-wrap items-center gap-1.5">
+            {isStaff && job.skill === "writing" && (
+              <AiWritingGradeButton attemptId={attemptId} hasEvaluation={Boolean(job.evaluation || job.aiScore != null)} />
+            )}
             {isTopicFlagged && topicRelevance && (
               <Badge variant={topicVariant}>{t(`topicRelevance.${topicRelevance}`)}</Badge>
             )}
@@ -323,6 +352,11 @@ export function AssessmentCard({ job, attemptId, isStaff }: { job: AssessmentJob
         {job.teacherComment && <p className="whitespace-pre-wrap text-sm">{job.teacherComment}</p>}
         {reviewed && <p className="text-sm text-fg-muted">{t(job.evaluation ? "teacherReviewed" : "teacherReviewedManual")}</p>}
       </div>
+      {writingReport && (
+        <div className="border-b border-border p-5">
+          <WritingFeedbackReport report={writingReport} />
+        </div>
+      )}
       <div className="space-y-5 p-5">
         {job.parts.map((part) => {
           const partResult = result?.parts.find((item) => item.id === part.id);
@@ -607,17 +641,106 @@ function OverallFeedback({ result, t }: { result: AssessmentResult; t: Translate
   );
 }
 
+const WRITING_CRITERIA_ALIASES: Record<string, string[]> = {
+  content: ["content", "taskCoverage"],
+  organization: ["organization", "cohesion", "ideaDevelopment"],
+  vocabulary: ["vocabulary", "lexicalResource", "lr"],
+  grammar: ["grammar", "grammaticalRange", "gra"],
+  ta: ["ta", "taskAchievement", "taskResponse"],
+  cc: ["cc", "coherenceCohesion"],
+  lr: ["lr", "lexicalResource"],
+  gra: ["gra", "grammaticalRange"],
+  fluency: ["fluency", "fluencyCoherence"],
+  lexical: ["lexical", "lexicalResource"],
+  pronunciation: ["pronunciation"],
+};
+
+function criterionInitial(criteria: Record<string, number | null | undefined> | undefined, key: string): string {
+  if (!criteria) return "";
+  for (const alias of WRITING_CRITERIA_ALIASES[key] ?? [key]) {
+    const value = criteria[alias];
+    if (value != null) return String(value);
+  }
+  return "";
+}
+
 function initialOverrideValues(job: AssessmentJobView): Record<string, Record<string, string>> {
   return Object.fromEntries(job.parts.map((part) => {
     const result = (job.finalResult ?? job.approvedFeedback ?? job.evaluation?.result)?.parts.find((item) => item.id === part.id);
-    if (job.teacherDraft) {
-      const draft = job.teacherDraft.parts.find((item) => item.id === part.id);
-      return [part.id, job.program === "MULTILEVEL" ? { rawScore: draft?.rawScore?.toString() ?? "" }
-        : Object.fromEntries(criterionKeys(job).map((key) => [key, draft?.criteria?.[key]?.toString() ?? ""]))];
+    const draft = job.teacherDraft?.parts.find((item) => item.id === part.id);
+    if (isMultilevelWriting(job)) {
+      const criteriaSource = draft?.criteria ?? result?.criteria;
+      const values: Record<string, string> = Object.fromEntries(
+        MULTILEVEL_WRITING_KEYS.map((key) => [key, criterionInitial(criteriaSource, key)]),
+      );
+      const raw = draft?.rawScore ?? result?.rawScore;
+      if (raw != null) values.rawScore = String(raw);
+      else if (MULTILEVEL_WRITING_KEYS.every((key) => values[key] !== "")) {
+        const score = multilevelTaskScore(values, part.max);
+        values.rawScore = score == null ? "" : String(score);
+      } else {
+        values.rawScore = "";
+      }
+      return [part.id, values];
     }
-    return [part.id, job.program === "MULTILEVEL" ? { rawScore: result?.rawScore == null ? "" : String(result.rawScore) }
-      : Object.fromEntries(criterionKeys(job).map((key) => [key, result?.criteria[key] == null ? "" : String(result.criteria[key])]))];
+    if (job.program === "MULTILEVEL") {
+      return [part.id, { rawScore: draft?.rawScore?.toString() ?? (result?.rawScore == null ? "" : String(result.rawScore)) }];
+    }
+    const values: Record<string, string> = Object.fromEntries(
+      criterionKeys(job).map((key) => [key, criterionInitial(draft?.criteria ?? result?.criteria, key)]),
+    );
+    if (job.skill === "writing") {
+      const raw = draft?.rawScore ?? result?.rawScore;
+      const computed = ieltsTaskBand(values);
+      values.rawScore = raw != null ? String(raw) : computed == null ? "" : String(computed);
+    }
+    return [part.id, values];
   }));
+}
+
+function CorrectionsEditor({
+  feedback,
+  onChange,
+  t,
+}: {
+  feedback: AssessmentResult;
+  onChange: (next: AssessmentResult) => void;
+  t: Translate;
+}) {
+  const corrections = feedback.grammarCorrections ?? [];
+  const update = (index: number, field: "original" | "corrected" | "explanation", value: string) => {
+    onChange({
+      ...feedback,
+      grammarCorrections: corrections.map((item, position) => position === index ? { ...item, [field]: value, ...(field === "explanation" ? { reason: value } : {}) } : item),
+    });
+  };
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-fg-muted">{t("liveWriting.corrections")}</span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onChange({ ...feedback, grammarCorrections: [...corrections, { original: "", corrected: "", explanation: "" }] })}
+        >
+          {t("liveWriting.addCorrection")}
+        </Button>
+      </div>
+      {corrections.map((item, index) => (
+        <div key={index} className="grid gap-2 rounded-field border border-border bg-bg-subtle p-2.5 sm:grid-cols-3">
+          <Input value={item.original} onChange={(event) => update(index, "original", event.target.value)} placeholder={t("liveWriting.original")} aria-label={t("liveWriting.original")} maxLength={500} />
+          <Input value={item.corrected} onChange={(event) => update(index, "corrected", event.target.value)} placeholder={t("liveWriting.corrected")} aria-label={t("liveWriting.corrected")} maxLength={500} />
+          <div className="flex items-center gap-2">
+            <Input value={item.explanation} onChange={(event) => update(index, "explanation", event.target.value)} placeholder={t("liveWriting.reason")} aria-label={t("liveWriting.reason")} maxLength={1000} />
+            <Button type="button" variant="ghost" size="sm" onClick={() => onChange({ ...feedback, grammarCorrections: corrections.filter((_, position) => position !== index) })}>
+              {t("liveWriting.remove")}
+            </Button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobView; attemptId: string }) {
@@ -632,15 +755,73 @@ export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobVie
   const [editedScores, setScores] = React.useState<Record<string, Record<string, string>> | null>(null);
   const scores = editedScores ?? initialOverrideValues(job);
   const [editedFeedback, setFeedback] = React.useState<AssessmentResult | null>(null);
+  const [feedbackDirty, setFeedbackDirty] = React.useState(false);
   const feedback = editedFeedback ?? job.approvedFeedback ?? job.finalResult ?? job.evaluation?.result ?? null;
   const busy = ["PENDING", "PROCESSING", "RETRY"].includes(job.status);
   const editingScores = action === "OVERRIDE" || action === "SAVE_DRAFT";
   const stale = editingVersion != null && editingVersion !== job.version;
   const reasonText = reason ?? job.teacherDraft?.reason ?? "";
   const commentText = comment ?? job.teacherDraft?.comment ?? job.teacherComment ?? "";
+  const multilevelWriting = isMultilevelWriting(job);
+  const draftParts = job.parts.map((part) => {
+    const values = scores[part.id] ?? {};
+    if (multilevelWriting) {
+      return {
+        id: part.id,
+        max: part.max,
+        criteria: Object.fromEntries(MULTILEVEL_WRITING_KEYS.map((key) => [key, values[key] ?? ""])),
+        rawScore: values.rawScore,
+      };
+    }
+    return { id: part.id, max: 9, criteria: values };
+  });
+  const liveSummary = job.skill === "writing"
+    ? liveWritingSummary(job.program === "MULTILEVEL" ? "MULTILEVEL" : "IELTS", draftParts, {
+        partial: job.practiceMode === "PARTIAL",
+      })
+    : null;
 
   function updatePartFeedback<K extends keyof AssessmentPartFeedback>(partId: string, key: K, value: AssessmentPartFeedback[K]) {
-    if (feedback) setFeedback({ ...feedback, parts: feedback.parts.map((part) => part.id === partId ? { ...part, feedback: { ...part.feedback, [key]: value } } : part) });
+    if (feedback) {
+      setFeedback({ ...feedback, parts: feedback.parts.map((part) => part.id === partId ? { ...part, feedback: { ...part.feedback, [key]: value } } : part) });
+      setFeedbackDirty(true);
+    }
+  }
+
+  function updatePartEvidence(partId: string, key: string, value: string) {
+    if (feedback) {
+      setFeedback({
+        ...feedback,
+        parts: feedback.parts.map((part) => part.id === partId
+          ? { ...part, evidence: { ...part.evidence, [key]: value } }
+          : part),
+      });
+      setFeedbackDirty(true);
+    }
+  }
+
+  function updateScore(partId: string, key: string, value: string) {
+    const next = { ...scores, [partId]: { ...scores[partId], [key]: value } };
+    if (job.skill === "writing" && key !== "rawScore") {
+      const part = job.parts.find((item) => item.id === partId);
+      if (multilevelWriting) {
+        const criteria = Object.fromEntries(MULTILEVEL_WRITING_KEYS.map((criterion) => [criterion, next[partId]?.[criterion] ?? ""]));
+        const derived = multilevelTaskScore(criteria, part?.max ?? 6);
+        next[partId] = { ...next[partId], rawScore: derived == null ? "" : String(derived) };
+      } else {
+        const criteria = Object.fromEntries(criterionKeys(job).map((criterion) => [criterion, next[partId]?.[criterion] ?? ""]));
+        const derived = ieltsTaskBand(criteria);
+        next[partId] = { ...next[partId], rawScore: derived == null ? "" : String(derived) };
+      }
+    }
+    setScores(next);
+  }
+
+  function updateOverallFeedback(key: "overallStrengths" | "priorityImprovements" | "recommendedPractice", value: string[]) {
+    if (feedback) {
+      setFeedback({ ...feedback, [key]: value });
+      setFeedbackDirty(true);
+    }
   }
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -656,9 +837,11 @@ export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobVie
     if (action === "EDIT_FEEDBACK") {
       if (!feedback) { setError(t("feedbackUnavailable")); return; }
       input.feedback = feedback;
+    } else if (action === "OVERRIDE" && feedback && feedbackDirty) {
+      input.feedback = feedback;
     }
     mutation.mutate(input, {
-      onSuccess: () => { setEditingVersion(null); toast.success(t("reviewSaved")); },
+      onSuccess: () => { setEditingVersion(null); setFeedbackDirty(false); toast.success(t("reviewSaved")); },
       onError: (failure) => setError(failure instanceof ApiError && /CONFLICT|STALE/.test(failure.code) ? t("staleReview") : t("reviewError")),
     });
   }
@@ -696,28 +879,139 @@ export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobVie
       ))}
     </div>
     {action === "ACCEPT" && !canAcceptAssessment(job) && <p className="text-sm text-fg-muted">{t("acceptUnavailable")}</p>}
+    {job.skill === "writing" && liveSummary && (
+      <div className="space-y-2.5 rounded-control border border-border bg-surface p-3" data-testid="live-writing-summary">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h5 className="text-sm font-semibold text-fg">{t("liveWriting.title")}</h5>
+          <span className="text-xs text-fg-muted">{t(job.program === "MULTILEVEL" ? "liveWriting.rubricMultilevel" : "liveWriting.rubricIelts")}</span>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {liveSummary.parts.map((part) => {
+            const jobPart = job.parts.find((item) => item.id === part.id);
+            return (
+              <div key={part.id} className="rounded-field border border-border bg-bg-subtle px-3 py-2 text-xs">
+                <span className="block font-medium text-fg-muted">{jobPart?.task ?? part.id}</span>
+                <span className="mt-0.5 block font-mono font-semibold text-fg">
+                  {job.program === "MULTILEVEL"
+                    ? `${t("liveWriting.taskScore")}: ${part.taskScore == null ? "—" : part.taskScore.toFixed(1)} / ${part.maxScore}`
+                    : `${t("liveWriting.taskBand")}: ${part.taskScore == null ? "—" : part.taskScore.toFixed(1)}`}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-field border border-brand/30 bg-brand-subtle px-3 py-2 text-sm" data-testid="live-writing-overall">
+          {job.program === "MULTILEVEL" ? (
+            <>
+              <span className="text-fg">
+                {t("liveWriting.overallScore")}: <strong className="font-mono text-brand">{liveSummary.overallScore == null ? "—" : `${liveSummary.overallScore} / 75`}</strong>
+              </span>
+              {liveSummary.rawTotal != null && liveSummary.rawMax != null && (
+                <span className="text-xs text-fg-muted">{t("liveWriting.rawTotal", { raw: liveSummary.rawTotal, max: liveSummary.rawMax })}</span>
+              )}
+              {liveSummary.cefrLevel && <Badge variant="info">{t("liveWriting.cefr")}: {liveSummary.cefrLevel}</Badge>}
+            </>
+          ) : (
+            <span className="text-fg">
+              {t("liveWriting.overallBand")}: <strong className="font-mono text-brand">{liveSummary.overallBand == null ? "—" : liveSummary.overallBand.toFixed(1)}</strong>
+            </span>
+          )}
+        </div>
+        {(liveSummary.overallBand == null && liveSummary.overallScore == null) && (
+          <p className="text-xs text-fg-muted">{t("liveWriting.incomplete")}</p>
+        )}
+        {job.practiceMode === "PARTIAL" && <p className="text-xs text-fg-muted">{t("liveWriting.partialNote")}</p>}
+      </div>
+    )}
     {editingScores && <div className="space-y-3">
       {job.skill === "speaking" && job.program !== "MULTILEVEL" && <p className="text-sm text-warning">{t("teacherPronunciation")}</p>}
       {job.parts.map((part) => <fieldset key={part.id} className="grid gap-2 rounded-control border border-border bg-surface p-3 sm:grid-cols-2 xl:grid-cols-4"><legend className="px-1 text-sm font-semibold">{part.task}</legend>
-        {(job.program === "MULTILEVEL" ? ["rawScore"] : criterionKeys(job)).map((key) => <label key={key} className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
-          <span>{key === "rawScore" ? t("rawPart") : t(`criteria.${key}`)} (0–{job.program === "MULTILEVEL" ? part.max : 9})</span>
-          <Input type="number" min={0} max={job.program === "MULTILEVEL" ? part.max : 9} step={0.5} required={action === "OVERRIDE"} value={scores[part.id]?.[key] ?? ""} className="w-24"
-            onChange={(event) => setScores({ ...scores, [part.id]: { ...scores[part.id], [key]: event.target.value } })} />
-        </label>)}
+        {multilevelWriting ? (
+          <>
+            {MULTILEVEL_WRITING_KEYS.map((key) => (
+              <label key={key} className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
+                <span>{t(`criteria.${key}`)} (0–{part.max})</span>
+                <Input type="number" min={0} max={part.max} step={0.5} required={action === "OVERRIDE"} value={scores[part.id]?.[key] ?? ""} className="w-24"
+                  onChange={(event) => updateScore(part.id, key, event.target.value)} />
+              </label>
+            ))}
+            <label className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
+              <span>{t("liveWriting.taskScore")} (0–{part.max})</span>
+              <Input type="number" min={0} max={part.max} step={0.5} required={action === "OVERRIDE"} value={scores[part.id]?.rawScore ?? ""} className="w-24"
+                onChange={(event) => updateScore(part.id, "rawScore", event.target.value)} />
+            </label>
+          </>
+        ) : job.skill === "writing" ? (
+          <>
+            {criterionKeys(job).map((key) => (
+              <label key={key} className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
+                <span>{key === "ta" && /task\s*2|essay_task2/i.test(`${part.task} ${part.id}`) ? t("criteria.taskResponse") : key === "ta" ? t("criteria.taskAchievement") : t(`criteria.${key}`)} (0–9)</span>
+                <Input type="number" min={0} max={9} step={0.5} required={action === "OVERRIDE"} value={scores[part.id]?.[key] ?? ""} className="w-24"
+                  onChange={(event) => updateScore(part.id, key, event.target.value)} />
+              </label>
+            ))}
+            <label className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
+              <span>{t("liveWriting.taskBand")} (0–9)</span>
+              <Input type="number" min={0} max={9} step={0.5} required={action === "OVERRIDE"} value={scores[part.id]?.rawScore ?? ""} className="w-24"
+                onChange={(event) => updateScore(part.id, "rawScore", event.target.value)} />
+            </label>
+          </>
+        ) : (
+          (job.program === "MULTILEVEL" ? ["rawScore"] : criterionKeys(job)).map((key) => <label key={key} className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
+            <span>{key === "rawScore" ? t("rawPart") : t(`criteria.${key}`)} (0–{job.program === "MULTILEVEL" ? part.max : 9})</span>
+            <Input type="number" min={0} max={job.program === "MULTILEVEL" ? part.max : 9} step={0.5} required={action === "OVERRIDE"} value={scores[part.id]?.[key] ?? ""} className="w-24"
+              onChange={(event) => updateScore(part.id, key, event.target.value)} />
+          </label>)
+        )}
       </fieldset>)}
     </div>}
+    {action === "OVERRIDE" && feedback && (
+      <details className="rounded-control border border-border bg-surface p-3">
+        <summary className="cursor-pointer text-sm font-semibold text-fg">{t("liveWriting.feedbackEditor")}</summary>
+        <div className="mt-3 space-y-3">
+          {(["overallStrengths", "priorityImprovements", "recommendedPractice"] as const).map((key) => (
+            <label key={key} className="block space-y-1 text-sm">
+              <span>{t(key === "overallStrengths" ? "strengths" : key === "priorityImprovements" ? "priorities" : "practice")}</span>
+              <Textarea value={(feedback[key] ?? []).join("\n")} maxLength={12000} onChange={(event) => updateOverallFeedback(key, splitFeedbackLines(event.target.value))} />
+            </label>
+          ))}
+          {feedback.parts.map((part) => {
+            const jobPart = job.parts.find((item) => item.id === part.id);
+            return (
+              <div key={part.id} className="space-y-2 rounded-field border border-border bg-bg-subtle p-3">
+                <span className="text-xs font-semibold text-fg">{jobPart?.task ?? part.id}</span>
+                {job.skill === "writing" && Object.keys(part.evidence ?? {}).map((key) => (
+                  <label key={key} className="block space-y-1 text-xs">
+                    <span>{t.has(`criteria.${key}`) ? t(`criteria.${key}`) : key}</span>
+                    <Textarea value={part.evidence?.[key] ?? ""} maxLength={8000} onChange={(event) => updatePartEvidence(part.id, key, event.target.value)} />
+                  </label>
+                ))}
+                {job.skill === "writing" && (
+                  <label className="block space-y-1 text-xs">
+                    <span>{t("writingReport.summary")}</span>
+                    <Textarea value={part.feedback.taskCoverage ?? ""} maxLength={8000} onChange={(event) => updatePartFeedback(part.id, "taskCoverage", event.target.value)} />
+                  </label>
+                )}
+              </div>
+            );
+          })}
+          <CorrectionsEditor feedback={feedback} onChange={(next) => { setFeedback(next); setFeedbackDirty(true); }} t={t} />
+        </div>
+      </details>
+    )}
     {action === "EDIT_FEEDBACK" && (feedback ? <div className="space-y-3">
       {(["overallStrengths", "priorityImprovements", "recommendedPractice"] as const).map((key) => <label className="block space-y-1 text-sm" key={key}><span>{t(key === "overallStrengths" ? "strengths" : key === "priorityImprovements" ? "priorities" : "practice")}</span>
-        <Textarea value={feedback[key].join("\n")} maxLength={12000} onChange={(event) => setFeedback({ ...feedback, [key]: splitFeedbackLines(event.target.value) })} />
+        <Textarea value={(feedback[key] ?? []).join("\n")} maxLength={12000} onChange={(event) => updateOverallFeedback(key, splitFeedbackLines(event.target.value))} />
       </label>)}
       {feedback.parts.map((part) => <details key={part.id} className="rounded-field border border-border p-3"><summary className="cursor-pointer text-sm font-semibold">{job.parts.find((item) => item.id === part.id)?.task ?? part.id}</summary>
         <div className="mt-3 space-y-3">{TEXT_FEEDBACK.map((key) => <label key={key} className="block space-y-1 text-sm"><span>{t(`feedbackFields.${key}`)}</span>
-          <Textarea value={part.feedback[key]} maxLength={12000} onChange={(event) => updatePartFeedback(part.id, key, event.target.value)} />
+          <Textarea value={part.feedback[key] ?? ""} maxLength={12000} onChange={(event) => updatePartFeedback(part.id, key, event.target.value)} />
         </label>)}{LIST_FEEDBACK.map((key) => <label key={key} className="block space-y-1 text-sm"><span>{t(`feedbackFields.${key}`)}</span>
-          <Textarea value={part.feedback[key].join("\n")} maxLength={12000} onChange={(event) => updatePartFeedback(part.id, key, splitFeedbackLines(event.target.value))} />
+          <Textarea value={(part.feedback[key] ?? []).join("\n")} maxLength={12000} onChange={(event) => updatePartFeedback(part.id, key, splitFeedbackLines(event.target.value))} />
         </label>)}</div>
       </details>)}
-      {feedback.improvedExamples.map((example, index) => <label key={`${example.partId}:${index}`} className="block space-y-1 text-sm"><span>{t("example")} · {job.parts.find((part) => part.id === example.partId)?.task ?? example.partId}</span>
+      <CorrectionsEditor feedback={feedback} onChange={(next) => { setFeedback(next); setFeedbackDirty(true); }} t={t} />
+      {(feedback.improvedExamples ?? []).map((example, index) => <label key={`${example.partId}:${index}`} className="block space-y-1 text-sm"><span>{t("example")} · {job.parts.find((part) => part.id === example.partId)?.task ?? example.partId}</span>
         <Textarea value={example.text} maxLength={20000} onChange={(event) => setFeedback({ ...feedback, improvedExamples: feedback.improvedExamples.map((item, position) => position === index ? { ...item, text: event.target.value } : item) })} />
       </label>)}
     </div> : <p className="text-sm text-fg-muted">{t("feedbackUnavailable")}</p>)}

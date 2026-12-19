@@ -262,8 +262,15 @@ def multilevel_level(score):
     return next((level for floor, level in MULTILEVEL_LEVEL_FLOORS if score >= floor), MULTILEVEL_BELOW_B1)
 
 
-def ielts_writing_band(task1, task2):
-    """Task 2 counts twice as much as Task 1 (official weighting)."""
+def ielts_writing_band(task1, task2=None):
+    """Task 2 counts twice as much as Task 1 (official weighting).
+    When only one task is present, that task's band is used."""
+    if task1 is None and task2 is None:
+        return None
+    if task1 is None:
+        return round_half(task2)
+    if task2 is None:
+        return round_half(task1)
     return round_half((task1 + 2*task2) / 3)
 
 
@@ -416,8 +423,8 @@ def calculate(exam_type, sections, answers, *, versioned=False, full_test=False,
             elif not a['pending']:
                 tasks = a['tasks']; t1 = next((s for t,s in tasks if t=='essay_task1'),None); t2 = next((s for t,s in tasks if t=='essay_task2'),None)
                 if skill == 'writing':
-                    # A Writing band needs both tasks (official weighting); one task alone is practice.
-                    bands[skill] = ielts_writing_band(t1, t2) if t1 is not None and t2 is not None else None
+                    # Official weighting uses (T1 + 2*T2)/3; a single present task uses its own band.
+                    bands[skill] = ielts_writing_band(t1, t2) if (t1 is not None or t2 is not None) else None
                 else:
                     bands[skill] = round_half(sum(s for _,s in tasks)/len(tasks)) if tasks else 0
         valid_bands = [b for b in bands.values() if b is not None]
