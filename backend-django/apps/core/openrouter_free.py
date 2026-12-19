@@ -267,7 +267,7 @@ def _vocabulary(raw: dict) -> list[dict[str, str]]:
 
 
 def _tips(raw: dict, weaknesses: list[str]) -> list[str]:
-    for key in ("improvement_tips", "tips", "recommended_practice", "next_actions"):
+    for key in ("improvements", "improvement_tips", "improvementTips", "tips", "recommended_practice", "next_actions"):
         tips = _string_list(raw.get(key))
         if tips:
             return tips
@@ -369,6 +369,8 @@ def normalize_ielts_result(raw: dict, *, skill: str, word_count: int = 0, model:
         # Preserve both nested and flat shapes for the structured parser.
         scoped_raw.setdefault("evidence", {legacy_keys[k]: v.get("justification", "") for k, v in raw["criteria"].items() if isinstance(v, dict)})
     parsed = writing_rubric.structured_feedback(scoped_raw, canonical_keys)
+    if parsed["improvements"]:
+        tips = parsed["improvements"]
     structured_criteria = {}
     for key in canonical_keys:
         legacy_key = legacy_keys[key]
