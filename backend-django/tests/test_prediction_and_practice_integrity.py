@@ -58,3 +58,21 @@ class ListeningPartOneKeptTests(SimpleTestCase):
         self.assertIn('listening', plan['skills'])
         self.assertEqual(len(plan['questionIds']), 35)
         self.assertEqual(plan['questionIds'][:8], [f'q{n}' for n in range(1, 9)])
+
+    def test_multi_group_shared_audio_listening_practice_keeps_all_four_parts(self):
+        ranges = [(1, 1, 4), (1, 5, 7), (1, 8, 10), (2, 11, 16), (2, 17, 20), (3, 21, 30), (4, 31, 40)]
+        groups = []
+        for index, (part_number, first, last) in enumerate(ranges):
+            groups.append(dict(
+                id=f'g{index}', partNumber=part_number, audioKey='shared-full.mp3', title=f'Questions {first}-{last}',
+                questions=[
+                    dict(id=f'q{number}', number=number, type='short_answer', prompt=f'Q{number}',
+                         correctAnswers=['answer'], acceptedVariants=[], points=1)
+                    for number in range(first, last + 1)
+                ],
+            ))
+        tree = dict(type='ielts_academic', sections=[dict(skill='listening', groups=groups)])
+        plan = task_scope(tree, lambda _key: True)
+        self.assertIn('listening', plan['skills'])
+        self.assertEqual(len(plan['questionIds']), 40)
+        self.assertEqual(plan['questionIds'], [f'q{number}' for number in range(1, 41)])

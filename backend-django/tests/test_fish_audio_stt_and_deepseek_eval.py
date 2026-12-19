@@ -9,11 +9,11 @@ from apps.core import mock_submissions as submissions
 
 
 class FishAudioSTTAndDeepSeekEvaluatorTests(SimpleTestCase):
-    def test_assessment_identity_defaults_to_deepseek_v41_flash(self):
+    def test_assessment_identity_defaults_to_openrouter_free(self):
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": "dummy-key"}, clear=True):
             provider, model = providers.assessment_identity("PRIMARY")
             self.assertEqual(provider, "openrouter")
-            self.assertEqual(model, "deepseek/deepseek-v4.1-flash-1017:free")
+            self.assertEqual(model, "openrouter/free")
 
     def test_assessment_identity_honors_openrouter_eval_model(self):
         with patch.dict(os.environ, {

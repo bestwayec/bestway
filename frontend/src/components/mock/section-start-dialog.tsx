@@ -5,8 +5,9 @@ import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMockExam } from "@/hooks/use-mock";
+import { examContentUnits } from "@/lib/exam-content-units";
 import { cn } from "@/lib/utils";
-import type { MockAttemptMode, MockPracticeSkill, MockSkill } from "@/lib/types";
+import type { MockAttemptMode, MockGroup, MockPracticeSkill, MockSkill } from "@/lib/types";
 
 export type PracticeChoice = { groupIds?: string[]; timer?: "none" | "section" | "part" };
 
@@ -59,58 +60,87 @@ export function SectionStartDialog({ open, onOpenChange, examId, skill, onStart 
   const tm = useTranslations("mock");
   const examQ = useMockExam(open ? examId : "");
   const section = examQ.data?.sections.find((s) => s.skill === skill);
-  const groups = section?.groups ?? [];
-  const sectionQuestions = groups.reduce((n, g) => n + g.questions.length, 0);
+  const groups = React.useMemo(
+    () => ((section?.groups ?? section?.parts ?? []) as MockGroup[]).filter(Boolean),
+    [section],
+  );
+  const units = React.useMemo(
+    () => examContentUnits(groups, skill, examQ.data?.type !== "multilevel"),
+    [examQ.data?.type, groups, skill],
+  );
+  const groupQuestions = (group: MockGroup) => group.questions?.length ?? group.items?.length ?? 0;
+  const unitQuestions = (unit: (typeof units)[number]) =>
+    unit.groups.reduce((total, group) => total + groupQuestions(group), 0);
+  const sectionQuestions = units.reduce((total, unit) => total + unitQuestions(unit), 0);
   const sectionMinutes = section?.durationMinutes ?? DEFAULT_MINUTES[skill];
   const [mode, setMode] = React.useState<"practice" | "timed">("practice");
   const [part, setPart] = React.useState("all");
   const [timer, setTimer] = React.useState<"none" | "section" | "part">("none");
-  const chosen = groups.find((g) => g.id === part);
+  const chosenUnit = part === "all" ? undefined : units.find((unit) => unit.key === part);
   React.useEffect(() => { if (part === "all" && timer === "part") setTimer("none"); }, [part, timer]);
-  const auto = skill === "listening" || skill === "reading";
-  const partName = (index: number, title?: string | null) => title || t(skill === "reading" ? "passageN" : "partN", { n: index + 1 });
+  const unitLabel = (unit: (typeof units)[number]) => {
+    if (skill === "listening") return t("partN", { n: unit.number });
+    if (skill === "reading") return t("passageN", { n: unit.number });
+    if (skill === "writing") return t("taskN", { n: unit.number });
+    return unit.source.title || t("partN", { n: unit.number });
+  };
+  const practiceHintKey =
+    skill === "listening" ? "modePracticeHint" : skill === "reading" ? "modePracticeHintReading" : "modePracticeHintManual";
+  const examHintKey =
+    skill === "listening" ? "modeExamHint" : skill === "reading" ? "modeExamHintReading" : "modeExamHintManual";
 
   const start = () => {
     if (mode === "timed") onStart("timed", [skill]);
-    else onStart("practice", [skill], { groupIds: part === "all" ? undefined : [part], timer });
+    else onStart("practice", [skill], {
+      groupIds: chosenUnit ? chosenUnit.groups.map((group) => group.id) : undefined,
+      timer,
+    });
     onOpenChange(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[90vh] max-w-lg flex-col overflow-hidden">
+        <DialogHeader className="shrink-0">
           <DialogTitle>{t("title", { skill: tm(`skills.${skill}`) })}</DialogTitle>
           <DialogDescription>{t("subtitle")}</DialogDescription>
         </DialogHeader>
-        <DialogBody className="space-y-4">
+        <DialogBody className="min-h-0 flex-1 space-y-4 overflow-y-auto">
           <fieldset className="space-y-1.5">
             <legend className="mb-1 text-sm font-semibold text-fg">{t("modeLabel")}</legend>
-            <Choice name="start-mode" value="practice" current={mode} onChange={() => setMode("practice")} label={t("modePractice")} hint={t(auto ? "modePracticeHint" : "modePracticeHintManual")} />
-            <Choice name="start-mode" value="timed" current={mode} onChange={() => setMode("timed")} label={t("modeExam")} hint={t("modeExamHint")} />
+            <Choice name="start-mode" value="practice" current={mode} onChange={() => setMode("practice")} label={t("modePractice")} hint={t(practiceHintKey)} />
+            <Choice name="start-mode" value="timed" current={mode} onChange={() => setMode("timed")} label={t("modeExam")} hint={t(examHintKey)} />
           </fieldset>
           {mode === "practice" && (
             <>
               <fieldset className="space-y-1.5">
                 <legend className="mb-1 text-sm font-semibold text-fg">{t("partLabel")}</legend>
                 <Choice name="start-part" value="all" current={part} onChange={setPart} label={t("allParts")} hint={t("questions", { count: sectionQuestions })} />
-                {groups.map((g, i) => (
-                  <Choice key={g.id} name="start-part" value={g.id} current={part} onChange={setPart} label={partName(i, g.title)} hint={t("questions", { count: g.questions.length })} />
+                {units.map((unit) => (
+                  <Choice
+                    key={unit.key}
+                    name="start-part"
+                    value={unit.key}
+                    current={part}
+                    onChange={setPart}
+                    label={unitLabel(unit)}
+                    hint={t("questions", { count: unitQuestions(unit) })}
+                  />
                 ))}
               </fieldset>
               <fieldset className="space-y-1.5">
                 <legend className="mb-1 text-sm font-semibold text-fg">{t("timerLabel")}</legend>
                 <Choice name="start-timer" value="none" current={timer} onChange={() => setTimer("none")} label={t("timerNone")} />
                 <Choice name="start-timer" value="section" current={timer} onChange={() => setTimer("section")} label={t("timerSection", { minutes: sectionMinutes })} />
-                {chosen && (
+                {chosenUnit && (
                   <Choice name="start-timer" value="part" current={timer} onChange={() => setTimer("part")}
-                    label={t("timerPart", { minutes: partMinutes(sectionMinutes, chosen.questions.length, sectionQuestions) })} hint={t("timerPartHint")} />
+                    label={t("timerPart", { minutes: partMinutes(sectionMinutes, unitQuestions(chosenUnit), sectionQuestions) })} hint={t("timerPartHint")} />
                 )}
               </fieldset>
             </>
           )}
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="sticky bottom-0 shrink-0 border-t border-border bg-surface">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
           <Button type="button" onClick={start} disabled={mode === "practice" && examQ.isPending}>{t(mode === "timed" ? "startExam" : "startPractice")}</Button>
         </DialogFooter>

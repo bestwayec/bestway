@@ -79,17 +79,45 @@ class FreeAssessmentProviderTests(SimpleTestCase):
                 with self.assertRaisesRegex(ProviderError, code):
                     providers.assess(input, 'PRIMARY')
 
-    def test_quota_outage_and_uncertain_outcomes_do_not_switch_to_other_providers(self):
+    def test_transient_errors_fall_back_through_openrouter_free_models_only(self):
         input, _ = fixture('speaking')
         config = {**self.local, 'XKIRO_API_KEY': 'fixture', 'GEMINI_API_KEY': 'fixture',
                   'ASSESSMENT_ALLOW_PAID_FALLBACK': 'true', 'ASSESSMENT_FALLBACK_MODEL': 'deepseek/deepseek-v4.1-flash'}
         cases = ['PROVIDER_RATE_LIMITED', 'PROVIDER_UNAVAILABLE', 'PROVIDER_NETWORK_FAILURE', 'PROVIDER_TIMEOUT']
+        chain = providers.policy.openrouter_free_models()
         for code in cases:
             with self.subTest(code=code), patch.dict(os.environ, config, clear=True), \
                     patch.object(providers, 'provider_json', side_effect=ProviderError(code, True)) as http:
                 with self.assertRaisesRegex(ProviderError, code):
                     providers.assess(input, 'PRIMARY')
-                http.assert_called_once()
+                self.assertEqual(http.call_count, len(chain))
+                models = [json.loads(call.args[1])['model'] for call in http.call_args_list]
+                self.assertEqual(models, chain)
+
+    def test_429_and_500_fall_back_to_the_next_free_model(self):
+        input, result = fixture('writing')
+        chain = [
+            'openrouter/free',
+            'deepseek/deepseek-r1-0528:free',
+            'meta-llama/llama-3.3-70b-instruct:free',
+            'qwen/qwen3-235b-a22b:free',
+            'google/gemma-3-27b-it:free',
+        ]
+        with patch.dict(os.environ, {**self.local, 'OPENROUTER_FREE_MODELS': ','.join(chain)}, clear=True), \
+                patch.object(providers, 'provider_json', side_effect=[
+                    ProviderError('PROVIDER_RATE_LIMITED', True),
+                    ProviderError('PROVIDER_UNAVAILABLE', True),
+                    self.answer(result),
+                ]) as http:
+            output = providers.assess(input, 'PRIMARY')
+        self.assertEqual(output['model'], chain[2])
+        self.assertEqual([json.loads(call.args[1])['model'] for call in http.call_args_list], chain[:3])
+
+    def test_free_chain_can_be_overridden_by_environment(self):
+        with patch.dict(os.environ, {'OPENROUTER_FREE_MODELS': 'primary-free, backup-free'}, clear=True):
+            self.assertEqual(providers.policy.openrouter_free_models(), ['primary-free', 'backup-free'])
+        with patch.dict(os.environ, {'OPENROUTER_FREE_MODELS': '["a/free", "b/free"]'}, clear=True):
+            self.assertEqual(providers.policy.openrouter_free_models(), ['a/free', 'b/free'])
 
     def test_paid_fallback_defaults_to_disabled(self):
         input, _ = fixture()

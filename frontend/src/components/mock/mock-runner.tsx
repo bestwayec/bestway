@@ -685,6 +685,52 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       : tr("timerExamHint");
   const serverOffset = openingOffset;
   const activeSectionData = exam?.sections[activeSection];
+  // Each section of a full mock has its own independent countdown. The server's
+  // sectionDeadlines are absolute cumulative timestamps (e.g. Reading = start + 90m),
+  // so cap the current section at its own official duration and start a fresh clock
+  // whenever the runner advances to a new section.
+  const fullMockSkill = isFullTest && attempt.currentSkill ? attempt.currentSkill : null;
+  const fullMockSection = fullMockSkill ? exam?.sections.find((item) => item.skill === fullMockSkill) : undefined;
+  const FULL_MOCK_DEFAULT_MINUTES: Partial<Record<MockSkill, number>> = {
+    listening: 30,
+    reading: 60,
+    writing: 60,
+    rw_module_1: 32,
+    rw_module_2: 32,
+    math_module_1: 35,
+    math_module_2: 35,
+  };
+  const fullMockDurationMinutes =
+    fullMockSkill
+      ? fullMockSection?.durationMinutes ??
+        (fullMockSkill === "speaking" && exam?.type !== "multilevel" ? null : FULL_MOCK_DEFAULT_MINUTES[fullMockSkill])
+      : null;
+  const sectionCapKey = fullMockSkill ? `${attempt.id}:${fullMockSkill}` : null;
+  const [sectionCap, setSectionCap] = React.useState<{ key: string; deadline: number } | null>(() => {
+    if (!sectionCapKey || fullMockDurationMinutes == null) return null;
+    const now = Date.now() + serverOffset;
+    const parsed = deadlineTs ? Date.parse(deadlineTs) : Number.NaN;
+    const serverDeadline = Number.isFinite(parsed) ? parsed : null;
+    const ownDeadline = now + fullMockDurationMinutes * 60_000;
+    return { key: sectionCapKey, deadline: serverDeadline != null ? Math.min(serverDeadline, ownDeadline) : ownDeadline };
+  });
+  const currentSectionCap =
+    sectionCap && sectionCap.key === sectionCapKey
+      ? sectionCap
+      : sectionCapKey && fullMockDurationMinutes != null
+        ? { key: sectionCapKey, deadline: Date.now() + serverOffset + fullMockDurationMinutes * 60_000 }
+        : null;
+  React.useEffect(() => {
+    if (!sectionCapKey || fullMockDurationMinutes == null) {
+      if (sectionCap) setSectionCap(null);
+      return;
+    }
+    if (sectionCap?.key === sectionCapKey) return;
+    setSectionCap({
+      key: sectionCapKey,
+      deadline: Date.now() + serverOffset + fullMockDurationMinutes * 60_000,
+    });
+  }, [sectionCap, sectionCapKey, fullMockDurationMinutes, serverOffset]);
   const examAudioTimestamps: AudioTimestampItem[] = React.useMemo(
     () => audioTimestampsQ.data?.timestamps ?? exam?.listeningTimestamps ?? exam?.audioTimestamps ?? [],
     [audioTimestampsQ.data?.timestamps, exam?.audioTimestamps, exam?.listeningTimestamps],
@@ -770,10 +816,21 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
 
   const listeningTimerLocked = isUnifiedListeningExam && !isListeningTimerRunning(listeningMachine);
   const effectiveDeadline = React.useMemo(() => {
-    if (!deadline) return null;
-    if (!isUnifiedListeningExam || listeningIdleShiftMs <= 0) return deadline;
-    return Math.min(deadline + listeningIdleShiftMs, overallDeadline);
-  }, [deadline, isUnifiedListeningExam, listeningIdleShiftMs, overallDeadline]);
+    const base = isFullTest && currentSectionCap ? currentSectionCap.deadline : deadline;
+    if (base == null) return null;
+    if (!isUnifiedListeningExam || attempt.currentSkill !== "listening" || listeningIdleShiftMs <= 0) {
+      return Math.min(base, overallDeadline);
+    }
+    return Math.min(base + listeningIdleShiftMs, overallDeadline);
+  }, [
+    attempt.currentSkill,
+    currentSectionCap,
+    deadline,
+    isFullTest,
+    isUnifiedListeningExam,
+    listeningIdleShiftMs,
+    overallDeadline,
+  ]);
 
   const [remaining, setRemaining] = React.useState<number | null>(
     () => (effectiveDeadline ? effectiveDeadline - Date.now() - serverOffset : null),

@@ -431,8 +431,10 @@ def _sanitize_llm_result_for_validation(parsed, input):
     return {k: res[k] for k in allowed_keys if k in res}
 
 
-def _assess_single(input,role,provider=None,*,paid_model=None):
-    provider,model=assessment_identity(role,provider)
+def _assess_single(input,role,provider=None,*,paid_model=None,free_model=None):
+    provider,model=assessment_identity(role,provider)
+    if free_model:
+        model = free_model
     if paid_model:
         model = paid_model
     if provider not in ('deepseek','xkiro','openrouter'):raise ProviderError('PROVIDER_CONFIG_INVALID')
@@ -534,18 +536,47 @@ def _assess_single(input,role,provider=None,*,paid_model=None):
     return dict(result=result,provider=provider,model=model,inputTokens=token(usage.get('prompt_tokens' if api_format=='chat_completions' else 'input_tokens')),outputTokens=token(usage.get('completion_tokens' if api_format=='chat_completions' else 'output_tokens')),latencyMs=js_round((time.monotonic()-started)*1000))
 
 
+def accepted_models(role):
+    """Provider/model identities accepted for a cached evaluation of this role."""
+    provider, primary = assessment_identity(role)
+    if provider == 'openrouter':
+        return [(provider, model) for model in policy.openrouter_free_models(primary)]
+    return [(provider, primary)]
+
+
 def assess(input, role):
-    try:
-        return _assess_single(input, role)
-    except ProviderError as error:
-        # Recurring quota errors share the same account, and an uncertain
-        # outcome may already have been billed. Only a missing model qualifies.
-        provider, _ = assessment_identity(role)
-        fallback = os.environ.get('ASSESSMENT_FALLBACK_MODEL', '').strip()
-        if (error.code != 'PROVIDER_MODEL_UNAVAILABLE' or provider != 'openrouter'
-                or not fallback or not policy.enabled('ASSESSMENT_ALLOW_PAID_FALLBACK')):
-            raise
-        return _assess_single(input, role, paid_model=fallback)
+    provider, primary = assessment_identity(role)
+    free_chain = policy.openrouter_free_models(primary) if provider == 'openrouter' else []
+    if provider == 'openrouter':
+        last_error = None
+        transient_codes = {'PROVIDER_RATE_LIMITED', 'PROVIDER_UNAVAILABLE', 'PROVIDER_TIMEOUT', 'PROVIDER_NETWORK_FAILURE'}
+        for index, model in enumerate(free_chain):
+            try:
+                return _assess_single(input, role, provider='openrouter', free_model=model)
+            except ProviderError as error:
+                last_error = error
+                if error.code in transient_codes and index + 1 < len(free_chain):
+                    continue
+                if error.code in transient_codes and index + 1 == len(free_chain):
+                    raise
+                # Non-transient errors (for example an unapproved explicit model)
+                # proceed to the existing paid fallback rules below.
+                break
+        error = last_error
+    else:
+        try:
+            return _assess_single(input, role, provider=provider)
+        except ProviderError as caught:
+            error = caught
+    # Recurring quota errors share the same account, and an uncertain
+    # outcome may already have been billed. Only a missing model qualifies.
+    fallback = os.environ.get('ASSESSMENT_FALLBACK_MODEL', '').strip()
+    if (error is None or error.code != 'PROVIDER_MODEL_UNAVAILABLE' or provider != 'openrouter'
+            or not fallback or not policy.enabled('ASSESSMENT_ALLOW_PAID_FALLBACK')):
+        if error is not None:
+            raise error
+        raise ProviderError('PROVIDER_NOT_CONFIGURED')
+    return _assess_single(input, role, paid_model=fallback)
 
 
 def _generate_heuristic_speech_diagnostics(text: str, duration_ms: int = 3000) -> dict:

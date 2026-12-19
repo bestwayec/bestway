@@ -1,4 +1,5 @@
 """Consent and request budgets shared by the assessment provider adapters."""
+import json
 import os
 from datetime import UTC, datetime, time, timedelta
 from urllib.parse import urlsplit
@@ -13,8 +14,39 @@ from .assessment_results import ProviderError
 
 USAGE_ENTITY = 'AssessmentProviderRequest'
 COOLDOWN_ENTITY = 'AssessmentProviderCooldown'
-FREE_MODEL = 'deepseek/deepseek-v4.1-flash-1017:free'
+DEFAULT_FREE_MODELS = [
+    'openrouter/free',
+    'deepseek/deepseek-r1-0528:free',
+    'meta-llama/llama-3.3-70b-instruct:free',
+    'qwen/qwen3-235b-a22b:free',
+    'google/gemma-3-27b-it:free',
+]
+FREE_MODEL = DEFAULT_FREE_MODELS[0]
 PAID_MODELS = {'deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1017'}
+
+
+def openrouter_free_models(primary=None):
+    """Ordered free OpenRouter models; OPENROUTER_FREE_MODELS overrides the list."""
+    raw = os.environ.get('OPENROUTER_FREE_MODELS', '').strip()
+    if raw:
+        value = raw
+        if value.startswith('['):
+            try:
+                parsed = json.loads(value)
+                if isinstance(parsed, list):
+                    value = ','.join(str(item) for item in parsed)
+            except ValueError:
+                value = ''
+        models = []
+        for item in value.split(','):
+            model = item.strip()
+            if model and model not in models:
+                models.append(model)
+        if models:
+            return models
+    if primary and primary != FREE_MODEL:
+        return [primary]
+    return list(DEFAULT_FREE_MODELS)
 
 
 def enabled(name):
@@ -91,7 +123,7 @@ def openrouter_route(model, paid):
     if not providers:
         raise ProviderError('PROVIDER_PRIVACY_ROUTE_REQUIRED')
     if not paid:
-        if model != FREE_MODEL:
+        if model not in openrouter_free_models():
             raise ProviderError('ASSESSMENT_FREE_MODEL_REQUIRED')
         prompt_price = completion_price = 0
     else:

@@ -7,6 +7,21 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 78-BLOK: Exam Full Update — 4-Part Listening, Reading Matching/Start Modal, Section Timers & OpenRouter Free AI (branch `fix/exam-full-update-and-openrouter-ai`)
+- **Listening 4-Part Rendering & Audio Sync (`mock_practice.py`, `exam-content-units.ts`, `exam-content-units.spec.ts`, `listening-four-parts.spec.ts`)**:
+  - Shared-audio Listening Parts endi noyob audio egalari (`owners` set) bo'yicha aniqlanadi — bir partdagi bir nechta savol guruhlari (`Q1–4`, `Q5–7`, `Q8–10`; `Q11–16`, `Q17–20`) endi practice scope va timed examda yo'qolmaydi; barcha 40 savol va Part 1–4 tablari saqlanadi.
+  - `examContentUnits` legacy continuation guruhlarni `partNumber` bo'lmasa ham `Part N` sarlavhasi yoki umumiylik audio slaysi (`audioStartSeconds`/`audioEndSeconds`) bo'yicha to'g'ri partga birlashtiradi; P1–P4 audio timestamplari, faol savol va audioscript sinxron qoladi.
+- **Reading Matching Layout, Start Section Modal & Full Mock Timer (`MatchingSharedOptionsGroup.tsx`, `section-start-dialog.tsx`, `mock-runner.tsx`, `en.json`, `uz.json`)**:
+  - Matching / Paragraph Information savol raqami va matni to'liq kenglikda (`w-full min-w-0 break-words`) yuqorida, A–J variant pilllari esa pastda `flex flex-wrap gap-2 mt-3` bilan qatorlarga chiqadi — 10+ variant matnni siqmaydi.
+  - `SectionStartDialog` `max-h-[90vh] flex flex-col overflow-hidden` va sticky footer bilan 1366×768 da `Cancel / Start practice` kesilmaydi; "What" ro'yxati Listening Parts 1–4 va Reading Passages 1–3 bo'yicha guruhlanadi, tanlangan partning barcha `groupIds` lari yuboriladi, Readingda `All parts` 40 savolni ko'rsatadi hamda audio tezlik/audioscript matnlari ko'rinmaydi.
+  - Full Mockda `Listening → Reading → Writing → Speaking` o'tishida taymer har bir yangi bo'limning rasmiy davomiyligiga qayta boshlanadi (`60:00`, `60:00`) — avvalgi bo'limlar yig'indisi (`01:29:05`, `02:28:49`) qo'llanilmaydi.
+- **OpenRouter Auto Best Free AI for Writing & Speaking (`openrouter_free.py`, `assessment_provider_policy.py`, `assessment_providers.py`, `assessment_worker.py`, `writing_ocr.py`, `instant_evaluator.py`, `config/settings/base.py`)**:
+  - OpenRouter (`https://openrouter.ai/api/v1/chat/completions`, `OPENROUTER_API_KEY`) primary model `openrouter/free` va `429`/`5xx`/timeout da avtomatik fallback zanjiri (`deepseek/deepseek-r1-0528:free`, `meta-llama/llama-3.3-70b-instruct:free`, `qwen/qwen3-235b-a22b:free`, `google/gemma-3-27b-it:free`; `OPENROUTER_FREE_MODELS` orqali override) bilan sozlandi.
+  - Writing (Task 1/2) va Speaking (Parts 1–3) uchun qat'iy IELTS 4-mezonli JSON (0.5 qadamli bandlar, kuchli tomonlar, aniq tuzatishlar, yaxshilash maslahatlari, lug'at yangilashlari) qaytariladi; OpenRouter mavjud bo'lmasa submission yiqilmaydi va AI job qayta urinish/regrade uchun xavfsiz saqlanadi.
+- **Testlar va Tekshiruvlar (DB migratsiyasi qo'shilmadi)**:
+  - Backend: `pytest` targeted (OpenRouter free chain/Writing/Speaking JSON, OCR fail-closed, assessment provider/worker, Listening practice scope) — **152 passed, 4 skipped** (optional `faster_whisper` va legacy dist); `makemigrations --check --dry-run --settings=config.settings.test` — `No changes detected`.
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` (**185/185** test files, **1,250/1,250** tests passed — jumladan yangi `listening-four-parts.spec.ts`, `section-start-dialog.spec.ts`, `mock-runner-timer.spec.ts`, `exam-content-units.spec.ts`, `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts`, `design-system.spec.ts`).
+
 ### 77-BLOK: Canonical Phone Normalization & Staff/Teacher Login Fix (branch `fix/staff-phone-normalization-and-login`)
 - **Backend Canonical Phone Normalization & Legacy-Safe Login (`backend-django/apps/core/phone_utils.py`, `auth_service.py`, `user_admin.py`, `views.py`, `common/auth/admin_backend.py`)**:
   - Yagona `phone_utils.py` moduli qo'shildi: bo'sh joylar, chiziqchalar, qavslar va nuqtalarni tozalaydi, `00...` va 9 xonali mahalliy O'zbekiston raqamlarini kanonik `+998XXXXXXXXX` / `+<digits>` ko'rinishiga keltiradi; mavjud bo'lmagan `+999` kodi va noto'g'ri uzunlikdagi `+998` raqamlari uchun aniq `400 VALIDATION_ERROR` qaytaradi.

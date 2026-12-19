@@ -87,3 +87,68 @@ describe('exam timer', () => {
     expect(hooks.submit).toHaveBeenCalled();
   });
 });
+
+describe('full mock section timer', () => {
+  function fullExam() {
+    const section = (skill: 'listening' | 'reading' | 'writing' | 'speaking', durationMinutes: number | null) => ({
+      id: skill,
+      skill,
+      durationMinutes,
+      groups: [{
+        id: `${skill}-g`,
+        title: skill,
+        questions: skill === 'writing'
+          ? [{ id: `${skill}-q`, number: 1, type: 'essay_task1', prompt: 'Write', response: '' }]
+          : [{ id: `${skill}-q`, number: 1, type: 'short_answer', prompt: 'Answer', response: '' }],
+      }],
+    });
+    return {
+      id: 'exam-full',
+      title: 'Full Mock',
+      type: 'ielts_academic',
+      questionCount: 4,
+      sections: [section('listening', 30), section('reading', 60), section('writing', 60), section('speaking', null)],
+    } as unknown as MockExamDetail;
+  }
+
+  function fullAttempt(currentSkill: string) {
+    return {
+      id: 'att-full',
+      examId: 'exam-full',
+      mode: 'timed',
+      flowMode: 'full_test',
+      currentSkill,
+      deadlineAt: null,
+      overallDeadlineAt: null,
+      serverTime: new Date().toISOString(),
+      specificationVersion: null,
+      sectionDeadlines: {
+        listening: '2026-11-13T10:30:00.000Z',
+        reading: '2026-11-13T11:30:00.000Z',
+        writing: '2026-11-13T12:30:00.000Z',
+      },
+      sections: hooks.exam!.sections,
+    } as unknown as MockAttemptDetail;
+  }
+
+  it('resets the countdown to each new section duration when advancing early', async () => {
+    hooks.exam = fullExam();
+    await act(async () => root.render(React.createElement(MockRunner, { attempt: fullAttempt('listening') })));
+    await tick(1000);
+    expect(timer().textContent).toBe('29:59');
+
+    // Listening was finished after 5 minutes; the server's cumulative Reading
+    // deadline is still 11:30, but Reading starts from its own 60:00.
+    vi.setSystemTime(new Date('2026-11-13T10:05:00Z'));
+    await act(async () => root.render(React.createElement(MockRunner, { attempt: fullAttempt('reading') })));
+    await tick(1000);
+    expect(timer().textContent).toBe('59:59');
+
+    vi.setSystemTime(new Date('2026-11-13T10:20:00Z'));
+    await act(async () => root.render(React.createElement(MockRunner, { attempt: fullAttempt('writing') })));
+    await tick(1000);
+    expect(timer().textContent).toBe('59:59');
+    expect(host.textContent).not.toContain('01:');
+    expect(host.textContent).not.toContain('02:');
+  });
+});

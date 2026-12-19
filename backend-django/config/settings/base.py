@@ -47,7 +47,19 @@ REST_FRAMEWORK = {"EXCEPTION_HANDLER": "common.api.exceptions.exception_handler"
 BUILD_COMMIT = env("BUILD_COMMIT") or None; DESKTOP_LATEST_VERSION = env("DESKTOP_LATEST_VERSION", "1.0.10"); DESKTOP_DOWNLOAD_URL = env("DESKTOP_DOWNLOAD_URL", "https://github.com/bestwayec/bw-tauri/releases/download/v1.0.10/Bestway.App_1.0.10_x64-setup.exe"); DESKTOP_PRERELEASE = env_bool("DESKTOP_PRERELEASE", False); DESKTOP_UPDATE_CHANNEL = "manual_installer"
 ANDROID_LATEST_VERSION = env("ANDROID_LATEST_VERSION", DESKTOP_LATEST_VERSION); ANDROID_APK_PATH = env("ANDROID_APK_PATH", "media/downloads/bestway-app.apk"); ANDROID_APK_URL = env("ANDROID_APK_URL", env("ANDROID_DOWNLOAD_URL", "https://bestwayec.uz/media/downloads/bestway-app.apk"))
 JWT_SECRET = env("JWT_SECRET"); JWT_ACCESS_TTL_MINUTES = int(env("JWT_ACCESS_TTL", "15m").removesuffix("m") or "15"); JWT_REFRESH_TTL_DAYS = int(env("JWT_REFRESH_TTL_DAYS", "30") or "30"); DESKTOP_REDIRECT_URIS = env_list("DESKTOP_REDIRECT_URIS", "bestway-exam://auth/callback,bestway://auth/callback"); REDIS_URL = env("REDIS_URL"); DEEPSEEK_API_KEY = env("DEEPSEEK_API_KEY"); DEEPGRAM_API_KEY = env("DEEPGRAM_API_KEY")
-ASSESSMENT_PROVIDER = env("ASSESSMENT_PROVIDER", "openrouter"); ASSESSMENT_FALLBACK_PROVIDER = env("ASSESSMENT_FALLBACK_PROVIDER", "xkiro"); OPENROUTER_API_KEY = env("OPENROUTER_API_KEY"); OPENROUTER_BASE_URL = env("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"); OPENROUTER_MODEL = env("OPENROUTER_MODEL", "deepseek/deepseek-chat"); OPENROUTER_ADJUDICATOR_MODEL = env("OPENROUTER_ADJUDICATOR_MODEL"); XKIRO_API_KEY = env("XKIRO_API_KEY"); XKIRO_BASE_URL = env("XKIRO_BASE_URL", "https://api.xkiro.com/v1"); XKIRO_MODEL = env("XKIRO_MODEL", "qwen/qwen3.8-max:free"); XKIRO_ADJUDICATOR_MODEL = env("XKIRO_ADJUDICATOR_MODEL")
+ASSESSMENT_PROVIDER = env("ASSESSMENT_PROVIDER", "openrouter"); ASSESSMENT_FALLBACK_PROVIDER = env("ASSESSMENT_FALLBACK_PROVIDER", "xkiro")
+OPENROUTER_API_KEY = env("OPENROUTER_API_KEY")
+OPENROUTER_BASE_URL = env("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+OPENROUTER_MODEL = env("OPENROUTER_MODEL", "openrouter/free")
+OPENROUTER_ADJUDICATOR_MODEL = env("OPENROUTER_ADJUDICATOR_MODEL")
+OPENROUTER_FREE_MODELS = env_list("OPENROUTER_FREE_MODELS", ",".join([
+    "openrouter/free",
+    "deepseek/deepseek-r1-0528:free",
+    "meta-llama/llama-3.3-70b-instruct:free",
+    "qwen/qwen3-235b-a22b:free",
+    "google/gemma-3-27b-it:free",
+]))
+XKIRO_API_KEY = env("XKIRO_API_KEY"); XKIRO_BASE_URL = env("XKIRO_BASE_URL", "https://api.xkiro.com/v1"); XKIRO_MODEL = env("XKIRO_MODEL", "qwen/qwen3.8-max:free"); XKIRO_ADJUDICATOR_MODEL = env("XKIRO_ADJUDICATOR_MODEL")
 # Exam served by /v1/exams/active (simulator). No fallback to other exams.
 ACTIVE_CD_EXAM_CODE = env("ACTIVE_CD_EXAM_CODE", "MOCK-RECORD-01")
 GOOGLE_CLIENT_ID = env("GOOGLE_CLIENT_ID", ""); GOOGLE_CLIENT_SECRET = env("GOOGLE_CLIENT_SECRET", "")
