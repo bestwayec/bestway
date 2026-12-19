@@ -116,8 +116,9 @@ def enforce_topic_relevance_part_caps(input, part_spec, rated):
                 cap = min(cap, 0.5)
             if rated.get('rawScore') is not None:
                 rated['rawScore'] = min(float(rated['rawScore']), cap)
-            if criteria.get('taskCoverage') is not None:
-                criteria['taskCoverage'] = min(float(criteria['taskCoverage']), cap)
+            for coverage_key in ('taskCoverage', 'content'):
+                if criteria.get(coverage_key) is not None:
+                    criteria[coverage_key] = min(float(criteria[coverage_key]), cap)
             # Keep diagnostic criteria bounded so memorized language cannot inflate task scores
             for k, v in list(criteria.items()):
                 if v is not None and k == 'ideaDevelopment':
@@ -128,8 +129,9 @@ def enforce_topic_relevance_part_caps(input, part_spec, rated):
             cap = _floor_half(part_max * 0.50)
             if rated.get('rawScore') is not None:
                 rated['rawScore'] = min(float(rated['rawScore']), cap)
-            if criteria.get('taskCoverage') is not None:
-                criteria['taskCoverage'] = min(float(criteria['taskCoverage']), cap)
+            for coverage_key in ('taskCoverage', 'content'):
+                if criteria.get(coverage_key) is not None:
+                    criteria[coverage_key] = min(float(criteria[coverage_key]), cap)
             rated['off_topic'] = False
             rated['needs_review'] = False
     else:
@@ -205,7 +207,8 @@ def check(input, part, rated):
     if input['program'] == 'MULTILEVEL' and (rated.get('topic_relevance') or 'on_topic') == 'on_topic':
         values = [value for value in rated['criteria'].values() if value is not None]
         mean = sum(values)/len(values) if values else 0
-        if rated.get('rawScore') is not None and (rated['rawScore'] > mean+.5 or ('taskCoverage' in rated.get('criteria', {}) and rated['criteria']['taskCoverage'] is not None and rated['rawScore'] > rated['criteria']['taskCoverage']+.5)):
+        coverage = rated.get('criteria', {}).get('taskCoverage')
+        if rated.get('rawScore') is not None and (rated['rawScore'] > mean+.5 or (coverage is not None and rated['rawScore'] > coverage+.5)):
             raise ProviderError('RESULT_SCORE_EVIDENCE_CONFLICT')
     high = rated['rawScore'] is not None and rated['rawScore'] >= part['max']-.5
     if high:

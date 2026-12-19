@@ -68,19 +68,28 @@ def grade(actor,attempt_id,data):
     if selected is not None and question.id not in selected['questionIds']:fail('QUESTION_NOT_IN_EXAM','Savol bu mashqqa tegishli emas')
     skill=question.group.section.skill
     if skill in ('listening','reading'):fail('NOT_MANUAL_QUESTION','Bu savol avtomatik baholanadi')
+    from . import writing_rubric
+
     allowed=['ta','cc','lr','gra'] if skill=='writing' else ['fluency','lexical','grammar','pronunciation']
+    multilevel_writing = bool(versioned(attempt) and skill=='writing')
+    if multilevel_writing:
+        allowed=list(writing_rubric.MULTILEVEL_CRITERIA)
     rubrics=data.get('rubricScores');has_rubrics='rubricScores' in data
-    # JS treats {} as truthy and Object.entries(null) raises an internal error.
-    if versioned(attempt) and rubrics is not None:fail('SCORE_REQUIRED','Multilevel uses holistic task raw scores; enter a half-point raw score')
+    maximum=question.group.max_score if versioned(attempt) and question.group.max_score is not None else question.points
+    rubric_max = maximum if multilevel_writing else 9
+    # Multilevel Speaking remains a holistic part score; Multilevel Writing accepts four criteria.
+    if versioned(attempt) and rubrics is not None and not multilevel_writing:
+        fail('SCORE_REQUIRED','Multilevel uses holistic task raw scores; enter a half-point raw score')
     if has_rubrics:
+        if not isinstance(rubrics, dict):
+            fail('VALIDATION_ERROR','Rubric scores must be an object')
         for key,value in rubrics.items():
             if key not in allowed:fail('VALIDATION_ERROR',f"Noma'lum rubric: {key}")
-            if type(value) not in (int,float) or math.isnan(value) or not 0<=value<=9:fail('VALIDATION_ERROR',f'Rubric "{key}" 0 dan 9 gacha bo\'lsin')
+            if type(value) not in (int,float) or math.isnan(value) or not 0<=value<=rubric_max:fail('VALIDATION_ERROR',f'Rubric "{key}" 0 dan {rubric_max:g} gacha bo\'lsin')
             if scoring.js_round(value*2)!=value*2:fail('VALIDATION_ERROR',f'Rubric "{key}" 0.5 qadamda bo\'lsin')
     if 'score' in data:final=data['score']
     elif rubrics is not None and all(type(rubrics.get(k)) in (int,float) and not math.isnan(rubrics[k]) for k in allowed):final=scoring.round_half(sum(rubrics[k] for k in allowed)/4)
     else:fail('SCORE_REQUIRED','Ball kiriting yoki 4 ta mezonni to‘liq baholang')
-    maximum=question.group.max_score if versioned(attempt) and question.group.max_score is not None else question.points
     if final is not None and not 0<=final<=maximum:fail('SCORE_OUT_OF_RANGE',f"Ball 0 dan {maximum} gacha bo'lishi kerak")
     if versioned(attempt) and (type(final) not in (int,float) or not math.isfinite(final) or final*2!=scoring.js_round(final*2)):fail('SCORE_OUT_OF_RANGE','Use half-point raw scores')
     before=MockAnswer.objects.filter(attempt_id=attempt_id,question_id=question.id).first()

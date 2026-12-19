@@ -54,6 +54,25 @@ describe("teacher review score boundary", () => {
     expect(assessmentStatusKey(job({ finalScoreSource: "TEACHER" }))).toBe("reviewed");
     expect(assessmentStatusKey(job({ finalScoreSource: "TEACHER", status: "PENDING" }))).toBe("queued");
   });
+  it("validates Multilevel writing criteria and optional task score", () => {
+    const writing = job({
+      skill: "writing",
+      program: "MULTILEVEL",
+      parts: [{ id: "informal_email", max: 5, task: "Task 1.1 — Informal Letter", context: "" }],
+    });
+    const criteria = { content: "4", organization: "4.5", vocabulary: "4", grammar: "4.5" };
+    expect(overrideParts(writing, { informal_email: criteria })).toEqual([
+      { id: "informal_email", criteria: { content: 4, organization: 4.5, vocabulary: 4, grammar: 4.5 } },
+    ]);
+    expect(overrideParts(writing, { informal_email: { ...criteria, rawScore: "4.5" } })).toEqual([
+      { id: "informal_email", criteria: { content: 4, organization: 4.5, vocabulary: 4, grammar: 4.5 }, rawScore: 4.5 },
+    ]);
+    expect(overrideParts(writing, { informal_email: { rawScore: "4.5" } })).toEqual([
+      { id: "informal_email", rawScore: 4.5 },
+    ]);
+    expect(() => overrideParts(writing, { informal_email: { ...criteria, content: "5.5" } })).toThrow("INVALID_ASSESSMENT_SCORE");
+    expect(() => overrideParts(writing, { informal_email: { ...criteria, grammar: "" } })).toThrow("INVALID_ASSESSMENT_SCORE");
+  });
 });
 
 describe("assessment presentation safety", () => {

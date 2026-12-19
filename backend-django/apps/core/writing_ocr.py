@@ -25,11 +25,11 @@ WRITING_EVAL_SYSTEM_PROMPT = (
     "Task Achievement / Task Response (task_achievement), Coherence and Cohesion (coherence_cohesion), "
     "Lexical Resource (lexical_resource), and Grammatical Range and Accuracy (grammatical_range). "
     "Return ONLY a valid JSON object with keys: "
-    "task_achievement (number), coherence_cohesion (number), lexical_resource (number), "
-    "grammatical_range (number), overall_band (number), strengths (array of strings), "
-    "weaknesses (array of strings), feedback (string), mistakes_and_fixes (array of {original, corrected, explanation}), "
-    "improvement_tips (array of strings), vocabulary_upgrades (array of {original, alternative, explanation}), "
-    "band_8_rewrite (string)."
+    "criteria (object mapping task_achievement, coherence_cohesion, lexical_resource and grammatical_range "
+    "to {score: number, justification: one or two sentences}), strengths (2-3 concise bullets), "
+    "improvements (2-3 actionable tips), corrections (array of {original, corrected, reason} quoting the student's text), "
+    "summary (string), vocabulary_upgrades (array of {original, alternative, explanation}), band_8_rewrite (string). "
+    "Legacy flat score keys are also accepted, but scores must be half-band increments between 0 and 9."
 )
 
 DEFAULT_GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
@@ -329,6 +329,8 @@ def _deterministic_writing_evaluation(text: str, task_prompt: str = "", task_typ
 def _normalize_eval_dict(raw: dict, word_count: int, provider: str) -> dict:
     # A provider answer without all four criteria is rejected (the caller falls through to the next tier);
     # missing criteria are never filled in with a default band.
+    from . import writing_rubric
+
     ta = _criterion(raw, "task_achievement", "taskAchievement", "ta")
     cc = _criterion(raw, "coherence_cohesion", "coherenceCohesion", "cc")
     lr = _criterion(raw, "lexical_resource", "lexicalResource", "lr")
@@ -343,20 +345,61 @@ def _normalize_eval_dict(raw: dict, word_count: int, provider: str) -> dict:
         "Develop supporting examples in body paragraphs.",
         "Increase accuracy in complex sentence structures.",
     ]
-    feedback = str(raw.get("feedback") or "").strip() or (
+    feedback = str(raw.get("summary") or raw.get("feedback") or "").strip() or (
         f"Overall Band {overall:.1f} (TA: {ta:.1f}, CC: {cc:.1f}, LR: {lr:.1f}, GRA: {gra:.1f})."
     )
-    raw_mistakes = raw.get("mistakes_and_fixes")
-    if not isinstance(raw_mistakes, list):
-        raw_mistakes = raw.get("corrections")
-    if not isinstance(raw_mistakes, list):
-        raw_mistakes = raw.get("specific_corrections")
-    mistakes = raw_mistakes if isinstance(raw_mistakes, list) else []
+    parsed = writing_rubric.structured_feedback(raw, ("ta", "cc", "lr", "gra"))
+    mistakes = [
+        {"original": item["original"], "corrected": item["corrected"], "explanation": item["reason"], "reason": item["reason"]}
+        for item in parsed["corrections"]
+    ]
+    if not mistakes:
+        raw_mistakes = raw.get("mistakes_and_fixes")
+        if not isinstance(raw_mistakes, list):
+            raw_mistakes = raw.get("corrections")
+        if not isinstance(raw_mistakes, list):
+            raw_mistakes = raw.get("specific_corrections")
+        for item in raw_mistakes if isinstance(raw_mistakes, list) else []:
+            if isinstance(item, dict) and item.get("original") and item.get("corrected"):
+                reason = str(item.get("reason") or item.get("explanation") or "").strip()
+                mistakes.append({"original": item["original"], "corrected": item["corrected"], "explanation": reason, "reason": reason})
     vocab = raw.get("vocabulary_upgrades") if isinstance(raw.get("vocabulary_upgrades"), list) else []
-    tips = raw.get("improvement_tips") if isinstance(raw.get("improvement_tips"), list) else None
+    tips = raw.get("improvements") if isinstance(raw.get("improvements"), list) else None
+    if tips is None:
+        tips = raw.get("improvement_tips") if isinstance(raw.get("improvement_tips"), list) else None
     if tips is None:
         tips = raw.get("tips") if isinstance(raw.get("tips"), list) else weaknesses
+    tips = [str(t) for t in tips if t]
     rewrite = str(raw.get("band_8_rewrite") or raw.get("model_answer") or "").strip()
+
+    flat_scores = {
+        "ta": ta,
+        "cc": cc,
+        "lr": lr,
+        "gra": gra,
+    }
+    structured_criteria = {}
+    legacy_keys = {
+        "ta": "task_achievement",
+        "cc": "coherence_cohesion",
+        "lr": "lexical_resource",
+        "gra": "grammatical_range",
+    }
+    for key, legacy_key in legacy_keys.items():
+        parsed_item = parsed["criteria"].get(key)
+        if parsed_item is None:
+            parsed_item = {"score": flat_scores[key], "justification": ""}
+        structured_criteria[legacy_key] = {
+            "score": flat_scores[key],
+            "justification": parsed_item.get("justification", ""),
+        }
+    nested_criteria = {
+        legacy_key: {
+            "score": flat_scores[key],
+            "justification": structured_criteria[legacy_key]["justification"],
+        }
+        for key, legacy_key in legacy_keys.items()
+    }
 
     return {
         "task_achievement": ta,
@@ -370,9 +413,19 @@ def _normalize_eval_dict(raw: dict, word_count: int, provider: str) -> dict:
         "feedback": feedback,
         "mistakes_and_fixes": mistakes,
         "corrections": mistakes,
-        "improvement_tips": [str(t) for t in tips if t],
+        "improvement_tips": tips,
+        "improvements": tips,
         "vocabulary_upgrades": vocab,
         "band_8_rewrite": rewrite,
+        "summary": feedback,
+        "structured": {
+            "criteria": structured_criteria,
+            "strengths": parsed["strengths"] or strengths,
+            "improvements": parsed["improvements"] or tips,
+            "corrections": parsed["corrections"],
+            "summary": parsed["summary"] or feedback,
+        },
+        "criteria": nested_criteria,
         "provider": provider,
         "available": True,
         # CamelCase aliases for frontend/mobile convenience
@@ -382,7 +435,7 @@ def _normalize_eval_dict(raw: dict, word_count: int, provider: str) -> dict:
         "grammaticalRange": gra,
         "overallBand": overall,
         "wordCount": word_count,
-        "improvementTips": [str(t) for t in tips if t],
+        "improvementTips": tips,
         "criteriaScores": {
             "task_achievement": ta,
             "coherence_cohesion": cc,
@@ -546,17 +599,38 @@ def unavailable_evaluation(word_count: int, reason: str) -> dict:
         "strengths": [],
         "weaknesses": [],
         "mistakes_and_fixes": [],
+        "corrections": [],
+        "improvements": [],
+        "improvement_tips": [],
         "vocabulary_upgrades": [],
         "band_8_rewrite": "",
         "feedback": "Automatic evaluation is not available right now. No score was produced.",
+        "summary": "Automatic evaluation is not available right now. No score was produced.",
+        "structured": {"criteria": {}, "strengths": [], "improvements": [], "corrections": [], "summary": ""},
     }
 
 
 def _criterion(raw: dict, *names) -> float:
+    nested = raw.get("criteria") if isinstance(raw.get("criteria"), dict) else {}
     for name in names:
         value = raw.get(name)
+        if value is None and name in nested:
+            value = nested[name]
+        if isinstance(value, dict):
+            value = value.get("score", value.get("band"))
         if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 9:
             return _round_half(value)
+    for name in names:
+        token = "".join(ch for ch in str(name).lower() if ch.isalnum())
+        for container in (nested, raw):
+            if not isinstance(container, dict):
+                continue
+            for key, value in container.items():
+                if "".join(ch for ch in str(key).lower() if ch.isalnum()) == token:
+                    if isinstance(value, dict):
+                        value = value.get("score", value.get("band"))
+                    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 9:
+                        return _round_half(value)
     raise ValueError(f"AI evaluation is missing a valid {names[0]} score")
 
 

@@ -28,21 +28,70 @@ export function canAcceptAssessment(job: AssessmentJobView): boolean {
     });
 }
 
+export const MULTILEVEL_WRITING_KEYS = ["content", "organization", "vocabulary", "grammar"] as const;
+export const IELTS_WRITING_KEYS = ["ta", "cc", "lr", "gra"] as const;
+
+export function isMultilevelWriting(job: Pick<AssessmentJobView, "program" | "skill">): boolean {
+  return job.program === "MULTILEVEL" && job.skill === "writing";
+}
+
 export function criterionKeys(job: AssessmentJobView): string[] {
-  return job.skill === "writing" ? ["ta", "cc", "lr", "gra"] : ["fluency", "lexical", "grammar", "pronunciation"];
+  if (job.skill === "writing") {
+    return job.program === "MULTILEVEL" ? [...MULTILEVEL_WRITING_KEYS] : [...IELTS_WRITING_KEYS];
+  }
+  return ["fluency", "lexical", "grammar", "pronunciation"];
+}
+
+function assertScore(raw: string, max: number): number {
+  const score = raw.trim() ? Number(raw.trim()) : NaN;
+  if (!Number.isFinite(score) || score < 0 || score > max || !Number.isInteger(score * 2)) {
+    throw new Error("INVALID_ASSESSMENT_SCORE");
+  }
+  return score;
 }
 
 /** Validate teacher inputs only; scoring/conversion happens exclusively on the backend. */
 export function overrideParts(job: AssessmentJobView, values: Record<string, Record<string, string>>, partial = false): NonNullable<AssessmentReviewInput["parts"]> {
   return job.parts.map((part) => {
+    if (isMultilevelWriting(job)) {
+      const partValues = values[part.id] ?? {};
+      const criteria: Record<string, number> = {};
+      for (const key of MULTILEVEL_WRITING_KEYS) {
+        const raw = partValues[key]?.trim();
+        if (!raw) {
+          if (partial) continue;
+          if (!partValues.rawScore?.trim()) throw new Error("INVALID_ASSESSMENT_SCORE");
+          continue;
+        }
+        criteria[key] = assertScore(raw, part.max);
+      }
+      const rawTaskScore = partValues.rawScore?.trim();
+      const result: NonNullable<AssessmentReviewInput["parts"]>[number] = { id: part.id };
+      if (Object.keys(criteria).length) result.criteria = criteria;
+      if (rawTaskScore) result.rawScore = assertScore(rawTaskScore, part.max);
+      if (!result.criteria && result.rawScore === undefined) throw new Error("INVALID_ASSESSMENT_SCORE");
+      return result;
+    }
+    if (job.skill === "writing") {
+      const partValues = values[part.id] ?? {};
+      const criteria = Object.fromEntries(criterionKeys(job).flatMap((key) => {
+        const raw = partValues[key]?.trim();
+        if (!raw && partial) return [];
+        return [[key, assertScore(raw ?? "", 9)]];
+      }));
+      const rawTaskScore = partValues.rawScore?.trim();
+      const result: NonNullable<AssessmentReviewInput["parts"]>[number] = { id: part.id };
+      if (Object.keys(criteria).length) result.criteria = criteria;
+      if (rawTaskScore) result.rawScore = assertScore(rawTaskScore, 9);
+      if (!result.criteria && result.rawScore === undefined) throw new Error("INVALID_ASSESSMENT_SCORE");
+      return result;
+    }
     const fields = job.program === "MULTILEVEL" ? ["rawScore"] : criterionKeys(job);
     const scores = Object.fromEntries(fields.flatMap((key) => {
       const raw = values[part.id]?.[key]?.trim();
       if (!raw && partial) return [];
-      const score = raw ? Number(raw) : NaN;
       const max = job.program === "MULTILEVEL" ? part.max : 9;
-      if (!Number.isFinite(score) || score < 0 || score > max || !Number.isInteger(score * 2)) throw new Error("INVALID_ASSESSMENT_SCORE");
-      return [[key, score]];
+      return [[key, assertScore(raw ?? "", max)]];
     }));
     return job.program === "MULTILEVEL" ? { id: part.id, rawScore: scores.rawScore } : { id: part.id, criteria: scores };
   });

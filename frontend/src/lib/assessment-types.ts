@@ -23,6 +23,63 @@ export interface AssessmentPartFeedback {
   argumentBalance: string;
 }
 
+export interface WritingCriterionDetail {
+  score: number | null;
+  justification: string;
+}
+
+export interface WritingCriterionRow {
+  key: string;
+  code?: string | null;
+  criterion: string;
+  score: number | null;
+  maxScore?: number | null;
+  justification: string;
+}
+
+export interface WritingCorrection {
+  original: string;
+  corrected: string;
+  reason: string;
+}
+
+export interface WritingTaskReport {
+  partId: string;
+  part?: string;
+  title?: string;
+  taskType?: string;
+  taskScore: number | null;
+  band?: number | null;
+  max?: number | null;
+  maxScore?: number | null;
+  criteria: Record<string, WritingCriterionDetail>;
+  criteria_rows?: WritingCriterionRow[];
+  strengths: string[];
+  improvements: string[];
+  corrections: WritingCorrection[];
+  summary: string;
+}
+
+export interface WritingReport {
+  program: "IELTS" | "MULTILEVEL";
+  overallBand?: number | null;
+  overall_band?: number | null;
+  overallScore?: number | null;
+  overall_score?: number | null;
+  overall?: number | null;
+  standardScore?: number | null;
+  rawTotal?: number | null;
+  rawMax?: number | null;
+  level?: string | null;
+  cefrLevel?: string | null;
+  cefr_level?: string | null;
+  tasks: WritingTaskReport[];
+  strengths: string[];
+  improvements: string[];
+  corrections: WritingCorrection[];
+  summary: string;
+}
+
 export interface AssessmentResult {
   parts: Array<{
     id: string;
@@ -38,7 +95,7 @@ export interface AssessmentResult {
   }>;
   overallStrengths: string[];
   priorityImprovements: string[];
-  grammarCorrections: Array<{ original: string; corrected: string; explanation: string }>;
+  grammarCorrections: Array<{ original: string; corrected: string; explanation: string; reason?: string }>;
   vocabularyUpgrades: Array<{ original: string; alternative: string; explanation: string }>;
   improvedExamples: Array<{ partId: string; text: string }>;
   recommendedPractice: string[];
@@ -48,6 +105,8 @@ export interface AssessmentResult {
   off_topic_reason?: string;
   off_topic?: boolean;
   needs_review?: boolean;
+  writingReport?: WritingReport | null;
+  summary?: string;
 }
 
 export interface AssessmentJobView {
@@ -76,6 +135,7 @@ export interface AssessmentJobView {
   offTopicReason?: string;
   approvedFeedback: AssessmentResult | null;
   finalResult?: AssessmentResult | null;
+  writingReport?: WritingReport | null;
   submissions: Array<{
     questionId: string;
     partId: string;
@@ -139,7 +199,22 @@ export interface AttemptAssessments {
   next_action?: string;
   band_8_rewrite?: string;
   speechDiagnostics?: Record<string, any> | null;
+  writingReport?: WritingReport | null;
   assessments: AssessmentJobView[];
+}
+
+export interface TeacherWritingTaskInput {
+  id: string;
+  max?: number;
+  maxScore?: number;
+  criteria?: Record<string, number>;
+  rawScore?: number;
+  taskScore?: number;
+  band?: number;
+  strengths?: string[];
+  improvements?: string[];
+  corrections?: WritingCorrection[];
+  summary?: string;
 }
 
 export interface TeacherGradeAttemptInput {
@@ -154,6 +229,11 @@ export interface TeacherGradeAttemptInput {
   comment?: string;
   criteria_scores?: Record<string, number>;
   criteriaScores?: Record<string, number>;
+  writing_tasks?: TeacherWritingTaskInput[];
+  writingTasks?: TeacherWritingTaskInput[];
+  writing_feedback?: Record<string, unknown>;
+  writingFeedback?: Record<string, unknown>;
+  feedback?: Record<string, unknown>;
 }
 
 export type AssessmentReviewAction = "ACCEPT" | "OVERRIDE" | "SAVE_DRAFT" | "CORRECT_TRANSCRIPT" | "EDIT_FEEDBACK" | "REGRADE" | "NEEDS_REVIEW";

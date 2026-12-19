@@ -197,15 +197,36 @@ def round_half(value) -> float:
 
 
 def _criterion(raw: dict, names: tuple[str, ...]) -> float:
+    nested = raw.get("criteria") if isinstance(raw.get("criteria"), dict) else {}
     for name in names:
-        if name in raw:
-            value = raw[name]
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError(f"invalid {name}")
-            number = float(value)
-            if not math.isfinite(number) or not 0 <= number <= 9:
-                raise ValueError(f"invalid {name}")
-            return round_half(number)
+        value = raw.get(name)
+        if value is None and name in nested:
+            value = nested[name]
+        if value is None:
+            continue
+        if isinstance(value, dict):
+            value = value.get("score", value.get("band"))
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"invalid {name}")
+        number = float(value)
+        if not math.isfinite(number) or not 0 <= number <= 9:
+            raise ValueError(f"invalid {name}")
+        return round_half(number)
+    # New structured format stores camelCase criterion names in a nested map.
+    from . import writing_rubric
+
+    for name in names:
+        token = writing_rubric._token(name)
+        for key, value in (nested or raw).items():
+            if writing_rubric._token(key) == token:
+                if isinstance(value, dict):
+                    value = value.get("score", value.get("band"))
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError(f"invalid {name}")
+                number = float(value)
+                if not math.isfinite(number) or not 0 <= number <= 9:
+                    raise ValueError(f"invalid {name}")
+                return round_half(number)
     raise ValueError(f"missing {names[0]}")
 
 
@@ -216,22 +237,16 @@ def _string_list(value) -> list[str]:
 
 
 def _corrections(raw: dict) -> list[dict[str, str]]:
-    items = raw.get("corrections")
-    if not isinstance(items, list):
-        items = raw.get("mistakes_and_fixes")
-    if not isinstance(items, list):
-        items = raw.get("specific_corrections")
-    if not isinstance(items, list):
-        return []
+    from . import writing_rubric
+
     cleaned: list[dict[str, str]] = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        original = str(item.get("original") or item.get("mistake") or "").strip()
-        corrected = str(item.get("corrected") or item.get("fix") or item.get("correction") or "").strip()
-        explanation = str(item.get("explanation") or item.get("reason") or "").strip()
-        if original and corrected:
-            cleaned.append({"original": original, "corrected": corrected, "explanation": explanation})
+    for item in writing_rubric._parse_corrections(raw):
+        cleaned.append({
+            "original": item["original"],
+            "corrected": item["corrected"],
+            "explanation": item["reason"],
+            "reason": item["reason"],
+        })
     return cleaned
 
 
@@ -259,18 +274,32 @@ def _tips(raw: dict, weaknesses: list[str]) -> list[str]:
     return weaknesses[:4]
 
 
-def writing_system_prompt(task_type: str = "task2") -> str:
+def writing_system_prompt(task_type: str = "task2", *, program: str = "IELTS", max_score: float = 9) -> str:
+    multilevel = str(program).upper() == "MULTILEVEL"
     task_label = "Task 1" if "1" in str(task_type).lower() else "Task 2"
+    if multilevel:
+        keys = "content, organization, vocabulary, grammar"
+        scale = f"0.0 to {float(max_score):g} in 0.5 increments"
+        return (
+            "You are a senior Multilevel (CEFR) Writing Examiner. Evaluate the student's Multilevel writing task "
+            f"({task_type or 'writing'}) using four equal criteria ({keys}) on a {scale} scale. "
+            "Score the actual demonstrated performance against the task purpose, audience, register and word target. "
+            "Return ONLY a valid JSON object with keys: criteria (object mapping each of content, organization, "
+            "vocabulary, grammar to {score: number, justification: one or two concise sentences}), "
+            "strengths (2-3 concise bullet strings), improvements (2-3 actionable tips), "
+            "corrections (array of {original, corrected, reason} quoting the student's actual text), summary (string). "
+            "Every criterion must have a score and justification."
+        )
     return (
         "You are a certified senior IELTS Writing Examiner. Evaluate the student's IELTS Writing "
         f"{task_label} response strictly with the four official IELTS band descriptors (0.0 to 9.0 in 0.5 increments): "
         "task_achievement (Task Achievement / Task Response), coherence_cohesion (Coherence and Cohesion), "
         "lexical_resource (Lexical Resource), grammatical_range (Grammatical Range and Accuracy). "
-        "Return ONLY a valid JSON object with keys: task_achievement (number), coherence_cohesion (number), "
-        "lexical_resource (number), grammatical_range (number), strengths (array of strings), "
-        "weaknesses (array of strings), corrections (array of {original, corrected, explanation}), "
-        "improvement_tips (array of strings), vocabulary_upgrades (array of {original, alternative, explanation}), "
-        "model_answer (string). Scores must be half-band increments between 0 and 9."
+        "Return ONLY a valid JSON object with keys: criteria (object mapping task_achievement, coherence_cohesion, "
+        "lexical_resource, grammatical_range to {score: number, justification: one or two concise sentences}), "
+        "strengths (2-3 concise bullet strings), improvements (2-3 actionable tips), "
+        "corrections (array of {original, corrected, reason} quoting the student's actual text), summary (string). "
+        "Scores must be half-band increments between 0 and 9."
     )
 
 
@@ -291,6 +320,8 @@ def speaking_system_prompt() -> str:
 def normalize_ielts_result(raw: dict, *, skill: str, word_count: int = 0, model: str = PRIMARY_MODEL) -> dict:
     if not isinstance(raw, dict):
         raise ValueError("evaluation must be an object")
+    from . import writing_rubric
+
     normalized_skill = "speaking" if str(skill).lower() == "speaking" else "writing"
     if normalized_skill == "speaking":
         criteria = {
@@ -312,11 +343,49 @@ def normalize_ielts_result(raw: dict, *, skill: str, word_count: int = 0, model:
     corrections = _corrections(raw)
     tips = _tips(raw, weaknesses)
     vocabulary = _vocabulary(raw)
-    feedback = str(raw.get("feedback") or raw.get("summary") or "").strip()
+    feedback = str(raw.get("summary") or raw.get("feedback") or "").strip()
     if not feedback:
         feedback = f"Overall Band {overall:.1f}. " + (
             f"Strengths: {'; '.join(strengths[:2])}." if strengths else "Focus on the weakest criteria and specific corrections."
         )
+    if normalized_skill == "writing":
+        canonical_keys = ("ta", "cc", "lr", "gra")
+        legacy_keys = {
+            "ta": "task_achievement",
+            "cc": "coherence_cohesion",
+            "lr": "lexical_resource",
+            "gra": "grammatical_range",
+        }
+    else:
+        canonical_keys = ("fluency", "lexical", "grammar", "pronunciation")
+        legacy_keys = {
+            "fluency": "fluency_coherence",
+            "lexical": "lexical_resource",
+            "grammar": "grammatical_range",
+            "pronunciation": "pronunciation",
+        }
+    scoped_raw = dict(raw)
+    if isinstance(raw.get("criteria"), dict):
+        # Preserve both nested and flat shapes for the structured parser.
+        scoped_raw.setdefault("evidence", {legacy_keys[k]: v.get("justification", "") for k, v in raw["criteria"].items() if isinstance(v, dict)})
+    parsed = writing_rubric.structured_feedback(scoped_raw, canonical_keys)
+    structured_criteria = {}
+    for key in canonical_keys:
+        legacy_key = legacy_keys[key]
+        value = parsed["criteria"].get(key)
+        if value is None:
+            score = criteria.get(legacy_key)
+            if score is not None:
+                value = {"score": score, "justification": ""}
+        if value is not None:
+            structured_criteria[legacy_key] = value
+    structured = {
+        "criteria": structured_criteria,
+        "strengths": parsed["strengths"] or strengths,
+        "improvements": parsed["improvements"] or tips,
+        "corrections": parsed["corrections"],
+        "summary": parsed["summary"] or feedback,
+    }
     result = {
         "available": True,
         "provider": "openrouter",
@@ -332,10 +401,12 @@ def normalize_ielts_result(raw: dict, *, skill: str, word_count: int = 0, model:
         "mistakes_and_fixes": corrections,
         "improvement_tips": tips,
         "improvementTips": tips,
+        "improvements": tips,
         "vocabulary_upgrades": vocabulary,
         "vocabularyUpgrades": vocabulary,
         "feedback": feedback,
         "summary": feedback,
+        "structured": structured,
     }
     if normalized_skill == "writing":
         result.update({
@@ -355,6 +426,136 @@ def normalize_ielts_result(raw: dict, *, skill: str, word_count: int = 0, model:
             "lexicalResource": criteria["lexical_resource"],
             "grammaticalRange": criteria["grammatical_range"],
         })
+    return result
+
+
+def writing_criterion_keys(*, program: str = "IELTS", task_type: str = "task2") -> tuple[str, ...]:
+    if str(program).upper() == "MULTILEVEL":
+        from .writing_rubric import MULTILEVEL_CRITERIA
+
+        return tuple(MULTILEVEL_CRITERIA)
+    from .writing_rubric import IELTS_TASK1_CRITERIA, IELTS_TASK2_CRITERIA
+
+    task = str(task_type or "").lower()
+    if "1" in task and "2" not in task:
+        return tuple(IELTS_TASK1_CRITERIA)
+    return tuple(IELTS_TASK2_CRITERIA)
+
+
+def _writing_task_aliases(program: str, task_type: str) -> tuple[tuple[str, ...], dict[str, str]]:
+    """Return canonical scoring keys and display-key -> canonical-key mapping."""
+    if str(program).upper() == "MULTILEVEL":
+        from .writing_rubric import MULTILEVEL_CRITERIA
+
+        return tuple(MULTILEVEL_CRITERIA), {key: key for key in MULTILEVEL_CRITERIA}
+    from .writing_rubric import IELTS_CRITERIA_KEYS
+
+    display_keys = writing_criterion_keys(program=program, task_type=task_type)
+    mapping = dict(zip(display_keys, IELTS_CRITERIA_KEYS))
+    return IELTS_CRITERIA_KEYS, mapping
+
+
+def normalize_writing_task(
+    raw: dict,
+    *,
+    program: str = "IELTS",
+    task_type: str = "task2",
+    max_score: float = 9,
+    word_count: int = 0,
+    model: str = PRIMARY_MODEL,
+) -> dict:
+    """Validate and normalise one OpenRouter writing task response into structured feedback."""
+    if not isinstance(raw, dict):
+        raise ValueError("evaluation must be an object")
+    from . import writing_rubric
+
+    multilevel = str(program).upper() == "MULTILEVEL"
+    scale_max = float(max_score) if multilevel else 9.0
+    canonical_keys, display_map = _writing_task_aliases(program, task_type)
+    parsed = writing_rubric.structured_feedback(raw, canonical_keys, maximum=scale_max)
+    missing = [key for key in canonical_keys if key not in parsed["criteria"]]
+    if missing:
+        raise ValueError(f"missing criteria: {', '.join(missing)}")
+    flat = {key: parsed["criteria"][key]["score"] for key in canonical_keys}
+    if multilevel:
+        task_score = writing_rubric.multilevel_task_score(flat, scale_max)
+    else:
+        task_score = writing_rubric.ielts_task_band(flat, task_type)
+    if task_score is None:
+        raise ValueError("unable to score writing task")
+    criteria_display = {
+        display: {
+            "score": parsed["criteria"][canonical]["score"],
+            "justification": parsed["criteria"][canonical]["justification"],
+        }
+        for display, canonical in display_map.items()
+    }
+    strengths = parsed["strengths"] or ["Addresses the task with relevant ideas."]
+    improvements = parsed["improvements"] or ["Add specific examples to support each main point."]
+    summary = parsed["summary"] or f"Task score {task_score:.1f}."
+    return {
+        "program": "MULTILEVEL" if multilevel else "IELTS",
+        "task_type": str(task_type or ""),
+        "provider": "openrouter",
+        "model": model,
+        "criteria": criteria_display,
+        "criteria_scores": {display: item["score"] for display, item in criteria_display.items()},
+        "task_score": task_score,
+        "taskScore": task_score,
+        "strengths": strengths,
+        "improvements": improvements,
+        "improvement_tips": improvements,
+        "corrections": parsed["corrections"],
+        "summary": summary,
+        "word_count": word_count,
+        "wordCount": word_count,
+        "available": True,
+    }
+
+
+def evaluate_writing_task(
+    *,
+    program: str = "IELTS",
+    task_type: str = "task2",
+    max_score: float = 9,
+    text: str,
+    prompt: str = "",
+    word_count: int = 0,
+    models: list[str] | None = None,
+    transport=None,
+) -> dict:
+    """Evaluate one IELTS or Multilevel writing task with structured OpenRouter output."""
+    multilevel = str(program).upper() == "MULTILEVEL"
+    scale_max = float(max_score) if multilevel else 9.0
+    system = writing_system_prompt(task_type, program=program, max_score=scale_max)
+    task_label = task_type or ("writing task" if multilevel else "task2")
+    user = (
+        f"Program: {'Multilevel (CEFR)' if multilevel else 'IELTS'}\n"
+        f"Task: {task_label}\n"
+        f"Task maximum: {scale_max:g}\n"
+        f"Task Prompt: {prompt or 'Writing response'}\n"
+        f"Word Count: {word_count or len(str(text).split())}\n\n"
+        f"Candidate Response:\n{text}"
+    )
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    outcome = chat_json(
+        messages,
+        models=models,
+        max_tokens=2200,
+        title="BestWay Writing Evaluator",
+        transport=transport,
+        validator=lambda raw: normalize_writing_task(
+            raw,
+            program=program,
+            task_type=task_type,
+            max_score=scale_max,
+            word_count=word_count or len(str(text).split()),
+            model="pending",
+        ),
+    )
+    result = outcome["result"]
+    result["provider"] = outcome["provider"]
+    result["model"] = outcome["model"]
     return result
 
 

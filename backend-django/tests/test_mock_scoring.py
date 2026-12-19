@@ -221,11 +221,11 @@ def test_full_multilevel_section_uses_the_official_conversion():
     assert item['level'] == score.multilevel_level(expected)
 
 
-def test_single_ielts_writing_task_is_not_a_band():
+def test_single_ielts_writing_task_uses_that_task_band():
     sections = [section('writing', [question('w1', 'essay_task1', points=9)])]
     answers = {'w1': dict(response='essay', isGraded=True, score=6.0)}
     result, _ = score.calculate('ielts_academic', sections, answers)
-    assert result['sectionBands']['writing'] is None
+    assert result['sectionBands']['writing'] == 6.0
 
 
 def test_a_mock_with_a_short_section_has_no_overall_band():

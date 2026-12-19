@@ -84,8 +84,13 @@ def build_input(exam, attempt, skill, groups, answers, hash_audio):
                 parts.append(dict(id='speaking',max=9,task='IELTS Speaking Parts 1, 2 and 3, assessed holistically',context='',responses=[]))
             parts[0]['responses'].extend(responses)
             parts[0]['context'] += f"\nPart {group['partNumber'] if group['partNumber'] is not None else index+1}: " + '\n'.join(filter(None,[group['title'],group['instructions'],group['passageText']]))
+    rubric_version = (
+        'MULTILEVEL_WRITING_RUBRIC_V2'
+        if program == 'MULTILEVEL' and skill == 'writing'
+        else f"{'MULTILEVEL' if program=='MULTILEVEL' else 'IELTS'}_{skill.upper()}_RUBRIC_V1"
+    )
     result=dict(program=program,skill=skill,specificationVersion=attempt.specification_version,
-        speakingProfileVersion=attempt.speaking_profile_version, rubricVersion=f"{'MULTILEVEL' if program=='MULTILEVEL' else 'IELTS'}_{skill.upper()}_RUBRIC_V1",
+        speakingProfileVersion=attempt.speaking_profile_version, rubricVersion=rubric_version,
         promptVersion=PROMPT_VERSION,evaluationPolicy=EVIDENCE_POLICY,pronunciationEvidence='UNAVAILABLE',parts=parts)
     if is_partial(attempt):result['practiceMode']='PARTIAL'
     return result

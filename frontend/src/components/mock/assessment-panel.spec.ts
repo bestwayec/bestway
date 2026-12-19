@@ -22,6 +22,7 @@ vi.mock("next-intl", () => ({
 vi.mock("@/hooks/use-assessment", () => ({
   useAttemptAssessments: () => ({ data: hookState.data, isLoading: hookState.loading, isError: hookState.error, isFetching: false, pollingStopped: hookState.pollingStopped, refresh: vi.fn() }),
   useReviewAssessment: () => ({ isPending: false, mutate: vi.fn() }),
+  useAiGradeWriting: () => ({ isPending: false, mutate: vi.fn() }),
 }));
 
 import { AssessmentCard, AssessmentPanel } from "./assessment-panel";
@@ -221,6 +222,143 @@ describe("assessment status resilience", () => {
     expect(html).toContain("Automatic updates have paused");
     expect(html).toContain("Refresh assessment");
     hookState.pollingStopped = false; hookState.data = undefined;
+  });
+});
+
+describe("writing grading workspace and student report", () => {
+  it("shows the Multilevel rubric, live writing score and AI re-grade control to teachers", () => {
+    const writingFeedback = { ...feedback, strengths: ["Clear purpose"], issues: ["Vary sentence openings"] };
+    const multilevelResult: AssessmentResult = {
+      ...result,
+      parts: [
+        {
+          id: "informal_email",
+          rawScore: 4.0,
+          criteria: { content: 4.0, organization: 4.0, vocabulary: 4.0, grammar: 4.0 },
+          evidence: { content: "Covers both invitation points.", organization: "Clear order.", vocabulary: "Everyday words fit the friend.", grammar: "Mostly accurate." },
+          feedback: writingFeedback,
+        },
+      ],
+      overallStrengths: ["Clear purpose"],
+      priorityImprovements: ["Vary sentence openings"],
+      grammarCorrections: [{ original: "I am agree", corrected: "I agree", explanation: "Agree is a verb." }],
+      vocabularyUpgrades: [],
+      improvedExamples: [],
+      recommendedPractice: ["Check verb forms"],
+      confidence: 0.9,
+      pronunciationEvidence: "UNAVAILABLE",
+    };
+    const writingJob: AssessmentJobView = {
+      ...speakingJob,
+      id: "writing-ml-job",
+      skill: "writing",
+      program: "MULTILEVEL",
+      status: "NEEDS_REVIEW",
+      aiScore: 35,
+      confidence: 0.9,
+      evaluation: { result: multilevelResult },
+      teacherDraft: { parts: [], reason: "Teacher draft", comment: "" },
+      parts: [{ id: "informal_email", max: 5, task: "Task 1.1 — Informal Letter", context: "" }],
+      submissions: [{ questionId: "writing-1", partId: "informal_email", prompt: "Informal email", context: "", originalResponse: "Hi Tom, I am agree with the plan.", wordCount: 9, audioUrl: null, transcript: null }],
+    };
+    const html = render(writingJob, true);
+    expect(html).toContain("live-writing-summary");
+    expect(html).toContain("Multilevel rubric (CEFR)");
+    expect(html).toContain("Content &amp; task fulfilment");
+    expect(html).toContain("Organization &amp; coherence");
+    expect(html).toContain("Overall Writing Score");
+    expect(html).toContain("33 / 75");
+    expect(html).toContain("A2");
+    expect(html).toContain("AI re-grade");
+    expect(html).toContain("Feedback and corrections");
+  });
+
+  it("renders the student writing report with criteria, corrections, strengths and tips", () => {
+    const writingFeedback = { ...feedback, strengths: ["Clear overview"], issues: ["Compare both years"] };
+    const ieltsResult: AssessmentResult = {
+      ...result,
+      parts: [
+        {
+          id: "task1:q1",
+          rawScore: 6.0,
+          criteria: { ta: 6.0, cc: 6.5, lr: 6.0, gra: 5.5 },
+          evidence: { ta: "Covers the key trends.", cc: "Logical paragraphs.", lr: "Topic vocabulary is adequate.", gra: "Some complex sentences." },
+          feedback: writingFeedback,
+        },
+      ],
+      overallStrengths: ["Clear overview"],
+      priorityImprovements: ["Compare both years"],
+      grammarCorrections: [{ original: "people thinks", corrected: "people think", explanation: "Plural subject needs plural verb." }],
+      vocabularyUpgrades: [],
+      improvedExamples: [],
+      recommendedPractice: ["Practise overview sentences"],
+      confidence: 0.9,
+      pronunciationEvidence: "UNAVAILABLE",
+    };
+    const report = {
+      program: "IELTS" as const,
+      overallBand: 6.5,
+      overallScore: null,
+      cefrLevel: "B2",
+      tasks: [
+        {
+          partId: "task1:q1",
+          part: "Task 1",
+          title: "Task 1",
+          taskType: "task1",
+          taskScore: 6.0,
+          band: 6.0,
+          maxScore: 9,
+          criteria: {
+            ta: { score: 6.0, justification: "Covers the key trends." },
+            cc: { score: 6.5, justification: "Logical paragraphs." },
+            lr: { score: 6.0, justification: "Topic vocabulary is adequate." },
+            gra: { score: 5.5, justification: "Some complex sentences." },
+          },
+          criteria_rows: [
+            { key: "ta", criterion: "Task Achievement", score: 6.0, maxScore: 9, justification: "Covers the key trends." },
+            { key: "cc", criterion: "Coherence & Cohesion", score: 6.5, maxScore: 9, justification: "Logical paragraphs." },
+            { key: "lr", criterion: "Lexical Resource", score: 6.0, maxScore: 9, justification: "Topic vocabulary is adequate." },
+            { key: "gra", criterion: "Grammatical Range & Accuracy", score: 5.5, maxScore: 9, justification: "Some complex sentences." },
+          ],
+          strengths: ["Clear overview"],
+          improvements: ["Compare both years"],
+          corrections: [{ original: "people thinks", corrected: "people think", reason: "Plural subject needs plural verb." }],
+          summary: "Good overview with some grammar work needed.",
+        },
+      ],
+      strengths: ["Clear overview"],
+      improvements: ["Compare both years"],
+      corrections: [{ original: "people thinks", corrected: "people think", reason: "Plural subject needs plural verb." }],
+      summary: "Good overview with some grammar work needed.",
+    };
+    const studentJob: AssessmentJobView = {
+      ...speakingJob,
+      id: "writing-ielts-job",
+      skill: "writing",
+      program: "IELTS_ACADEMIC",
+      status: "SUCCEEDED",
+      finalScore: 6.5,
+      finalScoreSource: "TEACHER",
+      approvedFeedback: { ...ieltsResult, writingReport: report },
+      writingReport: report,
+      evaluation: { result: ieltsResult },
+      parts: [{ id: "task1:q1", max: 9, task: "Task 1", context: "" }],
+      submissions: [{ questionId: "writing-el", partId: "task1:q1", prompt: "Describe the chart", context: "", originalResponse: "The chart shows...", wordCount: 160, audioUrl: null, transcript: null }],
+    };
+    const html = render(studentJob, false);
+    expect(html).toContain("Writing feedback report");
+    expect(html).toContain("Overall Writing Band");
+    expect(html).toContain("6.5");
+    expect(html).toContain("Covers the key trends.");
+    expect(html).toContain("Logical paragraphs.");
+    expect(html).toContain("people thinks");
+    expect(html).toContain("people think");
+    expect(html).toContain("Plural subject needs plural verb.");
+    expect(html).toContain("Clear overview");
+    expect(html).toContain("Compare both years");
+    expect(html).not.toContain("AI re-grade");
+    expect(html).not.toContain("Teacher assessment review");
   });
 });
 

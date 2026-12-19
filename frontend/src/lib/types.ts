@@ -6,6 +6,7 @@
 
 
 import type { BestwayRole } from "./group-contract.generated";
+import type { WritingReport } from "./assessment-types";
 
 export type Role = BestwayRole;
 export type AttendanceState = "present" | "absent" | "late" | "empty" | "blank";
@@ -1003,11 +1004,12 @@ export interface DiagnosticFeedback {
   criteria_scores: { criterion: string; score: number; comment?: string; code?: string | null; part?: string }[];
   /** True while the score is the AI's estimate and no teacher has confirmed it. */
   provisional?: boolean;
-  mistakes_and_fixes: { original: string; corrected: string; explanation?: string }[];
+  mistakes_and_fixes: { original: string; corrected: string; explanation?: string; reason?: string }[];
   vocabulary_upgrades: { original: string; alternative: string; explanation?: string }[];
   action_plan: string[];
   band_8_rewrite: string;
   weaknesses?: string[];
+  writingReport?: WritingReport | null;
 }
 
 export interface MockAttemptDetail extends MockAttemptSummary {

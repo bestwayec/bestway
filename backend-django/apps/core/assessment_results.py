@@ -4,7 +4,8 @@ import math
 
 from common.api.exceptions import ContractAPIException
 
-from .mock_scoring import convert_expert, js_round, multilevel_level, round_half
+from . import writing_rubric
+from .mock_scoring import convert_expert, js_round, multilevel_level, round_half, MULTILEVEL_BELOW_B1
 
 
 class ProviderError(Exception):
@@ -20,8 +21,19 @@ RESULT=['parts',*TOP,'grammarCorrections','vocabularyUpgrades','improvedExamples
 RELEVANCE_OPTIONAL_TOP = ('topic_relevance', 'off_topic_reason', 'off_topic', 'needs_review', 'topicRelevance', 'offTopicReason', 'offTopic', 'needsReview')
 RELEVANCE_OPTIONAL_PART = ('topic_relevance', 'off_topic_reason', 'off_topic', 'needs_review', 'topicRelevance', 'offTopicReason')
 
+def uses_multilevel_writing_v2(value):
+    if not isinstance(value, dict) or value.get('program') != 'MULTILEVEL' or value.get('skill') != 'writing':
+        return False
+    version = str(value.get('rubricVersion') or value.get('rubric_version') or '').upper()
+    return 'MULTILEVEL_WRITING' in version and version.endswith('_V2')
+
+
 def keys(value):
-    return ['taskCoverage','grammar','vocabulary','cohesion','ideaDevelopment'] if value['program']=='MULTILEVEL' else ['ta','cc','lr','gra'] if value['skill']=='writing' else ['fluency','lexical','grammar','pronunciation']
+    if value['program'] == 'MULTILEVEL':
+        if uses_multilevel_writing_v2(value):
+            return list(writing_rubric.MULTILEVEL_CRITERIA)
+        return ['taskCoverage','grammar','vocabulary','cohesion','ideaDevelopment']
+    return ['ta','cc','lr','gra'] if value['skill']=='writing' else ['fluency','lexical','grammar','pronunciation']
 
 
 def count_words(value):
@@ -75,6 +87,8 @@ def validate(value,input):
     rows=array(row['parts'],20)
     if len(rows)!=len(input['parts']):invalid()
     seen=set();parts=[];criteria_keys=keys(input)
+    if input['program']=='MULTILEVEL' and input.get('skill')=='writing' and rows and isinstance(rows[0], dict) and isinstance(rows[0].get('criteria'), dict) and set(rows[0]['criteria'])==set(writing_rubric.MULTILEVEL_CRITERIA):
+        criteria_keys=writing_rubric.MULTILEVEL_CRITERIA
     for p in rows:
         optional_part = [k for k in RELEVANCE_OPTIONAL_PART if isinstance(p, dict) and k in p]
         exact(p,['id','rawScore','criteria','evidence','feedback']+(['evidenceQuotes'] if quality.enabled(input) else [])+optional_part);identifier=text(p['id'])
@@ -90,8 +104,18 @@ def validate(value,input):
             explanations[key]=text(evidence[key])
             if not explanations[key].strip():invalid()
         raw=None if p['rawScore'] is None else number(p['rawScore'],spec['max'],input['program']=='MULTILEVEL')
-        if input['program']!='MULTILEVEL':raw=None if None in normalized.values() else sum(normalized.values())/len(normalized)
-        elif raw is None:invalid()
+        if input['program']!='MULTILEVEL':
+            if None not in normalized.values():
+                mean = sum(normalized.values())/len(normalized)
+                raw = round_half(mean) if input['skill']=='writing' else mean
+            else:
+                raw = None
+        elif input['skill']=='writing' and isinstance(p.get('criteria'), dict) and all(k in p['criteria'] for k in writing_rubric.MULTILEVEL_CRITERIA):
+            # Multilevel Writing v2: four criteria derive the task raw score.
+            derived = writing_rubric.multilevel_task_score(p['criteria'], spec['max'])
+            if derived is not None:
+                raw = derived
+        if input['program']=='MULTILEVEL' and raw is None:invalid()
         fb=exact(p['feedback'],[*TEXT,*LISTS,'forCovered','againstCovered'])
         feedback={k:text(fb[k]) for k in TEXT};feedback.update({k:texts(fb[k]) for k in LISTS})
         for k in ('forCovered','againstCovered'):
@@ -136,6 +160,8 @@ IELTS_CRITERIA = {
 }
 MULTILEVEL_CRITERIA = {
     'taskCoverage': 'Task Coverage & Content',
+    'content': 'Content & Task Fulfilment',
+    'organization': 'Organization & Coherence',
     'grammar': 'Grammatical Accuracy & Range',
     'vocabulary': 'Lexical Resource & Vocabulary',
     'cohesion': 'Coherence & Organization',
@@ -144,10 +170,11 @@ MULTILEVEL_CRITERIA = {
 
 
 def part_label(part_id):
-    """'task1:<question>' -> 'Task 1'; other ids are shown as they are."""
+    """'task1:<question>' -> 'Task 1'; Multilevel writing ids use Task 1.1 / 1.2 / 2."""
     identifier = str(part_id or '')
     if identifier.startswith('task1'): return 'Task 1'
     if identifier.startswith('task2'): return 'Task 2'
+    if identifier in writing_rubric.MULTILEVEL_TASK_IDS: return writing_rubric.MULTILEVEL_TASK_IDS[identifier]
     if identifier == 'speaking': return 'Speaking'
     return identifier
 
@@ -155,7 +182,7 @@ def part_label(part_id):
 def criterion_name(key, part_id, multilevel):
     """Display name and short code of one rubric criterion of one part."""
     if multilevel or key not in IELTS_CRITERIA:
-        return MULTILEVEL_CRITERIA.get(key, key.replace('_', ' ').title()), None
+        return MULTILEVEL_CRITERIA.get(key, writing_rubric.MULTILEVEL_CRITERIA_LABELS.get(key, key.replace('_', ' ').title())), None
     code, name = IELTS_CRITERIA[key]
     if key == 'ta':
         label = part_label(part_id)
@@ -197,6 +224,133 @@ def provisional_skills(latest_jobs, reviewed_ids):
     attempt's teacherConfirmed): final only once a teacher scored it, or accepted/overrode the AI result."""
     return sorted({job.skill for job in latest_jobs
         if not (job.final_score_source == 'TEACHER' or (job.status == 'SUCCEEDED' and job.id in reviewed_ids))})
+
+
+def _part_corrections(result):
+    rows = []
+    for item in (result or {}).get('grammarCorrections') or []:
+        if not isinstance(item, dict):
+            continue
+        original = str(item.get('original') or '').strip()
+        corrected = str(item.get('corrected') or '').strip()
+        if original and corrected:
+            reason = str(item.get('reason') or item.get('explanation') or '\u2026').strip()
+            rows.append(dict(original=original, corrected=corrected, reason=reason))
+    return rows
+
+
+def writing_report(result, input=None):
+    """Scannable structured Writing report shared by student and teacher views."""
+    if not isinstance(result, dict) or not (result.get('parts') or []):
+        return None
+    input = input or {}
+    program = 'MULTILEVEL' if input.get('program') == 'MULTILEVEL' else 'IELTS'
+    multilevel = program == 'MULTILEVEL'
+    parts = result.get('parts') or []
+    writing_ids = set(writing_rubric.MULTILEVEL_TASK_IDS)
+    looks_writing = input.get('skill') == 'writing' or any(
+        str(p.get('id') or '').startswith(('task1', 'task2')) or str(p.get('id') or '') in writing_ids
+        or any(k in writing_rubric.MULTILEVEL_CRITERIA for k in (p.get('criteria') or {}))
+        or any(k in ('ta', 'cc', 'lr', 'gra') for k in (p.get('criteria') or {}))
+        for p in parts
+    )
+    if not looks_writing:
+        return None
+    input_parts = {p.get('id'): p for p in input.get('parts') or [] if isinstance(p, dict)}
+    global_strengths = [str(s).strip() for s in result.get('overallStrengths') or [] if str(s).strip()]
+    global_improvements = [str(s).strip() for s in (result.get('priorityImprovements') or []) + (result.get('recommendedPractice') or []) if str(s).strip()]
+    all_corrections = _part_corrections(result)
+    tasks = []
+    for part in parts:
+        part_id = str(part.get('id') or '')
+        criteria_raw = part.get('criteria') or {}
+        evidence = part.get('evidence') or {}
+        feedback = part.get('feedback') or {}
+        spec = input_parts.get(part_id) or {}
+        if multilevel:
+            maximum = spec.get('max') or writing_rubric.MULTILEVEL_TASK_MAX.get(part_id) or max([v for v in criteria_raw.values() if isinstance(v, (int, float))] or [6])
+        else:
+            maximum = 9
+        rows = []
+        structured_criteria = {}
+        for key, value in criteria_raw.items():
+            name, code = criterion_name(key, part_id, multilevel)
+            justification = str(evidence.get(key) or feedback.get(key) or '').strip()
+            rows.append(dict(key=key, code=code, criterion=name, score=value, maxScore=maximum, justification=justification))
+            structured_criteria[key] = dict(score=value, justification=justification)
+        criteria_flat = {k: v for k, v in criteria_raw.items() if v is not None}
+        if multilevel:
+            task_score = writing_rubric.multilevel_task_score(criteria_flat, maximum)
+            if task_score is None and part.get('rawScore') is not None:
+                task_score = round_half(part['rawScore'])
+        else:
+            task_type = 'task2' if 'task2' in part_id or 'essay_task2' in part_id else 'task1'
+            task_score = part.get('rawScore') if half(part.get('rawScore'), 9) else writing_rubric.ielts_task_band(criteria_flat, task_type)
+            if task_score is not None:
+                task_score = round_half(task_score)
+        part_strengths = [str(s).strip() for s in feedback.get('strengths') or [] if str(s).strip()]
+        part_improvements = [str(s).strip() for s in feedback.get('issues') or [] if str(s).strip()]
+        strengths = (part_strengths + [s for s in global_strengths if s not in part_strengths])[:3]
+        improvements = (part_improvements + [s for s in global_improvements if s not in part_improvements])[:3]
+        part_corrections = feedback.get('corrections') if isinstance(feedback.get('corrections'), list) else None
+        if part_corrections is not None:
+            corrections = []
+            for item in part_corrections:
+                if isinstance(item, dict) and str(item.get('original') or '').strip() and str(item.get('corrected') or '').strip():
+                    corrections.append(dict(original=str(item['original']).strip(), corrected=str(item['corrected']).strip(), reason=str(item.get('reason') or item.get('explanation') or '').strip()))
+        else:
+            corrections = all_corrections
+        summary = str(part.get('summary') or result.get('summary') or feedback.get('taskCoverage') or '').strip()
+        if len(parts) > 1 and result.get('summary'):
+            summary = str(part.get('summary') or '').strip()
+        tasks.append(dict(
+            partId=part_id, part=part_label(part_id), title=part_label(part_id), taskType=part_id,
+            taskScore=task_score, band=task_score, max=maximum, maxScore=maximum,
+            criteria=structured_criteria, criteria_rows=rows,
+            strengths=strengths, improvements=improvements,
+            corrections=corrections, summary=summary,
+        ))
+    if multilevel:
+        overall = writing_rubric.multilevel_writing_overall(tasks, partial=input.get('practiceMode') == 'PARTIAL')
+        overall_band = None
+        overall_score = overall.get('score')
+        cefr_level = overall.get('cefrLevel')
+        raw_total = overall.get('rawTotal')
+        raw_max = overall.get('rawMax')
+        level = overall.get('level')
+    else:
+        t1 = next((t['taskScore'] for t in tasks if 'task1' in t['partId']), None)
+        t2 = next((t['taskScore'] for t in tasks if 'task2' in t['partId']), None)
+        if t1 is None and t2 is None and tasks:
+            t1 = tasks[0]['taskScore']
+        overall_band = writing_rubric.ielts_overall_writing_band(t1, t2)
+        overall_score = None
+        raw_total = raw_max = level = None
+        cefr_level = None
+        if overall_band is not None:
+            from .mock_scoring import cefr_band
+            cefr_level = cefr_band(overall_band)
+            if cefr_level == MULTILEVEL_BELOW_B1:
+                cefr_level = 'A2'
+    summary = str(result.get('summary') or '').strip()
+    if not summary:
+        for row in tasks:
+            if row['summary']:
+                summary = row['summary']
+                break
+    return dict(
+        program=program,
+        overallBand=overall_band, overall_band=overall_band,
+        overallScore=overall_score, overall_score=overall_score,
+        overall=overall_band if not multilevel else overall_score,
+        rawTotal=raw_total, rawMax=raw_max,
+        level=level, cefrLevel=cefr_level, cefr_level=cefr_level,
+        tasks=tasks,
+        strengths=global_strengths[:3],
+        improvements=global_improvements[:3],
+        corrections=all_corrections,
+        summary=summary,
+    )
 
 
 def format_diagnostic_feedback(result, input=None):
@@ -258,6 +412,8 @@ def format_diagnostic_feedback(result, input=None):
     topic_relevance = result.get('topic_relevance') or result.get('topicRelevance') or 'on_topic'
     off_topic_reason = str(result.get('off_topic_reason') or result.get('offTopicReason') or '').strip()
     off_topic = bool(result.get('off_topic') or result.get('offTopic') or topic_relevance in ('off_topic', 'memorized_or_irrelevant'))
+    stored_report = result.get('writingReport') if isinstance(result.get('writingReport'), dict) else None
+    report = stored_report or writing_report(result, input)
     return {
         'criteria_scores': criteria_scores,
         'criteria_by_part': by_part,
@@ -271,6 +427,9 @@ def format_diagnostic_feedback(result, input=None):
         'offTopic': off_topic,
         'off_topic_reason': off_topic_reason,
         'offTopicReason': off_topic_reason,
+        **({'writingReport': report, 'writing_report': report} if report else {}),
+        'strengths': [s for s in (result.get('overallStrengths') or []) if s],
+        'improvements': [s for s in (result.get('priorityImprovements') or []) if s],
     }
 
 def fail(message):raise ContractAPIException('ASSESSMENT_INVALID_SCORE',message,400)
@@ -283,22 +442,48 @@ def score(input,result):
         if rated is None:fail('Missing rubric part')
         if input['program']=='MULTILEVEL':
             value=rated['rawScore']
+            if input['skill']=='writing' and value is None:
+                criteria = rated.get('criteria') or {}
+                if all(k in criteria for k in writing_rubric.MULTILEVEL_CRITERIA):
+                    value = writing_rubric.multilevel_task_score(criteria, part['max'])
             if not half(value,part['max']):fail('Raw score must use half points within the task maximum')
         else:
             required=['ta','cc','lr','gra'] if input['skill']=='writing' else ['fluency','lexical','grammar','pronunciation']
             if input['skill']=='speaking' and rated['criteria'].get('pronunciation','missing') is None:value=None
             else:
                 if not all(half(rated['criteria'].get(k),9) for k in required):fail('Four criterion bands are required')
-                value=sum(rated['criteria'][k] for k in required)/4
+                if input['skill']=='writing':
+                    if rated.get('taskScoreOverride') and half(rated.get('rawScore'),9):
+                        value=round_half(rated['rawScore'])
+                    else:
+                        value=round_half(sum(rated['criteria'][k] for k in required)/4)
+                else:
+                    value=sum(rated['criteria'][k] for k in required)/4
         parts.append(dict(id=part['id'],score=value))
     if any(p['score'] is None for p in parts):return dict(score=None,rawTotal=None,level=None,parts=parts)
     if input['program']=='MULTILEVEL':
         raw=sum(p['score'] for p in parts)
         if input.get('practiceMode')=='PARTIAL':return dict(score=raw,rawTotal=raw,level=None,parts=parts)
         value=convert_expert(input['skill'],raw)
-        return dict(score=value,rawTotal=raw,level=multilevel_level(value),parts=parts)
-    weights=[p.get('weight',2 if p['id'].startswith('task2') else 1) if input['skill']=='writing' else 1 for p in input['parts']]
+        scored=dict(score=value,rawTotal=raw,level=multilevel_level(value),parts=parts)
+        if input['skill']=='writing':scored['cefrLevel']=writing_cefr_level(value)
+        return scored
+    if input['skill']=='writing':
+        bands = [p['score'] for p in parts]
+        if len(parts)==1:
+            overall = writing_rubric.ielts_overall_writing_band(bands[0], None)
+        else:
+            weights=[p.get('weight',2 if p['id'].startswith('task2') else 1) for p in input['parts']]
+            overall = round_half(sum(p['score']*w for p,w in zip(parts,weights))/sum(weights))
+        return dict(score=overall,rawTotal=None,level=None,parts=parts)
+    weights=[1 for _ in input['parts']]
     return dict(score=round_half(sum(p['score']*w for p,w in zip(parts,weights))/sum(weights)),rawTotal=None,level=None,parts=parts)
+
+
+def writing_cefr_level(standard_score):
+    """Display CEFR band A2/B1/B2/C1 for a Multilevel Writing standard score."""
+    level = multilevel_level(float(standard_score))
+    return 'A2' if level == MULTILEVEL_BELOW_B1 else level
 
 def combine(a,b,input):
     from .assessment_quality import worst_topic_relevance
@@ -324,8 +509,9 @@ def empty(input):
 
 def feedback_edit(value,base):
     """Validate editable feedback without manufacturing manual rubric evidence."""
-    if isinstance(value, dict) and 'diagnostic_feedback' in value:
-        value = {k: v for k, v in value.items() if k != 'diagnostic_feedback'}
+    if isinstance(value, dict):
+        ignored = {'diagnostic_feedback', 'writingReport', 'summary'}
+        value = {k: v for k, v in value.items() if k not in ignored}
     optional_top = [k for k in RELEVANCE_OPTIONAL_TOP if isinstance(value, dict) and (k in value or k in base)]
     row=exact(value,RESULT+(['practiceGrade'] if 'practiceGrade' in base else [])+[k for k in optional_top if k in value]);parts=array(row['parts'],20)
     if row.get('practiceGrade')!=base.get('practiceGrade'):invalid()
@@ -334,7 +520,8 @@ def feedback_edit(value,base):
     for part in parts:
         original=next((p for p in base['parts'] if p['id']==part.get('id')),None) if isinstance(part,dict) else None
         optional_part = [k for k in RELEVANCE_OPTIONAL_PART if isinstance(part, dict) and k in part]
-        exact(part,['id','rawScore','criteria','evidence','feedback']+(['evidenceQuotes'] if original and 'evidenceQuotes' in original else [])+optional_part);identifier=text(part['id'])
+        teacher_flags = [k for k in ('taskScoreOverride',) if isinstance(part, dict) and k in part and original and k in original]
+        exact(part,['id','rawScore','criteria','evidence','feedback']+(['evidenceQuotes'] if original and 'evidenceQuotes' in original else [])+optional_part+teacher_flags);identifier=text(part['id'])
         if original and part.get('evidenceQuotes')!=original.get('evidenceQuotes'):invalid()
         if identifier in seen or not any(p['id']==identifier for p in base['parts']):invalid()
         seen.add(identifier);fb=exact(part['feedback'],[*TEXT,*LISTS,'forCovered','againstCovered'])
@@ -342,12 +529,59 @@ def feedback_edit(value,base):
         for key in ('forCovered','againstCovered'):
             if fb[key] is not None and type(fb[key]) is not bool:invalid()
             feedback[key]=fb[key]
-        rated.append(dict(part,feedback=feedback))
+        preserved = {k: original[k] for k in ('taskScoreOverride',) if original and original.get(k) is not None}
+        rated.append(dict(part, **preserved, feedback=feedback))
     examples=objects(row['improvedExamples'],['partId','text'])
     if any(e['partId'] not in seen for e in examples):invalid()
     return dict(row,parts=rated,**{k:texts(row[k]) for k in TOP},
         grammarCorrections=objects(row['grammarCorrections'],['original','corrected','explanation']),
         vocabularyUpgrades=objects(row['vocabularyUpgrades'],['original','alternative','explanation']),improvedExamples=examples)
+
+def _teacher_part_score(part, override, original, input):
+    """Apply a teacher override to one part and keep the native rubric consistent."""
+    program = input['program']
+    skill = input['skill']
+    if program == 'MULTILEVEL':
+        if skill == 'writing' and isinstance(override.get('criteria'), dict) and override['criteria']:
+            try:
+                criteria = writing_rubric.normalize_criteria(
+                    override['criteria'], writing_rubric.MULTILEVEL_CRITERIA,
+                    maximum=part['max'], require_all=True,
+                )
+            except ValueError:
+                fail('Four Multilevel writing criteria must use half points within the task maximum')
+            derived = writing_rubric.multilevel_task_score(criteria, part['max'])
+            if override.get('rawScore') is not None:
+                raw = override['rawScore']
+                if not half(raw, part['max']):
+                    fail('Raw score must use half points within the task maximum')
+            else:
+                raw = derived
+            return dict(original, rawScore=raw, criteria=criteria)
+        return dict(original, rawScore=override.get('rawScore'), criteria=original['criteria'])
+    if skill == 'writing':
+        criteria = copy.deepcopy(override.get('criteria') or original.get('criteria') or {})
+        if not criteria:
+            fail('Four criterion bands are required')
+        try:
+            normalized = writing_rubric.normalize_criteria(
+                criteria, writing_rubric.IELTS_CRITERIA_KEYS, maximum=9, require_all=True,
+            )
+        except ValueError:
+            fail('Four criterion bands are required')
+        explicit_raw = override.get('rawScore')
+        if explicit_raw is not None:
+            if not half(explicit_raw, 9):
+                fail('Task band must use half-band increments')
+            return dict(original, rawScore=explicit_raw, criteria=normalized, taskScoreOverride=True)
+        raw = writing_rubric.ielts_task_band(normalized)
+        updated = dict(original, rawScore=raw, criteria=normalized)
+        updated.pop('taskScoreOverride', None)
+        return updated
+    if skill == 'speaking':
+        return dict(original, rawScore=None, criteria=override.get('criteria') or {})
+    return dict(original, rawScore=None, criteria=override.get('criteria') or {})
+
 
 def teacher_result(input,base,parts):
     if len(parts)!=len(input['parts']) or len({p['id'] for p in parts})!=len(parts):fail('Provide each formal part once')
@@ -355,10 +589,14 @@ def teacher_result(input,base,parts):
     for part in input['parts']:
         override=next((p for p in parts if p['id']==part['id']),None);original=next((p for p in base['parts'] if p['id']==part['id']),None)
         if override is None or original is None:fail('Unknown rubric part')
-        rated.append(dict(original,rawScore=override.get('rawScore') if input['program']=='MULTILEVEL' else None,criteria=original['criteria'] if input['program']=='MULTILEVEL' else override.get('criteria') or {}))
+        rated.append(_teacher_part_score(part, override, original, input))
     result['parts']=rated
     if input['program']!='MULTILEVEL' and input['skill']=='speaking':result['pronunciationEvidence']='ACOUSTIC'
-    if score(input,result)['score'] is None:fail('A complete teacher score is required')
+    try:
+        complete = score(input,result)['score']
+    except ProviderError:
+        complete = None
+    if complete is None:fail('A complete teacher score is required')
     from .assessment_quality import attach_grade
     return attach_grade(input,result)
 

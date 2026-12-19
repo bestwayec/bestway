@@ -7,6 +7,22 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 79-BLOK: IELTS & Multilevel Writing AI/Teacher Grading, Weighted Averages & Student Feedback Report (branch `feat/writing-ielts-multilevel-grading`)
+- **IELTS Writing Rubric & Weighted Formula (`writing_rubric.py`, `assessment_results.py`, `mock_scoring.py`, `mock_grading.py`)**:
+  - Task 1 (`taskAchievement`) va Task 2 (`taskResponse`) to'rt mezonli 0.0–9.0 (0.5 qadam) rubrikasi; har bir task bandi 4 mezon o'rtachasi 0.5 ga yaxlitlanadi; Overall Writing Band `round_to_half((Task1 + 2 * Task2) / 3)` (bitta task bo'lsa o'sha task bandi) hisoblanadi va Writing baholanganda/yangilanganda Mock Attempt umumiy IELTS bandi avtomatik qayta hisoblanadi.
+- **Multilevel (CEFR) Writing Rubric (`writing_rubric.py`, `writing_grading.py`, `assessment_results.py`, `assessment_prompts.py`)**:
+  - Multilevel Writing Part 1.1 (`informal_email` /5), Part 1.2 (`formal_email` /5), Part 2 (`publication` /6) uchun 4 mezon (`content`, `organization`, `vocabulary`, `grammar`) rubrikasi; task bali mezonlar o'rtachasidan 0.5 qadamda, jami /16 → platformaning rasmiy /75 jadvali va CEFR (`A2`/`B1`/`B2`/`C1`) darajasiga aylantiriladi; yangi Multilevel Writing AI snapshotlari `MULTILEVEL_WRITING_RUBRIC_V2` bilan belgilanadi.
+- **Structured AI Feedback via OpenRouter `openrouter/free` + fallback (`openrouter_free.py`, `writing_ocr.py`, `writing_grading.py`)**:
+  - Har bir Writing task uchun `criteria` (score + justification), `strengths`, `improvements`, `corrections` (`{original, corrected, reason}` studentning haqiqiy matnidan) va `summary` qaytariladi; `openrouter/free` 429/5xx/timeout da keyingi free modellarga avtomatik o'tadi; yangi bir bosishli `POST /v1/assessment/attempts/<id>/writing/ai-grade` endpointi natijani yangi assessment generation sifatida saqlaydi (o'qituvchi tasdig'igacha o'quvchiga ko'rinmaydi).
+- **Teacher Manual Override & Edit API (`assessment.py`, `assessment_results.py`, `mock_grading.py`, `assessment_views.py`)**:
+  - O'qituvchi IELTS va Multilevel Writing bo'yicha alohida mezon baholari, task ballari, izohlar, kuchli/yaxshilash tomonlari va `corrections`ni tahrirlay oladi; saqlashda Task bandi/raw bali, Overall Writing va Mock Exam umumiy bali avtomatik qayta hisoblanadi, `MockAnswer` hamda `AssessmentJob` natijalari izchil yangilanadi; mock attempt grading endpointi Multilevel Writing 4 mezonini ham qabul qiladi.
+- **Frontend Teacher Workspace & Student Writing Report (`writing-grading.ts`, `writing-feedback-report.tsx`, `assessment-panel.tsx`, `assessment-model.ts`, `assessment-types.ts`, `use-assessment.ts`, `messages/en.json`, `messages/uz.json`)**:
+  - O'qituvchi paneli IELTS/Multilevel rubrikasini avtomatik ko'rsatadi, mezon yoki task balli o'zgarganda Task bandi/score va Overall Writing Average (IELTS weighted yoki Multilevel /16→/75 + CEFR) jonli hisoblanadi; **AI grade / AI re-grade** tugmasi, to'liq qo'lda ball va feedback/corrections tahriri, `OVERRIDE`da birga saqlash qo'llab-quvvatlanadi.
+  - O'quvchi natijasida skanerlanadigan Writing hisoboti: Overall Writing Band/Score va CEFR badge, har bir task bali, 4 mezonli progress-bar kartalari, Original → Corrected tuzatish kartalari, Strengths va Improvement Tips; barcha yangi matnlar `en.json`/`uz.json` da 100% paritet bilan.
+- **Testlar va Tekshiruvlar**:
+  - Backend: `tests/test_writing_ielts_multilevel_grading.py` + tegishli assessment/scoring/openrouter/teacher-grading suite (**439 passed, 1 skipped, 56 subtests passed**); model o'zgarishlari yo'q — Django `MigrationAutodetector` `changes={}` (DB migratsiyasi qo'shilmadi; `manage.py makemigrations --check --dry-run` lokal PostgreSQL'dagi mavjud migration-history nomuvofiqligi sababli ulanishda to'xtadi).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors, mavjud 430 warning), `npm test` (**186/186** test fayl, **1,259/1,259** test passed — jumladan yangi `writing-grading.spec.ts`, `assessment-model.spec.ts`, `assessment-panel.spec.ts`, `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts`, `design-system.spec.ts`).
+
 ### 78-BLOK: Exam Full Update — 4-Part Listening, Reading Matching/Start Modal, Section Timers & OpenRouter Free AI (branch `fix/exam-full-update-and-openrouter-ai`)
 - **Listening 4-Part Rendering & Audio Sync (`mock_practice.py`, `exam-content-units.ts`, `exam-content-units.spec.ts`, `listening-four-parts.spec.ts`)**:
   - Shared-audio Listening Parts endi noyob audio egalari (`owners` set) bo'yicha aniqlanadi — bir partdagi bir nechta savol guruhlari (`Q1–4`, `Q5–7`, `Q8–10`; `Q11–16`, `Q17–20`) endi practice scope va timed examda yo'qolmaydi; barcha 40 savol va Part 1–4 tablari saqlanadi.
@@ -187,13 +203,16 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
   - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npx vitest run --maxWorkers=2` (**174/174** test files, **1,171/1,171** tests passed).
 
 ## Jarayonda
-- `fix/staff-phone-normalization-and-login` tarmog'ini push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
+- `feat/writing-ielts-multilevel-grading` tarmog'ini commit qilib push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
 
 ## Keyingi qadamlar
-- `fix/staff-phone-normalization-and-login` PR barcha CI tekshiruvlaridan o'tgach `main` ga squash-merge qilish va lokal `main` ni sinxronlash.
-- Production Contabo VPS ga yangi relizni zero-downtime deploy qilish va HTTP 200 OK tekshirish.
+- `feat/writing-ielts-multilevel-grading` PR barcha CI tekshiruvlaridan o'tgach `main` ga squash-merge qilish va lokal `main` ni sinxronlash.
+- Production Contabo VPS ga yangi relizni zero-downtime deploy qilish (yangi DB migratsiyasi talab qilinmaydi) va HTTP 200 OK tekshirish.
 
 ## Muhim qarorlar
+- Writing baholash mantiqi backendda yagona `writing_rubric.py` modulida saqlanadi: IELTS task bandi 4 mezon o'rtachasini 0.5 ga yaxlitlaydi, Overall `(T1+2*T2)/3`; Multilevel Writing 4 mezon (`content`, `organization`, `vocabulary`, `grammar`) bo'yicha task bali va /16→/75 jadval + CEFR beradi; frontend `writing-grading.ts` xuddi shu qoidalarni jonli hisob uchun takrorlaydi.
+- Yangi AI grading `openrouter/free` + free fallback zanjiridan foydalanadi va mavjud approved natijani buzmaslik uchun yangi `AssessmentJob` generation yaratadi (`NEEDS_REVIEW`, `TEACHER_CONFIRMATION_REQUIRED`); o'quvchiga faqat o'qituvchi tasdiqlagan natija ochiladi.
+- Backend model o'zgarishlarsiz (zero destructive SQL, zero migration) amalga oshirildi: structured feedback mavjud JSON maydonlarda saqlanadi va API javobida `writingReport` sifatida taqdim etiladi.
 - Telefon raqamlarini normallashtirish backend (`apps/core/phone_utils.py`) va frontend (`frontend/src/lib/phone.ts`) da bir xil qoidalar asosida yozildi: `+998XXXXXXXXX` kanonik formati saqlanadi, `+999` zaxira kodi va noto'g'ri uzunlikdagi `+998` raqamlari aniq validatsiya xatosi bilan rad etiladi, ammo kirishda (login) `regexp_replace` fallback orqali bazadagi eski bo'sh joyli raqamlar ham darhol topiladi (zero destructive SQL / zero manual DB edit).
 - `api-client.ts` orqali barcha GET/mutation metodlariga ixtiyoriy `{ signal?: AbortSignal }` qo'shilib, polling va qidiruv hooklarida (`use-chat-unread`, `CommandPalette`, `MessengerView`, `VocabBattle`) eskirgan javoblar (stale-response race) to'liq bekor qilinadigan qilindi.
 - `ExamBuilder` auto-save mexanizmi `editSeqRef` orqali saqlash boshlangandagi tahrir versiyasini qayd etadi, shuning uchun so'rov ketayotgan paytda kiritilgan yangi tahrirlar hech qachon `dirty=false` bo'lib yo'qolmaydi.
