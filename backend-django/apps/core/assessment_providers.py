@@ -431,7 +431,7 @@ def _sanitize_llm_result_for_validation(parsed, input):
     return {k: res[k] for k in allowed_keys if k in res}
 
 
-def _assess_single(input,role,provider=None,*,paid_model=None,free_model=None):
+def _assess_single(input,role,provider=None,*,paid_model=None,free_model=None,record_cooldown=True):
     provider,model=assessment_identity(role,provider)
     if free_model:
         model = free_model
@@ -498,44 +498,44 @@ def _assess_single(input,role,provider=None,*,paid_model=None,free_model=None):
         policy.authorize_remote(url, provider, model, paid_microusd=paid_microusd)
     timeout = bounded('ASSESSMENT_PROVIDER_TIMEOUT_MS', 90000, 1000, 180000)
     try:
-        response = record(policy.request_remote(provider_json, url, body, req_headers, timeout, provider))
+        response = record(policy.request_remote(provider_json, url, body, req_headers, timeout, provider, record_cooldown=record_cooldown))
     except ProviderError as error:
         if paid_model and error.transient:
             error.uncertain = True
         raise
-    if api_format=='chat_completions':
-        choices=response.get('choices')
-        if not isinstance(choices,list) or len(choices)!=1:raise ProviderError('PROVIDER_RESPONSE_INVALID')
-        choice=record(choices[0])
-        if choice.get('finish_reason')!='stop':raise ProviderError('PROVIDER_TRUNCATED_RESULT')
-        message=record(choice.get('message'))
-        if message.get('role')!='assistant' or message.get('tool_calls'):raise ProviderError('PROVIDER_RESPONSE_INVALID')
-        result_text=message.get('content')
-        if not isinstance(result_text,str) or not result_text.strip():raise ProviderError('PROVIDER_EMPTY_RESPONSE')
-    else:
-        if response.get('status')!='completed':raise ProviderError('PROVIDER_TRUNCATED_RESULT')
-        if not isinstance(response.get('output'),list):raise ProviderError('PROVIDER_RESPONSE_INVALID')
-        messages=[record(v) for v in response['output'] if record(v).get('type')=='message']
-        if len(messages)!=1 or messages[0].get('status')!='completed' or messages[0].get('role')!='assistant' or not isinstance(messages[0].get('content'),list):raise ProviderError('PROVIDER_RESPONSE_INVALID')
-        content=[record(v) for v in messages[0]['content']]
-        if len(content)!=1 or content[0].get('type')!='output_text' or not isinstance(content[0]['text'],str) or not content[0]['text'].strip():raise ProviderError('PROVIDER_EMPTY_RESPONSE')
-        result_text=content[0]['text']
-    try:parsed=json.loads(result_text)
-    except ValueError:raise ProviderError('PROVIDER_MALFORMED_JSON') from None
+    if api_format=='chat_completions':
+        choices=response.get('choices')
+        if not isinstance(choices,list) or len(choices)!=1:raise ProviderError('PROVIDER_RESPONSE_INVALID')
+        choice=record(choices[0])
+        if choice.get('finish_reason')!='stop':raise ProviderError('PROVIDER_TRUNCATED_RESULT')
+        message=record(choice.get('message'))
+        if message.get('role')!='assistant' or message.get('tool_calls'):raise ProviderError('PROVIDER_RESPONSE_INVALID')
+        result_text=message.get('content')
+        if not isinstance(result_text,str) or not result_text.strip():raise ProviderError('PROVIDER_EMPTY_RESPONSE')
+    else:
+        if response.get('status')!='completed':raise ProviderError('PROVIDER_TRUNCATED_RESULT')
+        if not isinstance(response.get('output'),list):raise ProviderError('PROVIDER_RESPONSE_INVALID')
+        messages=[record(v) for v in response['output'] if record(v).get('type')=='message']
+        if len(messages)!=1 or messages[0].get('status')!='completed' or messages[0].get('role')!='assistant' or not isinstance(messages[0].get('content'),list):raise ProviderError('PROVIDER_RESPONSE_INVALID')
+        content=[record(v) for v in messages[0]['content']]
+        if len(content)!=1 or content[0].get('type')!='output_text' or not isinstance(content[0]['text'],str) or not content[0]['text'].strip():raise ProviderError('PROVIDER_EMPTY_RESPONSE')
+        result_text=content[0]['text']
+    try:parsed=json.loads(result_text)
+    except ValueError:raise ProviderError('PROVIDER_MALFORMED_JSON') from None
     result=validate(parsed,input)
     if any(p.get('imageKeys') for p in input['parts']):
         result['confidence']=min(result['confidence'],.79)
         result['priorityImprovements'] = result['priorityImprovements'][:7]
         result['priorityImprovements'].append('Task image was unavailable to the advisory model. A teacher must review visual evidence.')
-    if enabled(input) and input['skill']=='speaking':
-        confidences=[r.get('transcriptConfidence') for p in input['parts'] for r in p['responses']]
-        if any(type(c) not in (int,float) or not math.isfinite(c) for c in confidences):result['confidence']=min(result['confidence'],.79)
-        else:result['confidence']=min(result['confidence'],*confidences)
-    usage=record(response['usage']) if response.get('usage') is not None and response['usage'] is not False and response['usage']!=0 and response['usage']!='' else {}
-    def token(value):return value if type(value) in (int,float) and math.isfinite(value) and 0<=value<=9007199254740991 and int(value)==value else None
-    return dict(result=result,provider=provider,model=model,inputTokens=token(usage.get('prompt_tokens' if api_format=='chat_completions' else 'input_tokens')),outputTokens=token(usage.get('completion_tokens' if api_format=='chat_completions' else 'output_tokens')),latencyMs=js_round((time.monotonic()-started)*1000))
-
-
+    if enabled(input) and input['skill']=='speaking':
+        confidences=[r.get('transcriptConfidence') for p in input['parts'] for r in p['responses']]
+        if any(type(c) not in (int,float) or not math.isfinite(c) for c in confidences):result['confidence']=min(result['confidence'],.79)
+        else:result['confidence']=min(result['confidence'],*confidences)
+    usage=record(response['usage']) if response.get('usage') is not None and response['usage'] is not False and response['usage']!=0 and response['usage']!='' else {}
+    def token(value):return value if type(value) in (int,float) and math.isfinite(value) and 0<=value<=9007199254740991 and int(value)==value else None
+    return dict(result=result,provider=provider,model=model,inputTokens=token(usage.get('prompt_tokens' if api_format=='chat_completions' else 'input_tokens')),outputTokens=token(usage.get('completion_tokens' if api_format=='chat_completions' else 'output_tokens')),latencyMs=js_round((time.monotonic()-started)*1000))
+
+
 def accepted_models(role):
     """Provider/model identities accepted for a cached evaluation of this role."""
     provider, primary = assessment_identity(role)
@@ -551,13 +551,22 @@ def assess(input, role):
         last_error = None
         transient_codes = {'PROVIDER_RATE_LIMITED', 'PROVIDER_UNAVAILABLE', 'PROVIDER_TIMEOUT', 'PROVIDER_NETWORK_FAILURE'}
         for index, model in enumerate(free_chain):
+            has_next = index + 1 < len(free_chain)
             try:
-                return _assess_single(input, role, provider='openrouter', free_model=model)
+                return _assess_single(
+                    input,
+                    role,
+                    provider='openrouter',
+                    free_model=model,
+                    record_cooldown=not has_next,
+                )
             except ProviderError as error:
                 last_error = error
-                if error.code in transient_codes and index + 1 < len(free_chain):
+                if error.code in transient_codes and has_next:
                     continue
-                if error.code in transient_codes and index + 1 == len(free_chain):
+                if error.code in ('PROVIDER_MODEL_UNAVAILABLE', 'PROVIDER_REQUEST_REJECTED') and model in policy.APPROVED_PRIMARY_MODELS and has_next:
+                    continue
+                if error.code in transient_codes and not has_next:
                     raise
                 # Non-transient errors (for example an unapproved explicit model)
                 # proceed to the existing paid fallback rules below.

@@ -89,10 +89,17 @@ export function TeacherAttemptOverrideCard({
   const [isOpen, setIsOpen] = React.useState(false);
 
   React.useEffect(() => {
-    if (data?.teacherComment && !comment) {
+    if (isOpen) return;
+    if (writingJob?.finalScore != null) {
+      setWritingScore(String(writingJob.finalScore));
+    }
+    if (speakingJob?.finalScore != null) {
+      setSpeakingScore(String(speakingJob.finalScore));
+    }
+    if (data?.teacherComment) {
       setComment(data.teacherComment);
     }
-  }, [data?.teacherComment, comment]);
+  }, [data?.teacherComment, isOpen, speakingJob?.finalScore, writingJob?.finalScore]);
 
   const hasAiProposal = Boolean(data?.assessments.some((a) => a.finalScore != null && a.finalScoreSource !== "TEACHER"));
   const isReviewed = Boolean(data?.isTeacherReviewed || data?.assessments.some((a) => a.finalScoreSource === "TEACHER"));

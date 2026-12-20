@@ -59,10 +59,17 @@ def _parse_models(raw: str | None) -> list[str]:
     return models
 
 
+APPROVED_PRIMARY_MODELS = {"deepseek/deepseek-v4.1-flash-1214"}
+
+
 def free_models() -> list[str]:
-    """The ordered OpenRouter free-model chain."""
+    """The ordered OpenRouter model chain (approved primary if configured, followed by the free chain)."""
     configured = _parse_models(os.environ.get("OPENROUTER_FREE_MODELS"))
-    return configured or list(DEFAULT_FREE_MODELS)
+    base = configured or list(DEFAULT_FREE_MODELS)
+    primary = (os.environ.get("OPENROUTER_EVAL_MODEL") or os.environ.get("OPENROUTER_MODEL") or "").strip()
+    if primary in APPROVED_PRIMARY_MODELS:
+        return [primary, *[m for m in base if m != primary]]
+    return base
 
 
 def openrouter_url() -> str:
@@ -339,6 +346,7 @@ def chat_json(
                 _is_retryable(error)
                 or status in TRANSIENT_HTTP_STATUSES
                 or status >= 500
+                or (status in (402, 404) and model in APPROVED_PRIMARY_MODELS)
                 or (continue_on_client_error and 400 <= status < 500)
             ):
                 logger.warning("OpenRouter model %s unavailable (HTTP %s); trying next free model", model, status)

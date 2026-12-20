@@ -27,8 +27,16 @@ case "$args" in
   info*) echo /;;
   *" ps -q backend") echo cid-backend;;
   *" ps -q frontend") echo cid-frontend;;
+  *" ps -q assessment-worker") echo cid-worker;;
   "inspect --format {{.Image}} cid-backend") echo sha256:oldbackend;;
   "inspect --format {{.Image}} cid-frontend") echo sha256:oldfrontend;;
+  "inspect --format {{.State.Status}} cid-worker") echo running;;
+  "image inspect "*)
+    if [[ -n "${MISSING_IMAGE:-}" && "$args" == *"$MISSING_IMAGE"* ]]; then
+      echo "Error response from daemon: No such image: $MISSING_IMAGE" >&2
+      exit 1
+    fi
+    ;;
   *"pg_dump"*) echo DUMP;;
 esac
 exit 0
@@ -104,12 +112,36 @@ def test_prepare_pins_live_images_before_build_retags_them(tmp_path):
 
 
 @needs_linux_tools
+def test_prepare_and_rollback_skip_pruned_local_images_without_failing(tmp_path):
+    repo, sha, fake = make_release_checkout(tmp_path)
+    result, calls = run_stage(tmp_path, repo, fake, 'prepare', sha, MISSING_IMAGE='sha256:oldbackend')
+    assert result.returncode == 0, result.stderr
+    assert 'WARNING: backend live image sha256:oldbackend is not present locally' in result.stderr
+    assert not any('tag sha256:oldbackend' in call for call in calls)
+    assert any('tag sha256:oldfrontend bestway-rollback/frontend:previous' in call for call in calls)
+    recorded = (repo / '.local' / 'rollback-images').read_text().splitlines()
+    assert recorded == ['frontend sha256:oldfrontend']
+
+    # If activation fails later, rollback restores frontend and safely skips unrecorded backend.
+    act_result, act_calls = run_stage(
+        tmp_path, repo, fake, 'activate', sha,
+        FAIL_ON='python -m config.healthcheck',
+        MISSING_IMAGE='sha256:oldbackend',
+    )
+    assert act_result.returncode != 0
+    assert 'No local rollback image recorded for backend; skipping rollback for backend.' in act_result.stderr
+    assert 'ROLLED BACK' in act_result.stderr
+    assert 'tag sha256:oldfrontend bestway-frontend:local' in act_calls
+    assert not any('bestway-django:local' in call for call in act_calls)
+
+
+@needs_linux_tools
 def test_activate_imports_content_with_new_image_before_swapping_services(tmp_path):
     repo, sha, fake = make_release_checkout(tmp_path)
     assert run_stage(tmp_path, repo, fake, 'prepare', sha)[0].returncode == 0
     result, calls = run_stage(tmp_path, repo, fake, 'activate', sha)
     assert result.returncode == 0, result.stderr
-    swap = index_of(calls, 'up -d --no-build --wait --wait-timeout 300 backend frontend')
+    swap = index_of(calls, 'up -d --no-build --wait --wait-timeout 300 --force-recreate backend frontend assessment-worker')
     assert index_of(calls, 'pg_restore --list') < index_of(calls, 'manage.py bootstrap_legacy_migrations')
     assert index_of(calls, 'manage.py bootstrap_legacy_migrations') < index_of(calls, 'manage.py migrate --noinput')
     assert index_of(calls, 'manage.py migrate --noinput') < swap

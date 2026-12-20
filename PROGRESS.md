@@ -7,6 +7,21 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 82-BLOK: VPS Deploy Rollback Hardening, Worker Sync & E2E Speaking AI Grading Readiness (branch `fix/deploy-and-full-e2e-readiness`)
+- **VPS Deploy Rollback & `assessment-worker` sinxronizatsiyasi (`scripts/deploy-release.sh`, `tests/test_release_deploy.py`, `tests/test_deploy_release_script.py`)**:
+  - `prepare` bosqichidagi `Record live images for rollback` endi `docker tag` dan oldin `docker image inspect "$image_id" >/dev/null 2>&1` orqali rasm lokal mavjudligini tekshiradi; eski/pruned SHA bo‘lsa deployni yiqitmasdan aniq ogohlantirish chiqarib o‘sha xizmatni o‘tkazib yuboradi.
+  - `activate` bosqichidagi `rollback()` yozib olingan rollback ro‘yxati va `docker image inspect` orqali mavjud xizmatlarni tiklaydi, yozilmagan/pruned xizmatlarni xavfsiz o‘tkazib yuboradi va `backend` tiklanganda barcha Django worker konteynerlarini (`backend`, `assessment-worker`, `game-scheduler`, `telegram-bot`) qayta ishga tushiradi.
+  - `activate` rolloutda `--force-recreate` bilan barcha `app_services` (jumladan `assessment-worker`) qayta yaratiladi va healthcheck bosqichida `assessment-worker` ning `running` holati tekshiriladi; `bash -n` va barcha workflow/compose YAML fayllari validatsiyadan o‘tdi.
+- **Speaking AI Grading, `deepseek/deepseek-v4.1-flash-1214` va STT Failover (`assessment_provider_policy.py`, `assessment_providers.py`, `openrouter_free.py`, `speaking_grading.py`)**:
+  - `deepseek/deepseek-v4.1-flash-1214` `APPROVED_PRIMARY_MODELS` va `PAID_MODELS` ga qo‘shildi, privacy-route policy orqali bloklanmasdan ishlaydi va `429`/`5xx`/`404`/`402` holatlarida `openrouter/free` zanjiriga uzluksiz o‘tadi.
+  - `request_remote` da `record_cooldown` boshqaruvi qo‘shilib, asosiy modelda `429` yuz berganda OpenRouter provider-wide cooldown zudlik bilan yozilib qolib keyingi `openrouter/free` zanjirini bloklab qo‘yishi bartaraf etildi (cooldown faqat butun zanjir tugaganda yoziladi).
+  - `speaking_grading.py` fallback STT bosqichi endi `STT_PROVIDER=faster_whisper` ni birinchi bo‘lib hurmat qiladi (`assessment_local_stt.transcribe`), xatolik bo‘lsa `GROQ_API_KEY` mavjudligida Groq Whisper ga o‘tadi va hech qachon talabaning yuborishini yiqitmaydi; IELTS Speaking (0–9, 0.5 qadam, 4 mezon) va Multilevel Speaking (CEFR /75) to‘liq ajratilgan holda saqlandi.
+- **Teacher Override UI sinxronizatsiyasi (`assessment-panel.tsx`, `teacher-override-sync.spec.ts`)**:
+  - `TeacherAttemptOverrideCard` endi **AI Grade / Re-grade** tugmasi orqali yangilangan `writingJob.finalScore`, `speakingJob.finalScore` va `teacherComment` qiymatlarini forma yopiq paytda avtomatik sinxronlaydi (eski bo‘sh/avvalgi qiymat qolib ketmaydi).
+- **Testlar va Tekshiruvlar**:
+  - Backend: `manage.py makemigrations --check --dry-run --settings=config.settings.test` — `No changes detected`; `pytest` (`test_release_deploy.py`, `test_deploy_release_script.py`, `test_deepseek_v41_and_stt_fallback.py` + barcha `assessment/speaking/writing/deploy/openrouter` to‘plamlari) — **357 passed, 3 skipped, 115 subtests passed**.
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test -- --maxWorkers=2` (**192/192** test fayl, **1,284/1,284** test passed — jumladan `teacher-override-sync.spec.ts`, `design-system.spec.ts`, `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts`).
+
 ### 81-BLOK: Listening (Practice & Exam Rules) & Reading Full Root-Cause Audit and Fixes (branch `fix/mock-listening-reading-full-audit`)
 - **Listening Practice `Show answer` joylashuvi va dedupe (`FormTableCompletionGroup.tsx`, `NoteSummaryCompletionGroup.tsx`, `MapDiagramLabelGroup.tsx`, `CompletionShared.tsx`, `practice-tools.tsx`, `gapped-content.tsx`)**:
   - `FormTableCompletionGroup` da jadval ostida barcha savollar uchun ustma-ust chiqib qolgan `Show answer` tugmalari olib tashlanib, har bir savolning o‘z `tr[data-q-row]` qatoriga bittadan biriktirildi (Q4 ostida stacked `Show answer` qolmadi).
