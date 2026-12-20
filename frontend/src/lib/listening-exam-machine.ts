@@ -110,6 +110,41 @@ export function isListeningTimerRunning(state: ListeningExamState): boolean {
   return state.stage !== "IDLE" && state.stage !== "READY_TO_SUBMIT";
 }
 
+/**
+ * Time before "Start Listening Exam" (instructions, device check) that the server gives back to the
+ * countdown when the first part starts. Mirrors `PRE_START_ALLOWANCE_SECONDS` in
+ * `backend-django/apps/core/ielts_listening.py`.
+ */
+export const LISTENING_PRE_START_ALLOWANCE_MS = 15 * 60_000;
+
+/** How much of the pre-start time the server gives back when the candidate presses Start now. */
+export function listeningPreStartShiftMs(attemptStartedAtMs: number | null | undefined, nowMs: number): number {
+  if (attemptStartedAtMs == null || !Number.isFinite(attemptStartedAtMs)) return 0;
+  return Math.max(0, Math.min(LISTENING_PRE_START_ALLOWANCE_MS, nowMs - attemptStartedAtMs));
+}
+
+/**
+ * The countdown shown while the Listening exam is still `IDLE` (paused): the time the candidate will
+ * have once they press Start — the full section duration, never more than the deadline allows after
+ * the pre-start time is given back. It does not depend on the wall clock while the allowance lasts,
+ * so it stays frozen instead of silently ticking down before the exam begins.
+ */
+export function listeningPausedRemainingMs({
+  deadlineMs,
+  nowMs,
+  attemptStartedAtMs,
+  sectionDurationMs,
+}: {
+  deadlineMs: number;
+  nowMs: number;
+  attemptStartedAtMs?: number | null;
+  sectionDurationMs?: number | null;
+}): number {
+  const granted = deadlineMs - nowMs + listeningPreStartShiftMs(attemptStartedAtMs, nowMs);
+  const full = sectionDurationMs != null && sectionDurationMs > 0 ? sectionDurationMs : Number.POSITIVE_INFINITY;
+  return Math.max(0, Math.min(full, granted));
+}
+
 export function listeningAllowedControls(
   mode: "exam" | "practice",
   state?: ListeningExamState,

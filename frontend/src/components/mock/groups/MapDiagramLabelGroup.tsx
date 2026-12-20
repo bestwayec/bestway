@@ -35,7 +35,9 @@ export function MapDiagramLabelGroup({
   const mode = group.mapInputMode ?? "word_input";
   const isLetterSelect = mode === "letter_select";
   const unplacedQuestions = group.hasGappedHtml
-    ? group.questions.filter((q) => !group.gapNumberSet.has(q.number))
+    ? group.questions.filter(
+        (q) => !group.gapNumberSet.has(q.number) && !group.gapNumberSet.has(q.displayNumber),
+      )
     : group.questions;
 
   return (
@@ -84,6 +86,7 @@ export function MapDiagramLabelGroup({
               attemptId={attemptId}
               answers={answers}
               onAnswer={onAnswer}
+              practice={practice}
               review={review}
             />
           </div>

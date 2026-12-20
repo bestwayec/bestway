@@ -64,7 +64,17 @@ export function AudioScriptToggle({ script }: { script?: string | null }) {
 type Revealed = { correctAnswers: string[]; evidence?: { text: string; offset: number } };
 
 /** Practice only: shows the answer of one Listening/Reading question; the attempt records it. */
-export function RevealAnswer({ attemptId, questionId, initiallyRevealed = false }: { attemptId: string; questionId: string; initiallyRevealed?: boolean }) {
+export function RevealAnswer({
+  attemptId,
+  questionId,
+  initiallyRevealed = false,
+  inline = false,
+}: {
+  attemptId: string;
+  questionId: string;
+  initiallyRevealed?: boolean;
+  inline?: boolean;
+}) {
   const t = useTranslations("mock.practiceTools");
   const [state, setState] = React.useState<"idle" | "loading" | "error">("idle");
   const [value, setValue] = React.useState<Revealed | null>(null);
@@ -75,6 +85,18 @@ export function RevealAnswer({ attemptId, questionId, initiallyRevealed = false 
       .catch(() => setState("error"));
   };
   if (value) {
+    if (inline) {
+      return (
+        <span
+          className="ml-1.5 inline-flex flex-wrap items-center gap-1 rounded-field border border-success-border bg-success-bg px-2 py-0.5 text-xs text-fg align-middle"
+          role="status"
+          data-testid="practice-revealed"
+        >
+          <span className="font-semibold">{t("answerLabel")}:</span>{" "}
+          <span>{value.correctAnswers.length ? value.correctAnswers.join(" / ") : "—"}</span>
+        </span>
+      );
+    }
     return (
       <div className="mt-2 rounded-field border border-success-border bg-success-bg px-3 py-2 text-sm" role="status" data-testid="practice-revealed">
         <p className="text-fg"><span className="font-semibold">{t("answerLabel")}:</span> {value.correctAnswers.length ? value.correctAnswers.join(" / ") : "—"}</p>
@@ -82,17 +104,22 @@ export function RevealAnswer({ attemptId, questionId, initiallyRevealed = false 
       </div>
     );
   }
+  const Wrapper = inline ? "span" : "div";
   return (
-    <div className="mt-1.5">
+    <Wrapper className={inline ? "ml-1 inline-flex items-center align-middle" : "mt-1.5"}>
       <button
         type="button"
         onClick={show}
         disabled={state === "loading"}
-        className={cn("inline-flex min-h-[32px] items-center gap-1 rounded-md px-1.5 text-xs font-medium text-fg-muted hover:bg-surface-hover hover:text-fg disabled:opacity-60")}
+        data-reveal-question={questionId}
+        className={cn(
+          "inline-flex items-center gap-1 rounded-md px-1.5 text-xs font-medium text-fg-muted hover:bg-surface-hover hover:text-fg disabled:opacity-60",
+          inline ? "min-h-7 py-0.5" : "min-h-[32px]",
+        )}
       >
         <Eye className="size-3.5" aria-hidden />{t(initiallyRevealed ? "showAgain" : "showAnswer")}
       </button>
       {state === "error" && <span className="ml-2 text-xs text-danger" role="alert">{t("revealError")}</span>}
-    </div>
+    </Wrapper>
   );
 }

@@ -43,28 +43,57 @@ export function MatchingHeadingsGroup({
     () => new Map(bank.map((entry) => [entry.raw, entry])),
     [bank],
   );
+  const bankByNumeral = React.useMemo(
+    () => new Map(bank.map((entry) => [entry.numeral.toLowerCase(), entry])),
+    [bank],
+  );
+  const resolveHeadingEntry = React.useCallback(
+    (rawValue: string) => {
+      const trimmed = rawValue.trim();
+      if (!trimmed) return undefined;
+      return bankByRaw.get(rawValue) ?? bankByRaw.get(trimmed) ?? bankByNumeral.get(trimmed.toLowerCase());
+    },
+    [bankByNumeral, bankByRaw],
+  );
 
   const reusable = group.optionsReusable === true;
   const usedValues = React.useMemo(() => {
     const set = new Set<string>();
     for (const q of group.questions) {
       const val = (answers[q.id] ?? "").trim();
-      if (val) set.add(val);
+      if (!val) continue;
+      set.add(val);
+      const matched = resolveHeadingEntry(val);
+      if (matched) set.add(matched.raw);
     }
     return set;
-  }, [answers, group.questions]);
+  }, [answers, group.questions, resolveHeadingEntry]);
 
   const canEditQuestion = (qid: string) => {
     if (!review) return true;
     return Boolean(review.getQuestionState(qid)?.retryEditable);
   };
 
+  const isUnavailableForQuestion = (questionId: string, raw: string) => {
+    if (reusable) return false;
+    const entry = resolveHeadingEntry(raw);
+    const current = (answers[questionId] ?? "").trim();
+    const currentEntry = current ? resolveHeadingEntry(current) : undefined;
+    if (current === raw || (entry && currentEntry?.raw === entry.raw)) return false;
+    return usedValues.has(raw) || Boolean(entry && usedValues.has(entry.raw));
+  };
+
   const handleHeadingClick = (raw: string) => {
     if (review && !review.retryMode) return;
     if (activeSlotId && canEditQuestion(activeSlotId)) {
+      if (isUnavailableForQuestion(activeSlotId, raw)) return;
       onAnswer(activeSlotId, raw);
       setActiveSlotId(null);
       setSelectedHeading(null);
+      return;
+    }
+    if (!reusable && usedValues.has(raw)) {
+      if (selectedHeading === raw) setSelectedHeading(null);
       return;
     }
     setSelectedHeading((cur) => (cur === raw ? null : raw));
@@ -73,6 +102,7 @@ export function MatchingHeadingsGroup({
   const handleSlotClick = (questionId: string) => {
     if (!canEditQuestion(questionId)) return;
     if (selectedHeading) {
+      if (isUnavailableForQuestion(questionId, selectedHeading)) return;
       onAnswer(questionId, selectedHeading);
       setSelectedHeading(null);
       setActiveSlotId(null);
@@ -106,12 +136,16 @@ export function MatchingHeadingsGroup({
                 <button
                   key={`${entry.numeral}-${idx}`}
                   type="button"
-                  draggable={!review || review.retryMode}
+                  draggable={(!review || review.retryMode) && !isUsed}
                   disabled={Boolean(review && !review.retryMode)}
                   data-testid={`heading-pill-${idx}`}
                   data-used={isUsed || undefined}
                   aria-pressed={isSelected}
                   onDragStart={(event) => {
+                    if (isUsed) {
+                      event.preventDefault();
+                      return;
+                    }
                     event.dataTransfer.setData("text/plain", entry.raw);
                     event.dataTransfer.effectAllowed = "move";
                   }}
@@ -135,7 +169,7 @@ export function MatchingHeadingsGroup({
                   >
                     {entry.numeral}
                   </span>
-                  <span className={cn("min-w-0 flex-1 leading-snug", isUsed && "line-through")}>
+                  <span className={cn("min-w-0 flex-1 break-words leading-snug", isUsed && "line-through")}>
                     {entry.label || entry.raw}
                   </span>
                   {isUsed && (
@@ -154,7 +188,7 @@ export function MatchingHeadingsGroup({
         {group.questions.map((q) => {
           const numberLabel = q.displayNumber ?? q.number;
           const value = answers[q.id] ?? "";
-          const assigned = value ? bankByRaw.get(value) : undefined;
+          const assigned = value ? resolveHeadingEntry(value) : undefined;
           const answered = Boolean(value.trim());
           const isTarget = activeSlotId === q.id;
           const loc = `${group.title ? `${group.title} · ` : ""}Q${numberLabel}`;
@@ -182,7 +216,7 @@ export function MatchingHeadingsGroup({
                   >
                     {numberLabel}
                   </span>
-                  <div className="min-w-0 flex-1 text-sm font-medium leading-snug text-fg sm:text-[15px]">
+                  <div className="min-w-0 flex-1 break-words text-sm font-medium leading-snug text-fg sm:text-[15px]">
                     {q.prompt?.trim() ? (
                       <AnnotatableQuestionText
                         inline
@@ -197,8 +231,8 @@ export function MatchingHeadingsGroup({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  <div className="flex items-center gap-1">
+                <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-1.5">
+                  <div className="flex min-w-0 max-w-full items-center gap-1">
                     <button
                       type="button"
                       disabled={isReadOnly}
@@ -215,13 +249,13 @@ export function MatchingHeadingsGroup({
                         event.preventDefault();
                         const dropped = event.dataTransfer.getData("text/plain");
                         if (!dropped) return;
-                        if (unavailable.includes(dropped)) return;
+                        if (unavailable.includes(dropped) || isUnavailableForQuestion(q.id, dropped)) return;
                         onAnswer(q.id, dropped);
                         setSelectedHeading(null);
                         setActiveSlotId(null);
                       }}
                       className={cn(
-                        "inline-flex min-h-8 max-w-60 items-center gap-1.5 rounded-field border px-2.5 py-1 text-left text-xs transition-colors sm:text-sm disabled:cursor-default",
+                        "inline-flex min-h-8 min-w-0 max-w-full sm:max-w-64 items-center gap-1.5 rounded-field border px-2.5 py-1 text-left text-xs transition-colors sm:text-sm disabled:cursor-default",
                         rState
                           ? reviewInputClasses(rState)
                           : answered

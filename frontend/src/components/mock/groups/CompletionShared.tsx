@@ -188,6 +188,7 @@ export function CompletionGappedDocument({
   attemptId,
   answers,
   onAnswer,
+  practice,
   review,
   className,
 }: {
@@ -196,12 +197,14 @@ export function CompletionGappedDocument({
   attemptId: string;
   answers: Record<string, string>;
   onAnswer: (qid: string, val: string) => void;
+  practice?: { script?: string | null; revealed: Set<string> } | null;
   review?: GroupReviewContext | null;
   className?: string;
 }) {
   const tg = useTranslations("mock.runnerUx");
   const tt = useTranslations("mock.textTools");
   if (!group.hasGappedHtml || !group.contentHtml) return null;
+  const canPracticeReveal = Boolean(practice && (skill === "listening" || skill === "reading"));
 
   return (
     <GappedContent
@@ -229,28 +232,28 @@ export function CompletionGappedDocument({
             </span>
           );
         }
+        const value = answers[question.id] ?? "";
+        const answered = Boolean(value.trim());
         const rState = review?.getQuestionState(question.id);
         const isReadOnly = Boolean(review && (!rState || !rState.retryEditable));
         return (
           <span
             id={`q-${question.id}`}
+            data-q-row
+            data-answered={answered || undefined}
             onClick={() => review?.onLocate?.(question.id)}
             className="mx-1 inline-flex max-w-full flex-wrap items-center gap-1 align-middle"
           >
             <span
               className={cn(
                 "grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums",
-                rState
-                  ? rState.showCorrectCheck
-                    ? "bg-success text-white"
-                    : "bg-danger text-white"
-                  : "bg-brand-subtle text-brand-subtle-fg",
+                reviewNumberBadgeClasses(rState, answered),
               )}
             >
               {(question as { displayNumber?: number }).displayNumber ?? number}
             </span>
             <Input
-              value={answers[question.id] ?? ""}
+              value={value}
               readOnly={isReadOnly}
               onChange={(event) => {
                 if (isReadOnly) return;
@@ -263,10 +266,19 @@ export function CompletionGappedDocument({
               spellCheck={false}
               className={cn(
                 "inline-flex h-8 min-w-24 w-32 sm:w-40",
+                !rState && answered && "border-brand/60",
                 reviewInputClasses(rState),
               )}
             />
             <ReviewInlinePill questionId={question.id} state={rState} onLocate={review?.onLocate} />
+            {canPracticeReveal && practice && (
+              <RevealAnswer
+                inline
+                attemptId={attemptId}
+                questionId={question.id}
+                initiallyRevealed={practice.revealed.has(question.id)}
+              />
+            )}
           </span>
         );
       }}

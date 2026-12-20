@@ -28,6 +28,12 @@ function fmt(totalSec: number): string {
  * renders or part switches reuse the cached Blob URL with 0ms network latency!
  */
 export const mediaBlobCache = new Map<string, string>();
+/**
+ * Global in-memory audio duration cache (url / timelineKey -> duration in seconds).
+ * Preserves valid total duration across Listening part switches and component remounts so
+ * jumping to P4 never displays `17:12/00:00` or resets the scrubber thumb to the far left.
+ */
+export const mediaDurationCache = new Map<string, number>();
 
 export async function fetchAudioBlobUrl(url: string, signal?: AbortSignal): Promise<string> {
   const cached = mediaBlobCache.get(url);
@@ -49,6 +55,54 @@ export function clearMediaBlobCache(): void {
     }
   }
   mediaBlobCache.clear();
+  mediaDurationCache.clear();
+}
+
+function timelineCacheKey(timestamps?: AudioTimestampItem[] | null): string | null {
+  if (!timestamps || timestamps.length === 0) return null;
+  const sig = [...timestamps]
+    .sort((a, b) => a.partNumber - b.partNumber)
+    .map((ts) => `${ts.partNumber}:${Math.round(ts.startSec)}:${ts.endSec != null ? Math.round(ts.endSec) : ""}`)
+    .join("|");
+  return `tl:${sig}`;
+}
+
+export function inferDurationFromTimestamps(
+  timestamps?: AudioTimestampItem[] | null,
+  endSec?: number | null,
+): number {
+  let best = 0;
+  if (endSec != null && Number.isFinite(endSec) && endSec > best) best = endSec;
+  for (const ts of timestamps ?? []) {
+    const candidate = ts.endSec ?? ts.audioEndSeconds ?? 0;
+    if (Number.isFinite(candidate) && candidate > best) best = candidate;
+  }
+  return best;
+}
+
+export function clampPlaybackTime(sec: number, duration: number): number {
+  const safe = Number.isFinite(sec) ? Math.max(0, sec) : 0;
+  if (Number.isFinite(duration) && duration > 0) {
+    return Math.min(safe, duration);
+  }
+  return safe;
+}
+
+export function resolveActiveTimestampPart(
+  timestamps: AudioTimestampItem[] | null | undefined,
+  currentTime: number,
+  fallbackPart?: number | null,
+): number | null {
+  if (!timestamps || timestamps.length === 0) return fallbackPart ?? null;
+  const sorted = [...timestamps].sort((a, b) => a.startSec - b.startSec);
+  const safeTime = Number.isFinite(currentTime) ? Math.max(0, currentTime) : 0;
+  let matched: number | null = null;
+  for (const ts of sorted) {
+    if (safeTime + 0.5 >= ts.startSec) {
+      matched = ts.partNumber;
+    }
+  }
+  return matched ?? fallbackPart ?? sorted[0]?.partNumber ?? null;
 }
 
 export interface UnifiedListeningPart extends ListeningPartSpec {
@@ -76,6 +130,7 @@ export interface ResolvedListeningPartMedia<T extends ListeningPartGroupLike = L
   hasAudio: boolean;
   startSec: number | null;
   endSec: number | null;
+  durationSec: number | null;
   script: string | null;
 }
 
@@ -146,6 +201,10 @@ export function resolveListeningPartMedia<T extends ListeningPartGroupLike>({
     matchedTs?.audioEndSeconds ??
     null;
 
+  const tsMaxEnd = inferDurationFromTimestamps(timestamps, endSec);
+  const groupDur = audioGroup.audioDurationSec != null && audioGroup.audioDurationSec > 0 ? audioGroup.audioDurationSec : 0;
+  const durationSec = Math.max(groupDur, tsMaxEnd) > 0 ? Math.max(groupDur, tsMaxEnd) : null;
+
   const src = audioGroup.hasAudio
     ? `/api/backend/mock/groups/${audioGroup.id}/audio${strict ? `?attemptId=${attemptId}` : ""}`
     : sharedSingleAudioUrl
@@ -168,6 +227,7 @@ export function resolveListeningPartMedia<T extends ListeningPartGroupLike>({
     hasAudio: Boolean(src),
     startSec,
     endSec,
+    durationSec,
     script,
   };
 }
@@ -452,8 +512,12 @@ type ListeningAudioProps = {
   strict: boolean;
   startSec?: number | null;
   endSec?: number | null;
+  /** Optional known total duration (seconds) from audio metadata or timestamps before `<audio>` metadata fires. */
+  knownDurationSec?: number | null;
   partLabel?: string;
+  activePartNumber?: number | null;
   timestamps?: AudioTimestampItem[] | null;
+  onSelectPart?: (partNumber: number) => void;
   onEnded?: () => void;
   onReviewComplete?: () => void;
   /** Only the last part of the Listening section ends with the 2-minute check. */
@@ -677,8 +741,11 @@ function PlainListeningAudio({
   strict,
   startSec,
   endSec,
+  knownDurationSec,
   partLabel,
+  activePartNumber,
   timestamps,
+  onSelectPart,
   onEnded,
   onReviewComplete,
   reviewAtEnd = true,
@@ -702,29 +769,85 @@ function PlainListeningAudio({
     window.addEventListener(EXAM_VOLUME_EVENT, onVolume);
     return () => window.removeEventListener(EXAM_VOLUME_EVENT, onVolume);
   }, []);
-  const [started, setStarted] = React.useState(false);
-  const [ended, setEnded] = React.useState(false);
-  const [playing, setPlaying] = React.useState(false);
-  const [currentTime, setCurrentTime] = React.useState(0);
-  const [duration, setDuration] = React.useState(0);
-  const [speed, setSpeed] = React.useState(1);
-  const [reviewLeft, setReviewLeft] = React.useState<number | null>(null);
-  const doneRef = React.useRef(false);
-  const endedByBoundRef = React.useRef(false);
-  const freeSeekRef = React.useRef(false);
-  const lastSeekSecRef = React.useRef<number | null>(null);
 
   const [activeSrc, setActiveSrc] = React.useState<string>(() => {
     if (!src || src.startsWith("blob:") || src.startsWith("data:")) return src;
     return mediaBlobCache.get(src) ?? src;
   });
 
+  const tlKey = React.useMemo(() => timelineCacheKey(timestamps), [timestamps]);
+  const resolveSeedDuration = React.useCallback(
+    (url: string, resolvedUrl: string) => {
+      const cached =
+        (url ? mediaDurationCache.get(url) : undefined) ??
+        (resolvedUrl ? mediaDurationCache.get(resolvedUrl) : undefined) ??
+        (tlKey ? mediaDurationCache.get(tlKey) : undefined);
+      if (cached != null && Number.isFinite(cached) && cached > 0) return cached;
+      const fromProp = knownDurationSec != null && Number.isFinite(knownDurationSec) && knownDurationSec > 0 ? knownDurationSec : 0;
+      const fromTs = inferDurationFromTimestamps(timestamps, endSec);
+      return Math.max(fromProp, fromTs);
+    },
+    [endSec, knownDurationSec, timestamps, tlKey],
+  );
+
+  const [started, setStarted] = React.useState(false);
+  const [ended, setEnded] = React.useState(false);
+  const [playing, setPlaying] = React.useState(false);
+  const [duration, setDuration] = React.useState<number>(() => resolveSeedDuration(src, activeSrc));
+  const [currentTime, setCurrentTime] = React.useState<number>(() =>
+    clampPlaybackTime(startSec != null && startSec > 0 ? startSec : 0, resolveSeedDuration(src, activeSrc)),
+  );
+  const [speed, setSpeed] = React.useState(1);
+  const [reviewLeft, setReviewLeft] = React.useState<number | null>(null);
+  const durationRef = React.useRef(duration);
+  durationRef.current = duration;
+  const prevSrcRef = React.useRef(src);
+  const doneRef = React.useRef(false);
+  const endedByBoundRef = React.useRef(false);
+  const freeSeekRef = React.useRef(false);
+  const lastSeekSecRef = React.useRef<number | null>(null);
+  const pendingSeekSecRef = React.useRef<number | null>(null);
+
+  const recordValidDuration = React.useCallback(
+    (candidate: number) => {
+      if (!Number.isFinite(candidate) || candidate <= 0) return durationRef.current;
+      if (src) mediaDurationCache.set(src, candidate);
+      if (activeSrc) mediaDurationCache.set(activeSrc, candidate);
+      if (tlKey) mediaDurationCache.set(tlKey, candidate);
+      durationRef.current = candidate;
+      setDuration((prev) => (prev === candidate ? prev : candidate));
+      return candidate;
+    },
+    [activeSrc, src, tlKey],
+  );
+
+  const syncDurationFromElement = React.useCallback(
+    (el: HTMLAudioElement | null) => {
+      if (el && Number.isFinite(el.duration) && el.duration > 0) {
+        return recordValidDuration(el.duration);
+      }
+      const seeded = resolveSeedDuration(src, activeSrc);
+      if (seeded > 0 && durationRef.current <= 0) {
+        durationRef.current = seeded;
+        setDuration(seeded);
+      }
+      return Math.max(durationRef.current, seeded);
+    },
+    [activeSrc, recordValidDuration, resolveSeedDuration, src],
+  );
+
+  // Resolve blob URL only when `src` actually changes; never wipe a known valid `duration`.
   React.useEffect(() => {
-    lastSeekSecRef.current = null;
-    endedByBoundRef.current = false;
-    freeSeekRef.current = false;
-    setCurrentTime(startSec != null && startSec > 0 ? startSec : 0);
-    setPlaying(false);
+    const srcChanged = prevSrcRef.current !== src;
+    prevSrcRef.current = src;
+    if (srcChanged) {
+      const seeded = resolveSeedDuration(src, mediaBlobCache.get(src) ?? src);
+      if (seeded > 0) {
+        durationRef.current = seeded;
+        setDuration(seeded);
+      }
+      setPlaying(false);
+    }
     if (!src || src.startsWith("blob:") || src.startsWith("data:")) {
       setActiveSrc(src);
       return;
@@ -747,29 +870,55 @@ function PlainListeningAudio({
       alive = false;
       ctrl.abort();
     };
-  }, [src, startSec, endSec]);
+  }, [src, resolveSeedDuration]);
 
-  // Seek to startSec when switching Listening parts or when metadata loads
-  const applyStartSeek = React.useCallback((targetSec: number | null | undefined) => {
-    if (targetSec == null || targetSec < 0 || !Number.isFinite(targetSec)) return;
-    const el = audioRef.current;
-    if (!el) return;
-    try {
-      if (el.readyState >= 1) {
-        el.currentTime = targetSec;
-        lastSeekSecRef.current = targetSec;
-        setCurrentTime(targetSec);
-      }
-    } catch {
-      // ignore if media not ready yet; onLoadedMetadata will apply it
+  // Seed duration if metadata prop or timestamps arrive after mount without resetting a real duration.
+  React.useEffect(() => {
+    const seeded = resolveSeedDuration(src, activeSrc);
+    if (seeded > 0 && durationRef.current <= 0) {
+      durationRef.current = seeded;
+      setDuration(seeded);
     }
-  }, []);
+  }, [activeSrc, resolveSeedDuration, src]);
+
+  // Seek to startSec when switching Listening parts or when metadata loads.
+  const applyStartSeek = React.useCallback(
+    (targetSec: number | null | undefined) => {
+      if (targetSec == null || targetSec < 0 || !Number.isFinite(targetSec)) return;
+      const el = audioRef.current;
+      const known = syncDurationFromElement(el);
+      const clamped = clampPlaybackTime(targetSec, known);
+      setCurrentTime(clamped);
+      if (!el) {
+        pendingSeekSecRef.current = clamped;
+        return;
+      }
+      try {
+        if (el.readyState >= 1) {
+          el.currentTime = clamped;
+          lastSeekSecRef.current = clamped;
+          pendingSeekSecRef.current = null;
+        } else {
+          pendingSeekSecRef.current = clamped;
+        }
+      } catch {
+        pendingSeekSecRef.current = clamped;
+      }
+    },
+    [syncDurationFromElement],
+  );
 
   React.useEffect(() => {
-    if (startSec != null && startSec >= 0 && lastSeekSecRef.current !== startSec) {
+    lastSeekSecRef.current = null;
+    endedByBoundRef.current = false;
+    freeSeekRef.current = false;
+    const known = syncDurationFromElement(audioRef.current);
+    const target = clampPlaybackTime(startSec != null && startSec > 0 ? startSec : 0, known);
+    setCurrentTime(target);
+    if (startSec != null && startSec >= 0) {
       applyStartSeek(startSec);
     }
-  }, [startSec, applyStartSeek]);
+  }, [src, startSec, endSec, applyStartSeek, syncDurationFromElement]);
 
   // Review countdown (exactly 2 minutes, spec §2.1)
   React.useEffect(() => {
@@ -792,17 +941,43 @@ function PlainListeningAudio({
     if (strict && reviewAtEnd) setReviewLeft(REVIEW_SEC);
   }
 
+  function handleMediaReady() {
+    const el = audioRef.current;
+    const known = syncDurationFromElement(el);
+    const target =
+      pendingSeekSecRef.current != null
+        ? pendingSeekSecRef.current
+        : startSec != null && startSec > 0 && lastSeekSecRef.current !== startSec
+          ? startSec
+          : null;
+    if (target != null && el) {
+      const clamped = clampPlaybackTime(target, known);
+      try {
+        el.currentTime = clamped;
+        lastSeekSecRef.current = clamped;
+        pendingSeekSecRef.current = null;
+      } catch {
+        // retry on next ready event
+      }
+      setCurrentTime(clamped);
+    } else if (known > 0) {
+      setCurrentTime((prev) => clampPlaybackTime(prev, known));
+    }
+  }
+
   function handleTimeUpdate() {
     const el = audioRef.current;
     if (!el) return;
+    const known = syncDurationFromElement(el);
     if (endSec != null && endSec > 0 && el.currentTime >= endSec && (strict || !freeSeekRef.current)) {
       el.pause();
+      const bound = clampPlaybackTime(endSec, known);
       try {
-        el.currentTime = endSec;
+        el.currentTime = bound;
       } catch {
         // ignore seek clamp error
       }
-      setCurrentTime(endSec);
+      setCurrentTime(bound);
       setPlaying(false);
       if (strict && !endedByBoundRef.current) {
         endedByBoundRef.current = true;
@@ -810,35 +985,77 @@ function PlainListeningAudio({
       }
       return;
     }
-    setCurrentTime(el.currentTime || 0);
-    if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
+    setCurrentTime(clampPlaybackTime(el.currentTime || 0, known));
   }
 
   if (!strict) {
     // Practice mode: compact single-row sticky audio bar (~48-52px) leaving >=75% viewport for questions.
+    const effectiveDuration = duration > 0 ? duration : resolveSeedDuration(src, activeSrc);
+    const clampedCurrentTime = clampPlaybackTime(currentTime, effectiveDuration);
+    const activeTsPart = resolveActiveTimestampPart(timestamps, clampedCurrentTime, activePartNumber);
+
     const skip = (delta: number) => {
       const el = audioRef.current;
       if (!el) return;
-      const minTime = startSec != null && startSec > 0 ? startSec : 0;
-      const mediaMax = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : Number.POSITIVE_INFINITY;
-      const maxTime = endSec != null && endSec > minTime ? Math.min(mediaMax, endSec) : mediaMax;
-      const next = Math.min(maxTime, Math.max(minTime, el.currentTime + delta));
-      el.currentTime = next;
+      const known = syncDurationFromElement(el);
+      const minTime = !freeSeekRef.current && startSec != null && startSec > 0 ? startSec : 0;
+      const mediaMax = known > 0 ? known : Number.POSITIVE_INFINITY;
+      const maxTime = !freeSeekRef.current && endSec != null && endSec > minTime ? Math.min(mediaMax, endSec) : mediaMax;
+      const base = Number.isFinite(el.currentTime) && (el.currentTime > 0 || clampedCurrentTime === 0) ? el.currentTime : clampedCurrentTime;
+      const next = clampPlaybackTime(Math.min(maxTime, Math.max(minTime, base + delta)), known);
+      try {
+        el.currentTime = next;
+      } catch {
+        pendingSeekSecRef.current = next;
+      }
       setCurrentTime(next);
     };
     const togglePlay = () => {
       const el = audioRef.current;
       if (!el) return;
+      const known = syncDurationFromElement(el);
       if (el.paused) {
-        const minTime = startSec != null && startSec > 0 ? startSec : 0;
-        if ((endSec != null && endSec > 0 && el.currentTime >= endSec - 0.15) || el.currentTime < minTime) {
-          el.currentTime = minTime;
-          setCurrentTime(minTime);
+        const minTime = !freeSeekRef.current && startSec != null && startSec > 0 ? startSec : 0;
+        if (
+          (!freeSeekRef.current && endSec != null && endSec > 0 && el.currentTime >= endSec - 0.15) ||
+          el.currentTime < minTime
+        ) {
+          const target = clampPlaybackTime(minTime, known);
+          try {
+            el.currentTime = target;
+          } catch {
+            pendingSeekSecRef.current = target;
+          }
+          setCurrentTime(target);
         }
         void el.play().catch(() => {});
       } else {
         el.pause();
       }
+    };
+    const jumpToPartTimestamp = (ts: AudioTimestampItem) => {
+      const el = audioRef.current;
+      const known = syncDurationFromElement(el);
+      const target = clampPlaybackTime(ts.startSec, known);
+      freeSeekRef.current = (endSec != null && target >= endSec) || (startSec != null && target < startSec);
+      lastSeekSecRef.current = target;
+      setCurrentTime(target);
+      if (el) {
+        try {
+          el.currentTime = target;
+          if (el.readyState < 1) {
+            pendingSeekSecRef.current = target;
+          } else {
+            pendingSeekSecRef.current = null;
+          }
+        } catch {
+          pendingSeekSecRef.current = target;
+        }
+        void el.play().catch(() => {});
+      } else {
+        pendingSeekSecRef.current = target;
+      }
+      onSelectPart?.(ts.partNumber);
     };
     return (
       <div
@@ -849,11 +1066,12 @@ function PlainListeningAudio({
           ref={audioRef}
           src={activeSrc}
           preload="metadata"
-          onLoadedMetadata={() => {
-            const el = audioRef.current;
-            if (el && Number.isFinite(el.duration)) setDuration(el.duration);
-            if (startSec != null && startSec > 0) applyStartSeek(startSec);
+          onLoadedMetadata={handleMediaReady}
+          onDurationChange={() => {
+            syncDurationFromElement(audioRef.current);
           }}
+          onLoadedData={handleMediaReady}
+          onCanPlay={handleMediaReady}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onTimeUpdate={handleTimeUpdate}
@@ -895,20 +1113,30 @@ function PlainListeningAudio({
         <input
           type="range"
           min={0}
-          max={duration > 0 ? duration : 100}
+          max={effectiveDuration > 0 ? effectiveDuration : 100}
           step={0.5}
-          value={duration > 0 ? Math.min(currentTime, duration) : 0}
+          value={effectiveDuration > 0 ? clampedCurrentTime : 0}
           aria-label={t("listeningSeek")}
           onChange={(e) => {
-            const next = Number(e.target.value);
-            freeSeekRef.current = endSec != null && next >= endSec;
-            if (audioRef.current) audioRef.current.currentTime = next;
+            const known = syncDurationFromElement(audioRef.current);
+            const next = clampPlaybackTime(Number(e.target.value), known);
+            freeSeekRef.current = (endSec != null && next >= endSec) || (startSec != null && next < startSec);
+            if (audioRef.current) {
+              try {
+                audioRef.current.currentTime = next;
+              } catch {
+                pendingSeekSecRef.current = next;
+              }
+            }
             setCurrentTime(next);
           }}
           className="h-1.5 min-w-20 flex-1 accent-brand"
         />
-        <span className="shrink-0 font-mono text-[11px] text-fg-muted tabular-nums">
-          {fmt(currentTime)}/{fmt(duration)}
+        <span
+          data-testid="practice-audio-time"
+          className="shrink-0 font-mono text-[11px] text-fg-muted tabular-nums"
+        >
+          {fmt(clampedCurrentTime)}/{fmt(effectiveDuration)}
         </span>
         <select
           aria-label={tp("speed")}
@@ -940,24 +1168,29 @@ function PlainListeningAudio({
           />
         </label>
         {timestamps && timestamps.length > 0 && (
-          <div className="hidden items-center gap-1 xl:flex">
-            {timestamps.map((ts) => (
-              <button
-                key={ts.partNumber}
-                type="button"
-                onClick={() => {
-                  if (audioRef.current) {
-                    freeSeekRef.current = endSec != null && ts.startSec >= endSec;
-                    audioRef.current.currentTime = ts.startSec;
-                    void audioRef.current.play().catch(() => {});
-                  }
-                }}
-                className="h-7 rounded border border-border bg-surface px-1.5 text-[11px] font-medium text-fg hover:border-brand hover:text-brand"
-                title={ts.label || t("listeningPart", { number: ts.partNumber })}
-              >
-                P{ts.partNumber}
-              </button>
-            ))}
+          <div className="flex shrink-0 items-center gap-1" role="group" aria-label={t("listeningPart", { number: activeTsPart ?? 1 })}>
+            {timestamps.map((ts) => {
+              const isActive = activeTsPart === ts.partNumber;
+              return (
+                <button
+                  key={ts.partNumber}
+                  type="button"
+                  data-testid={`listening-part-jump-${ts.partNumber}`}
+                  data-active={isActive ? "true" : undefined}
+                  aria-pressed={isActive}
+                  onClick={() => jumpToPartTimestamp(ts)}
+                  className={cn(
+                    "h-7 rounded border px-1.5 text-[11px] font-semibold transition-colors",
+                    isActive
+                      ? "border-brand bg-brand text-brand-fg shadow-xs"
+                      : "border-border bg-surface text-fg hover:border-brand hover:text-brand",
+                  )}
+                  title={ts.label || t("listeningPart", { number: ts.partNumber })}
+                >
+                  P{ts.partNumber}
+                </button>
+              );
+            })}
           </div>
         )}
         {hasScript && onToggleScript && (

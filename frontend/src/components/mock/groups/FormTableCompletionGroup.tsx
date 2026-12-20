@@ -31,8 +31,11 @@ export function FormTableCompletionGroup({
 }: GroupRendererProps) {
   const tg = useTranslations("mock.runnerUx");
   const unplacedQuestions = group.hasGappedHtml
-    ? group.questions.filter((q) => !group.gapNumberSet.has(q.number))
+    ? group.questions.filter(
+        (q) => !group.gapNumberSet.has(q.number) && !group.gapNumberSet.has(q.displayNumber),
+      )
     : group.questions;
+  const canPracticeReveal = Boolean(practice && (skill === "listening" || skill === "reading"));
 
   return (
     <div
@@ -48,8 +51,9 @@ export function FormTableCompletionGroup({
           attemptId={attemptId}
           answers={answers}
           onAnswer={onAnswer}
+          practice={practice}
           review={review}
-          className="[&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-3 [&_td]:py-2 [&_td]:align-middle [&_th]:border [&_th]:border-border [&_th]:bg-bg-subtle [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold"
+          className="text-fg [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-3 [&_td]:py-2 [&_td]:align-middle [&_th]:border [&_th]:border-border [&_th]:bg-bg-subtle [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold"
         />
       )}
 
@@ -87,6 +91,13 @@ export function FormTableCompletionGroup({
                     <ReviewInlinePill questionId={q.id} state={rState} onLocate={review?.onLocate} />
                   </span>
                 );
+                const revealControl = canPracticeReveal && practice ? (
+                  <RevealAnswer
+                    attemptId={attemptId}
+                    questionId={q.id}
+                    initiallyRevealed={practice.revealed.has(q.id)}
+                  />
+                ) : null;
 
                 return (
                   <tr
@@ -97,10 +108,10 @@ export function FormTableCompletionGroup({
                     onClick={() => review?.onLocate?.(q.id)}
                     className="scroll-mt-[var(--bw-sticky-offset,7rem)] border-b border-border/70 last:border-b-0"
                   >
-                    <td className="w-12 py-2.5 pr-2 align-middle">
+                    <td className="w-12 py-2.5 pr-2 align-top">
                       <span
                         className={cn(
-                          "grid h-7 min-w-7 place-items-center rounded-field px-1 text-xs font-bold tabular-nums sm:text-sm",
+                          "mt-0.5 grid h-7 min-w-7 place-items-center rounded-field px-1 text-xs font-bold tabular-nums sm:text-sm",
                           reviewNumberBadgeClasses(rState, answered),
                         )}
                       >
@@ -108,8 +119,8 @@ export function FormTableCompletionGroup({
                       </span>
                     </td>
                     {parts ? (
-                      <td colSpan={2} className="py-2.5 pr-2 align-middle leading-relaxed text-fg">
-                        <span className="whitespace-pre-line">
+                      <td colSpan={2} className="min-w-0 break-words py-2.5 pr-2 align-middle leading-relaxed text-fg">
+                        <div className="whitespace-pre-line">
                           <PromptWithInlineGap
                             prompt={prompt}
                             skill={skill}
@@ -118,11 +129,12 @@ export function FormTableCompletionGroup({
                             locationLabel={loc}
                             inputField={<span className="mx-1.5 inline-block align-middle">{inputField}</span>}
                           />
-                        </span>
+                        </div>
+                        {revealControl}
                       </td>
                     ) : (
                       <>
-                        <td className="py-2.5 pr-3 align-middle font-medium text-fg">
+                        <td className="min-w-0 break-words py-2.5 pr-3 align-middle font-medium text-fg">
                           {prompt ? (
                             <AnnotatableQuestionText
                               inline
@@ -135,10 +147,13 @@ export function FormTableCompletionGroup({
                             />
                           ) : null}
                         </td>
-                        <td className="py-2.5 pr-2 align-middle">{inputField}</td>
+                        <td className="py-2.5 pr-2 align-middle">
+                          <div>{inputField}</div>
+                          {revealControl}
+                        </td>
                       </>
                     )}
-                    <td className="w-10 py-2.5 text-right align-middle">
+                    <td className="w-10 py-2.5 text-right align-top">
                       <QuestionFlagButton
                         isFlagged={flaggedQuestions?.has(q.id)}
                         onToggle={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
@@ -149,19 +164,6 @@ export function FormTableCompletionGroup({
               })}
             </tbody>
           </table>
-
-          {!group.hasGappedHtml && practice && (skill === "listening" || skill === "reading") && (
-            <div className="mt-2 space-y-1">
-              {unplacedQuestions.map((q) => (
-                <RevealAnswer
-                  key={q.id}
-                  attemptId={attemptId}
-                  questionId={q.id}
-                  initiallyRevealed={practice.revealed.has(q.id)}
-                />
-              ))}
-            </div>
-          )}
         </div>
       )}
     </div>

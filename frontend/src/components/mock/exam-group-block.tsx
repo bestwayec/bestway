@@ -79,6 +79,7 @@ export function ExamGroupBlock({
   serverOffsetMs = 0,
   practice = null,
   hideListeningPlayer = false,
+  onSelectListeningPart,
 }: {
   group: MockSection["groups"][number];
   taskOnly?: boolean;
@@ -110,6 +111,7 @@ export function ExamGroupBlock({
   /** Practice only: the audioscript of this Listening part and the revealed answers. */
   practice?: { script?: string | null; revealed: Set<string> } | null;
   hideListeningPlayer?: boolean;
+  onSelectListeningPart?: (partNumber: number) => void;
 }) {
   const tg = useTranslations("mock.runnerUx");
   const tp = useTranslations("mock.practiceTools");
@@ -306,8 +308,11 @@ export function ExamGroupBlock({
               reviewAtEnd={reviewAtEnd}
               startSec={startSec}
               endSec={endSec}
+              knownDurationSec={resolvedMedia.durationSec}
               partLabel={group.title || tg("partN", { n: partIndex + 1 })}
+              activePartNumber={partNumber ?? partIndex + 1}
               timestamps={audioTimestamps}
+              onSelectPart={onSelectListeningPart}
               schedule={listeningSchedule}
               startSchedule={group.hasAudio ? startListening : undefined}
               serverOffsetMs={serverOffsetMs}
@@ -629,7 +634,7 @@ export function ExamGroupBlock({
                     <Button
                       type="button"
                       size="sm"
-                      className="w-full bg-brand font-semibold text-bg touch-manipulation"
+                      className="w-full bg-brand font-semibold text-brand-fg touch-manipulation"
                       aria-pressed={readingMobileTab === "questions"}
                       onClick={() => setReadingMobileTab("questions")}
                     >
