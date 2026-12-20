@@ -553,21 +553,28 @@ export function ExamGroupBlock({
                             </div>
                           ) : null
                         ) : (
-                          (group?.questions || []).map((q) => (
-                            <div
-                              key={q.id}
-                              className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]"
-                              {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}
-                            >
-                              <CbtAnnotatedText
-                                text={q.prompt ?? ""}
-                                storageKey={`${attemptId}.${q.id}.prompt`}
-                                skill={skill}
-                                locationLabel={taskLoc}
-                                questionId={q.id}
-                              />
-                            </div>
-                          ))
+                          (() => {
+                            let seen = group.instructions ?? "";
+                            return (group?.questions || []).map((q) => {
+                              const prompt = distinctWritingTaskContent(seen, q.prompt).prompt;
+                              if (prompt) seen = `${seen}\n\n${prompt}`;
+                              return prompt ? (
+                                <div
+                                  key={q.id}
+                                  className="whitespace-pre-line text-base leading-relaxed text-fg sm:text-[16px] sm:leading-[1.7]"
+                                  {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}
+                                >
+                                  <CbtAnnotatedText
+                                    text={prompt}
+                                    storageKey={`${attemptId}.${q.id}.prompt`}
+                                    skill={skill}
+                                    locationLabel={taskLoc}
+                                    questionId={q.id}
+                                  />
+                                </div>
+                              ) : null;
+                            });
+                          })()
                         )}
                       </div>
                     </div>
@@ -863,9 +870,11 @@ export function EssayQuestionEditor({
             )}
             <MultilevelTaskMeta question={q} />
           </div>
-          <p className={cn("whitespace-pre-line text-sm text-fg", promptInTaskPanel && "lg:hidden")}>
-            {q.prompt}
-          </p>
+          {!promptInTaskPanel && (
+            <p className="whitespace-pre-line text-sm text-fg">
+              {q.prompt}
+            </p>
+          )}
         </div>
       ) : (
         <div className="shrink-0">{header}</div>
@@ -1038,18 +1047,14 @@ function QuestionInput({
       <span className="grid size-7 shrink-0 place-items-center rounded-field border border-border-strong bg-bg-subtle text-sm font-bold text-fg tabular-nums">
         {q.displayNumber ?? q.number}
       </span>
-      <p
-        className={cn(
-          "min-w-0 flex-1 whitespace-pre-line pt-0.5 text-base leading-relaxed text-fg",
-          promptInTaskPanel && "lg:hidden",
-        )}
-      >
-        {q.prompt}
-      </p>
-      {promptInTaskPanel && (
-        <span className="hidden min-w-0 flex-1 items-center gap-2 pt-0.5 text-sm font-semibold text-fg lg:flex">
+      {promptInTaskPanel ? (
+        <span className="flex min-w-0 flex-1 items-center gap-2 pt-0.5 text-sm font-semibold text-fg">
           <span className="truncate">{writingTaskHeading ?? groupTitle}</span>
         </span>
+      ) : (
+        <p className="min-w-0 flex-1 whitespace-pre-line pt-0.5 text-base leading-relaxed text-fg">
+          {q.prompt}
+        </p>
       )}
       {flagButton}
     </div>

@@ -12,6 +12,7 @@ import logging
 import math
 import os
 import re
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -27,6 +28,8 @@ DEFAULT_FREE_MODELS = [
 PRIMARY_MODEL = DEFAULT_FREE_MODELS[0]
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 TRANSIENT_HTTP_STATUSES = {408, 429}
+FREE_AUDIO_MODEL_CACHE_SECONDS = 6 * 60 * 60
+_FREE_AUDIO_MODEL_CACHE: dict[str, tuple[float, tuple[str, ...]]] = {}
 
 
 class OpenRouterUnavailable(Exception):
@@ -69,6 +72,150 @@ def openrouter_url() -> str:
     return f"{base}/chat/completions"
 
 
+def openrouter_models_url() -> str:
+    base = (os.environ.get("OPENROUTER_BASE_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
+    if base.endswith("/chat/completions"):
+        base = base[: -len("/chat/completions")]
+    return f"{base}/models"
+
+
+def clear_free_audio_model_cache() -> None:
+    _FREE_AUDIO_MODEL_CACHE.clear()
+
+
+def _zero_price(value) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return math.isfinite(float(value)) and float(value) == 0.0
+    if isinstance(value, str):
+        cleaned = value.strip().lower().replace("$", "").replace("usd", "").strip()
+        if not cleaned:
+            return True
+        try:
+            return float(cleaned) == 0.0
+        except ValueError:
+            return False
+    return False
+
+
+def _is_free_catalog_model(item: dict) -> bool:
+    identifier = str(item.get("id") or item.get("model") or "").strip().lower()
+    if identifier.endswith(":free"):
+        return True
+    pricing = item.get("pricing")
+    if isinstance(pricing, dict) and pricing:
+        prices = []
+        for key in ("prompt", "completion", "request", "image", "input", "output"):
+            if key in pricing and pricing.get(key) not in (None, ""):
+                prices.append(pricing[key])
+        if prices and all(_zero_price(value) for value in prices):
+            return True
+        if all(_zero_price(value) for value in pricing.values()):
+            return True
+    return False
+
+
+def _model_supports_audio_input(item: dict) -> bool:
+    candidates = []
+    architecture = item.get("architecture")
+    if isinstance(architecture, dict):
+        candidates.extend(
+            [
+                architecture.get("input_modalities"),
+                architecture.get("modalities"),
+                architecture.get("inputModalities"),
+            ]
+        )
+    candidates.extend(
+        [
+            item.get("input_modalities"),
+            item.get("inputModalities"),
+            item.get("modalities"),
+        ]
+    )
+    for value in candidates:
+        if isinstance(value, dict):
+            value = value.get("input") or value.get("inputs")
+        if isinstance(value, str):
+            value = [value]
+        if isinstance(value, (list, tuple)) and any(str(entry).strip().lower() == "audio" for entry in value):
+            return True
+    return False
+
+
+def _get_catalog_json(url: str, headers: dict[str, str], timeout: float, transport=None) -> dict:
+    if transport is not None:
+        return transport(url, headers, timeout)
+    request = Request(url, headers={"User-Agent": "BestWayAI/1.0", **headers}, method="GET")
+    with _open_url(request, timeout) as response:
+        raw = response.read(2 * 1024 * 1024 + 1)
+        if len(raw) > 2 * 1024 * 1024:
+            raise ValueError("models catalog is too large")
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        if not isinstance(parsed, dict):
+            raise ValueError("models catalog is invalid")
+        return parsed
+
+
+def discover_free_audio_models(
+    *,
+    transport=None,
+    force_refresh: bool = False,
+    ttl: float | None = None,
+) -> list[str]:
+    """Return free OpenRouter models that accept audio input, cached for 6 hours."""
+    base = (os.environ.get("OPENROUTER_BASE_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
+    if base.endswith("/chat/completions"):
+        base = base[: -len("/chat/completions")]
+    now = time.time()
+    cache_ttl = ttl
+    if cache_ttl is None:
+        try:
+            cache_ttl = float(os.environ.get("OPENROUTER_AUDIO_MODELS_TTL", str(FREE_AUDIO_MODEL_CACHE_SECONDS)) or FREE_AUDIO_MODEL_CACHE_SECONDS)
+        except ValueError:
+            cache_ttl = FREE_AUDIO_MODEL_CACHE_SECONDS
+    cached = _FREE_AUDIO_MODEL_CACHE.get(base)
+    if not force_refresh and cached is not None and cached[0] > now:
+        return list(cached[1])
+    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    try:
+        payload = _get_catalog_json(openrouter_models_url(), headers, 10.0, transport=transport)
+    except Exception as error:
+        logger.warning("OpenRouter model discovery failed: %s", error)
+        return []
+    items = payload.get("data") if isinstance(payload.get("data"), list) else payload.get("models")
+    models: list[str] = []
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            identifier = str(item.get("id") or item.get("model") or "").strip()
+            if not identifier or identifier in models:
+                continue
+            if _is_free_catalog_model(item) and _model_supports_audio_input(item):
+                models.append(identifier)
+    _FREE_AUDIO_MODEL_CACHE[base] = (now + max(0.0, cache_ttl), tuple(models))
+    return list(models)
+
+
+def free_audio_models(*, force_refresh: bool = False, transport=None, ttl: float | None = None) -> list[str]:
+    return discover_free_audio_models(force_refresh=force_refresh, transport=transport, ttl=ttl)
+
+
+def list_free_audio_models(*, force_refresh: bool = False, transport=None, ttl: float | None = None) -> list[str]:
+    return discover_free_audio_models(force_refresh=force_refresh, transport=transport, ttl=ttl)
+
+
+def get_free_audio_models(*, force_refresh: bool = False, transport=None, ttl: float | None = None) -> list[str]:
+    return discover_free_audio_models(force_refresh=force_refresh, transport=transport, ttl=ttl)
+
+
+def free_audio_input_models(*, force_refresh: bool = False, transport=None, ttl: float | None = None) -> list[str]:
+    return discover_free_audio_models(force_refresh=force_refresh, transport=transport, ttl=ttl)
+
+
 def openrouter_headers(key: str, title: str = "BestWay AI Evaluator") -> dict[str, str]:
     return {
         "Authorization": f"Bearer {key}",
@@ -78,10 +225,23 @@ def openrouter_headers(key: str, title: str = "BestWay AI Evaluator") -> dict[st
     }
 
 
+_ORIGINAL_URLOPEN = urlopen
+
+
+def _open_url(request, timeout: float):
+    # Tests and deployments may patch either ``urllib.request.urlopen`` or the
+    # module-level name; support both without duplicating transport code.
+    if urlopen is not _ORIGINAL_URLOPEN:
+        return urlopen(request, timeout=timeout)
+    import urllib.request
+
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
 def _post_json(url: str, payload: dict, headers: dict, timeout: float = 8.0) -> dict:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = Request(url, data=body, headers={"User-Agent": "BestWayAI/1.0", **headers}, method="POST")
-    with urlopen(req, timeout=timeout) as response:
+    with _open_url(req, timeout) as response:
         raw = response.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
         return json.loads(raw)
 
@@ -138,6 +298,7 @@ def chat_json(
     title: str = "BestWay AI Evaluator",
     transport=None,
     validator=None,
+    continue_on_client_error: bool = False,
 ) -> dict:
     """Call OpenRouter with the free-model fallback chain and parse JSON.
 
@@ -174,7 +335,12 @@ def chat_json(
             status = error.code
             error.close()
             last = OpenRouterUnavailable("http_error", model=model, status=status)
-            if _is_retryable(error) or (status in TRANSIENT_HTTP_STATUSES or status >= 500):
+            if (
+                _is_retryable(error)
+                or status in TRANSIENT_HTTP_STATUSES
+                or status >= 500
+                or (continue_on_client_error and 400 <= status < 500)
+            ):
                 logger.warning("OpenRouter model %s unavailable (HTTP %s); trying next free model", model, status)
                 continue
             raise last from None
@@ -303,17 +469,35 @@ def writing_system_prompt(task_type: str = "task2", *, program: str = "IELTS", m
     )
 
 
-def speaking_system_prompt() -> str:
+def speaking_system_prompt(program: str = "IELTS") -> str:
+    if str(program).upper() == "MULTILEVEL":
+        return (
+            "You are a certified senior Multilevel (CEFR) Speaking Examiner. Evaluate the candidate's "
+            "Multilevel Speaking test parts (Part 1.1, Part 1.2, Part 2, Part 3) on the platform's native "
+            "scale in 0.5 increments: Part 1.1 /5 (three personal responses together), Part 1.2 /5 "
+            "(picture comparison and two follow-ups together), Part 2 /5 (one connected topic response), "
+            "Part 3 /6 (discussion of both supporting and opposing sides; both sides are required for top /6). "
+            "Use the platform criteria for each part: taskCoverage, grammar, vocabulary, cohesion, ideaDevelopment. "
+            "Return ONLY a valid JSON object with keys: transcript (array of {part, questionId, text} when available), "
+            "parts (array of objects with id, rawScore, criteria mapping taskCoverage, grammar, vocabulary, cohesion, "
+            "ideaDevelopment to {score: number, justification: one or two concise sentences}, strengths, improvements, "
+            "corrections array of {original, corrected, reason}, summary, forCovered, againstCovered), "
+            "strengths (array of strings), improvements (array of strings), corrections (array of {original, corrected, reason}), "
+            "summary (string). Every criterion must have a score and justification. Base every comment on the supplied "
+            "audio/transcript and never invent content that was not spoken."
+        )
     return (
         "You are a certified senior IELTS Speaking Examiner. Evaluate the candidate's IELTS Speaking response "
         "(Parts 1-3) strictly with the four official IELTS band descriptors (0.0 to 9.0 in 0.5 increments): "
-        "fluency_coherence (Fluency and Coherence), lexical_resource (Lexical Resource), "
-        "grammatical_range (Grammatical Range and Accuracy), pronunciation (Pronunciation). "
-        "Return ONLY a valid JSON object with keys: fluency_coherence (number), lexical_resource (number), "
-        "grammatical_range (number), pronunciation (number), strengths (array of strings), "
-        "weaknesses (array of strings), corrections (array of {original, corrected, explanation}), "
-        "improvement_tips (array of strings). Scores must be half-band increments between 0 and 9. "
-        "Base every comment on the supplied response and never invent content that was not spoken."
+        "fluencyCoherence (Fluency and Coherence), lexicalResource (Lexical Resource), "
+        "grammaticalRange (Grammatical Range and Accuracy), pronunciation (Pronunciation). "
+        "Return ONLY a valid JSON object with keys: transcript (array of {part, questionId, text} when available), "
+        "criteria (object mapping fluencyCoherence, lexicalResource, grammaticalRange, pronunciation to "
+        "{score: number, justification: one or two concise sentences}), strengths (array of strings), "
+        "improvements (array of strings), corrections (array of {original, corrected, reason}), summary (string). "
+        "Scores must be half-band increments between 0 and 9. When audio is supplied, listen to the real speech "
+        "for fluency and pronunciation evidence; base every comment on the supplied response and never invent content "
+        "that was not spoken."
     )
 
 
@@ -594,6 +778,172 @@ def evaluate_ielts_response(
             word_count=word_count or len(str(text).split()),
             model="pending",
         ),
+    )
+    result = outcome["result"]
+    result["provider"] = outcome["provider"]
+    result["model"] = outcome["model"]
+    return result
+
+
+def _speaking_part_specs(parts: list[dict]) -> list[dict]:
+    specs = []
+    for index, part in enumerate(parts):
+        if not isinstance(part, dict):
+            continue
+        identifier = str(part.get("id") or part.get("partId") or index + 1)
+        maximum = part.get("max", part.get("maxScore", 9))
+        responses = part.get("responses") if isinstance(part.get("responses"), list) else []
+        specs.append(
+            {
+                "id": identifier,
+                "max": maximum,
+                "task": part.get("task") or "",
+                "context": part.get("context") or "",
+                "responses": [
+                    {
+                        "questionId": str(response.get("questionId") or response.get("id") or f"q{qi}"),
+                        "prompt": response.get("prompt") or "",
+                        "partNumber": response.get("partNumber"),
+                        "transcript": response.get("transcript") or "",
+                    }
+                    for qi, response in enumerate(responses)
+                    if isinstance(response, dict)
+                ],
+            }
+        )
+    return specs
+
+
+def _speaking_validator(program: str, specs: list[dict]):
+    from . import speaking_rubric
+
+    compact = [{"id": spec["id"], "max": spec["max"]} for spec in specs]
+
+    def validate(raw):
+        return speaking_rubric.normalize_provider_speaking(
+            raw,
+            program=program,
+            part_specs=compact,
+            model="pending",
+        )
+
+    return validate
+
+
+def evaluate_speaking_text(
+    *,
+    program: str = "IELTS",
+    parts: list[dict] | None = None,
+    text: str | None = None,
+    prompt: str = "",
+    task_type: str = "speaking",
+    models: list[str] | None = None,
+    transport=None,
+) -> dict:
+    """Grade a Speaking submission from transcripts via the OpenRouter free text chain."""
+    normalized_program = "MULTILEVEL" if str(program).upper() == "MULTILEVEL" else "IELTS"
+    if not parts:
+        maximum = 9 if normalized_program == "IELTS" else 5
+        parts = [
+            {
+                "id": "speaking" if normalized_program == "IELTS" else "1.1",
+                "max": maximum,
+                "task": prompt or "Speaking response",
+                "context": "",
+                "responses": [
+                    {
+                        "questionId": "speaking",
+                        "prompt": prompt or "",
+                        "partNumber": 1,
+                        "transcript": str(text or ""),
+                    }
+                ],
+            }
+        ]
+    specs = _speaking_part_specs(parts)
+    system = speaking_system_prompt(normalized_program)
+    user_payload = {
+        "program": normalized_program,
+        "parts": specs,
+    }
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False, separators=(",", ":"))},
+    ]
+    outcome = chat_json(
+        messages,
+        models=models,
+        max_tokens=2400,
+        title="BestWay Speaking Evaluator",
+        transport=transport,
+        validator=_speaking_validator(normalized_program, specs),
+    )
+    result = outcome["result"]
+    result["provider"] = outcome["provider"]
+    result["model"] = outcome["model"]
+    return result
+
+
+def evaluate_speaking_audio(
+    *,
+    program: str = "IELTS",
+    parts: list[dict] | None = None,
+    audio_items: list[dict] | None = None,
+    prompt: str = "",
+    models: list[str] | None = None,
+    transport=None,
+) -> dict:
+    """Grade Speaking directly from audio using free OpenRouter audio-input models."""
+    normalized_program = "MULTILEVEL" if str(program).upper() == "MULTILEVEL" else "IELTS"
+    chain = list(models) if models is not None else free_audio_models()
+    if not chain:
+        raise OpenRouterUnavailable("no_free_audio_model")
+    parts = parts or []
+    specs = _speaking_part_specs(parts)
+    if not specs:
+        specs = [
+            {
+                "id": "speaking" if normalized_program == "IELTS" else "1.1",
+                "max": 9 if normalized_program == "IELTS" else 5,
+                "task": prompt or "Speaking response",
+                "responses": [],
+            }
+        ]
+    system = speaking_system_prompt(normalized_program)
+    user_payload = {
+        "program": normalized_program,
+        "parts": specs,
+        "instruction": "Listen to the attached audio responses and return the structured JSON with transcript per question and rubric criteria.",
+    }
+    content: list[dict] = [
+        {"type": "text", "text": json.dumps(user_payload, ensure_ascii=False, separators=(",", ":"))}
+    ]
+    for index, item in enumerate(audio_items or []):
+        if not isinstance(item, dict) or not item.get("data"):
+            continue
+        label = str(item.get("label") or item.get("questionId") or f"Audio {index + 1}")
+        content.append({"type": "text", "text": f"Audio response {index + 1}: {label}"})
+        content.append(
+            {
+                "type": "input_audio",
+                "input_audio": {
+                    "data": str(item["data"]),
+                    "format": str(item.get("format") or "webm"),
+                },
+            }
+        )
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": content},
+    ]
+    outcome = chat_json(
+        messages,
+        models=chain,
+        max_tokens=2600,
+        title="BestWay Speaking Evaluator",
+        transport=transport,
+        validator=_speaking_validator(normalized_program, specs),
+        continue_on_client_error=True,
     )
     result = outcome["result"]
     result["provider"] = outcome["provider"]

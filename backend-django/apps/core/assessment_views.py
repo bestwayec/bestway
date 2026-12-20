@@ -31,7 +31,7 @@ def validate_review(data):
         for part in data['parts']:
             if not isinstance(part,dict):invalid('each value in nested property parts must be either object or array')
             for k in part:
-                if k not in ('id','rawScore','criteria'):invalid('property '+k+' should not exist')
+                if k not in ('id','rawScore','criteria','forCovered','againstCovered'):invalid('property '+k+' should not exist')
             identifier=part.get('id')
             if not isinstance(identifier,str) or js_length(identifier)>100:invalid('id must be shorter than or equal to 100 characters')
             if identifier=='':invalid('id should not be empty')
@@ -96,6 +96,16 @@ def writing_ai_grade(request, attempt_id):
     from . import writing_grading
 
     return success(writing_grading.ai_grade_writing(request.user, attempt_id, request.data or {}), 200)
+
+
+@api_view(['POST'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+@transaction.atomic
+def speaking_ai_grade(request, attempt_id):
+    """One-click synchronous AI grade / re-grade for Speaking via free audio/text AI."""
+    from . import speaking_grading
+
+    return success(speaking_grading.ai_grade_speaking(request.user, attempt_id, request.data or {}), 200)
 
 @api_view(['POST'])
 @permission_classes([roles('teacher','admin','super_admin')])

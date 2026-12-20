@@ -64,31 +64,88 @@ export function resetInternalClipboard() {
 }
 
 function normalizeForCompare(text: string): string {
-  return text.toLowerCase().replace(/[\s\u00a0]+/g, " ").replace(/[()[\].,;:!?—–-]+/g, " ").trim();
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2014\u2013]/g, "-")
+    .replace(/[()[\]{}"'.,;:!?—–\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function stripLeadingTaskMarker(text: string): string {
+  return text
+    .replace(/^\s*(?:writing\s+)?task\s*\d+\s*[:.\-–—]?\s*/i, "")
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "")
+    .trim();
+}
+
+function comparisonVariants(text: string): string[] {
+  return Array.from(
+    new Set(
+      [normalizeForCompare(text), normalizeForCompare(stripLeadingTaskMarker(text))].filter(Boolean),
+    ),
+  );
+}
+
+function collapseConsecutiveDuplicateParagraphs(text: string): string {
+  const paragraphs = text
+    .split(/\r?\n\s*\r?\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (paragraphs.length <= 1) return text.trim();
+  const kept: string[] = [];
+  let previous = "";
+  for (const paragraph of paragraphs) {
+    const key = normalizeForCompare(paragraph);
+    if (key && key === previous) continue;
+    kept.push(paragraph);
+    if (key) previous = key;
+  }
+  return kept.join("\n\n");
+}
+
+function isContained(haystack: string, needle: string): boolean {
+  return Boolean(haystack && needle) && (haystack === needle || haystack.includes(needle));
 }
 
 /**
  * Separates Writing task instructions from the question prompt when an imported or authored
- * exam stored the exact same text in both fields, without removing unique instructions.
+ * exam stored the same text in both fields, without removing unique instructions.
  */
 export function distinctWritingTaskContent(
   instructions: string | null | undefined,
   prompt: string | null | undefined,
 ): { instructions: string | null; prompt: string | null } {
-  const cleanInstr = (instructions ?? "").trim() || null;
-  const cleanPrompt = (prompt ?? "").trim() || null;
+  const cleanInstr = collapseConsecutiveDuplicateParagraphs(instructions ?? "") || null;
+  const cleanPrompt = collapseConsecutiveDuplicateParagraphs(prompt ?? "") || null;
   if (!cleanInstr || !cleanPrompt) {
     return { instructions: cleanInstr, prompt: cleanPrompt };
   }
-  const normInstr = normalizeForCompare(cleanInstr);
-  const normPrompt = normalizeForCompare(cleanPrompt);
-  if (!normInstr || !normPrompt) {
-    return { instructions: cleanInstr, prompt: cleanPrompt };
-  }
-  if (normInstr === normPrompt || normInstr.includes(normPrompt)) {
+  const instrVariants = comparisonVariants(cleanInstr);
+  const promptVariants = comparisonVariants(cleanPrompt);
+  if (instrVariants.some((left) => promptVariants.some((right) => isContained(left, right)))) {
     return { instructions: cleanInstr, prompt: null };
   }
-  if (normPrompt.includes(normInstr)) {
+  if (promptVariants.some((left) => instrVariants.some((right) => isContained(left, right)))) {
+    return { instructions: null, prompt: cleanPrompt };
+  }
+  const normInstr = normalizeForCompare(cleanInstr);
+  const promptParas = cleanPrompt
+    .split(/\r?\n\s*\r?\n+/)
+    .map(normalizeForCompare)
+    .filter(Boolean);
+  if (promptParas.length > 1 && promptParas.every((part) => normInstr.includes(part))) {
+    return { instructions: cleanInstr, prompt: null };
+  }
+  const normPrompt = normalizeForCompare(cleanPrompt);
+  const instrParas = cleanInstr
+    .split(/\r?\n\s*\r?\n+/)
+    .map(normalizeForCompare)
+    .filter(Boolean);
+  if (instrParas.length > 1 && instrParas.every((part) => normPrompt.includes(part))) {
     return { instructions: null, prompt: cleanPrompt };
   }
   return { instructions: cleanInstr, prompt: cleanPrompt };

@@ -378,8 +378,20 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
         }
       }
     }
+    // Every question rendered from the exam definition must accept local answers even when
+    // the scoped attempt snapshot predates a continuation group (e.g. Listening Part 2 Q11+).
+    for (const s of (exam?.sections || [])) {
+      const groups = s?.groups || (s as any)?.parts || [];
+      for (const g of groups) {
+        for (const q of (g?.questions || [])) {
+          if (Object.hasOwn(ans, q.id)) continue;
+          ans[q.id] = "";
+          revisions[q.id] = null;
+        }
+      }
+    }
     return { ans, audio, durations, revisions };
-  }, [attempt]);
+  }, [attempt, exam]);
 
   // Recover device edits over the last authorized server snapshot.
   const [queuedAtStart] = React.useState(() => loadQueue(attempt.id));

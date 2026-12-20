@@ -414,6 +414,13 @@ def format_diagnostic_feedback(result, input=None):
     off_topic = bool(result.get('off_topic') or result.get('offTopic') or topic_relevance in ('off_topic', 'memorized_or_irrelevant'))
     stored_report = result.get('writingReport') if isinstance(result.get('writingReport'), dict) else None
     report = stored_report or writing_report(result, input)
+    stored_speaking_report = (
+        result.get('speakingReport')
+        if isinstance(result.get('speakingReport'), dict)
+        else result.get('speaking_report')
+        if isinstance(result.get('speaking_report'), dict)
+        else None
+    )
     return {
         'criteria_scores': criteria_scores,
         'criteria_by_part': by_part,
@@ -428,6 +435,7 @@ def format_diagnostic_feedback(result, input=None):
         'off_topic_reason': off_topic_reason,
         'offTopicReason': off_topic_reason,
         **({'writingReport': report, 'writing_report': report} if report else {}),
+        **({'speakingReport': stored_speaking_report, 'speaking_report': stored_speaking_report} if stored_speaking_report else {}),
         'strengths': [s for s in (result.get('overallStrengths') or []) if s],
         'improvements': [s for s in (result.get('priorityImprovements') or []) if s],
     }
@@ -458,7 +466,10 @@ def score(input,result):
                     else:
                         value=round_half(sum(rated['criteria'][k] for k in required)/4)
                 else:
-                    value=sum(rated['criteria'][k] for k in required)/4
+                    if rated.get('taskScoreOverride') and half(rated.get('rawScore'),9):
+                        value=round_half(rated['rawScore'])
+                    else:
+                        value=round_half(sum(rated['criteria'][k] for k in required)/4)
         parts.append(dict(id=part['id'],score=value))
     if any(p['score'] is None for p in parts):return dict(score=None,rawTotal=None,level=None,parts=parts)
     if input['program']=='MULTILEVEL':
@@ -510,7 +521,7 @@ def empty(input):
 def feedback_edit(value,base):
     """Validate editable feedback without manufacturing manual rubric evidence."""
     if isinstance(value, dict):
-        ignored = {'diagnostic_feedback', 'writingReport', 'summary'}
+        ignored = {'diagnostic_feedback', 'writingReport', 'writing_report', 'speakingReport', 'speaking_report', 'summary'}
         value = {k: v for k, v in value.items() if k not in ignored}
     optional_top = [k for k in RELEVANCE_OPTIONAL_TOP if isinstance(value, dict) and (k in value or k in base)]
     row=exact(value,RESULT+(['practiceGrade'] if 'practiceGrade' in base else [])+[k for k in optional_top if k in value]);parts=array(row['parts'],20)
@@ -542,6 +553,29 @@ def _teacher_part_score(part, override, original, input):
     program = input['program']
     skill = input['skill']
     if program == 'MULTILEVEL':
+        if skill == 'speaking' and isinstance(override.get('criteria'), dict) and override['criteria']:
+            from . import speaking_rubric
+
+            try:
+                criteria = speaking_rubric.normalize_criteria(
+                    override['criteria'], speaking_rubric.MULTILEVEL_SPEAKING_CRITERIA,
+                    maximum=part['max'], require_all=True,
+                )
+            except ValueError:
+                fail('Five Multilevel speaking criteria must use half points within the part maximum')
+            raw = override.get('rawScore')
+            derived = speaking_rubric.multilevel_speaking_part_score(
+                criteria, part['max'], part_id=part['id'], raw_score=None,
+                for_covered=override.get('forCovered', (original.get('feedback') or {}).get('forCovered')),
+                against_covered=override.get('againstCovered', (original.get('feedback') or {}).get('againstCovered')),
+            )
+            if derived is None:
+                fail('Complete Multilevel speaking criteria are required')
+            if raw is None:
+                raw = derived
+            elif not half(raw, part['max']):
+                fail('Raw score must use half points within the task maximum')
+            return dict(original, rawScore=raw, criteria=criteria)
         if skill == 'writing' and isinstance(override.get('criteria'), dict) and override['criteria']:
             try:
                 criteria = writing_rubric.normalize_criteria(
@@ -558,7 +592,7 @@ def _teacher_part_score(part, override, original, input):
             else:
                 raw = derived
             return dict(original, rawScore=raw, criteria=criteria)
-        return dict(original, rawScore=override.get('rawScore'), criteria=original['criteria'])
+        return dict(original, rawScore=override.get('rawScore'), criteria=override.get('criteria') or original['criteria'])
     if skill == 'writing':
         criteria = copy.deepcopy(override.get('criteria') or original.get('criteria') or {})
         if not criteria:
@@ -579,7 +613,38 @@ def _teacher_part_score(part, override, original, input):
         updated.pop('taskScoreOverride', None)
         return updated
     if skill == 'speaking':
-        return dict(original, rawScore=None, criteria=override.get('criteria') or {})
+        from . import speaking_rubric
+
+        criteria = copy.deepcopy(original.get('criteria') or {})
+        override_criteria = override.get('criteria')
+        if isinstance(override_criteria, dict) and override_criteria:
+            try:
+                normalized_keys = speaking_rubric.normalize_criteria(
+                    override_criteria, speaking_rubric.IELTS_SPEAKING_CRITERIA, maximum=9, require_all=False
+                )
+            except ValueError:
+                fail('Four IELTS speaking criteria must use half-band increments between 0 and 9')
+            if not normalized_keys:
+                fail('Four IELTS speaking criteria must use half-band increments between 0 and 9')
+            for display_key, value in normalized_keys.items():
+                internal = speaking_rubric.IELTS_DISPLAY_TO_KEY.get(display_key, display_key)
+                criteria[internal] = value
+        if not criteria or any(key not in criteria for key in speaking_rubric.IELTS_SPEAKING_KEYS):
+            fail('Four IELTS speaking criteria are required')
+        try:
+            normalized_internal = speaking_rubric.normalize_criteria(
+                criteria, speaking_rubric.IELTS_SPEAKING_KEYS, maximum=9, require_all=True
+            )
+        except ValueError:
+            fail('Four IELTS speaking criteria must use half-band increments between 0 and 9')
+        explicit_speaking_raw = override.get('rawScore')
+        if explicit_speaking_raw is not None:
+            if not half(explicit_speaking_raw, 9):
+                fail('Speaking band must use half-band increments')
+            return dict(original, rawScore=explicit_speaking_raw, criteria=normalized_internal, taskScoreOverride=True)
+        updated_speaking = dict(original, rawScore=None, criteria=normalized_internal)
+        updated_speaking.pop('taskScoreOverride', None)
+        return updated_speaking
     return dict(original, rawScore=None, criteria=override.get('criteria') or {})
 
 

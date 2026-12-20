@@ -12,7 +12,6 @@ import {
   AnnotatableQuestionText,
   CompletionGappedDocument,
   GroupWordLimitBanner,
-  PracticeGroupAnswers,
   PromptWithInlineGap,
   QuestionFlagButton,
   ReviewInlinePill,
@@ -76,13 +75,6 @@ export function MapDiagramLabelGroup({
         {!isLetterSelect && (
           <GroupWordLimitBanner group={group} testId="map-word-limit" />
         )}
-
-        <PracticeGroupAnswers
-          group={group}
-          skill={skill}
-          attemptId={attemptId}
-          practice={practice}
-        />
 
         {!isLetterSelect && group.hasGappedHtml && (
           <div className="overflow-x-auto rounded-field border border-border bg-surface p-3 sm:p-4">

@@ -8,7 +8,6 @@ import { cn } from "@/lib/utils";
 import {
   CompletionGappedDocument,
   GroupWordLimitBanner,
-  PracticeGroupAnswers,
   PromptWithInlineGap,
   QuestionFlagButton,
   ReviewInlinePill,
@@ -39,12 +38,6 @@ export function NoteSummaryCompletionGroup({
       className="rounded-field border border-border bg-surface p-3 sm:p-4"
     >
       <GroupWordLimitBanner group={group} testId="note-summary-word-limit" />
-      <PracticeGroupAnswers
-        group={group}
-        skill={skill}
-        attemptId={attemptId}
-        practice={practice}
-      />
 
       {group.hasGappedHtml && (
         <CompletionGappedDocument

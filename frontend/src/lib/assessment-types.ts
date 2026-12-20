@@ -80,6 +80,70 @@ export interface WritingReport {
   summary: string;
 }
 
+export interface SpeakingTranscriptEntry {
+  partId?: string | null;
+  part?: string | null;
+  questionId?: string | null;
+  prompt?: string | null;
+  partNumber?: number | null;
+  transcript?: string;
+  text?: string;
+  durationMs?: number | null;
+  wordCount?: number | null;
+  wpm?: number | null;
+  provider?: string | null;
+  model?: string | null;
+}
+
+export interface SpeakingPartReport {
+  partId: string;
+  part?: string;
+  title?: string;
+  taskType?: string;
+  transcript?: string;
+  transcripts?: SpeakingTranscriptEntry[];
+  taskScore: number | null;
+  band?: number | null;
+  score?: number | null;
+  rawScore?: number | null;
+  max?: number | null;
+  maxScore?: number | null;
+  criteria: Record<string, WritingCriterionDetail>;
+  criteria_rows?: WritingCriterionRow[];
+  criteriaScores?: Record<string, number | null>;
+  strengths: string[];
+  improvements: string[];
+  corrections: WritingCorrection[];
+  summary: string;
+  forCovered?: boolean | null;
+  againstCovered?: boolean | null;
+}
+
+export interface SpeakingReport {
+  program: "IELTS" | "MULTILEVEL";
+  track?: "ielts" | "multilevel";
+  overallBand?: number | null;
+  overall_band?: number | null;
+  overallScore?: number | null;
+  overall_score?: number | null;
+  overall?: number | null;
+  rawTotal?: number | null;
+  rawMax?: number | null;
+  level?: string | null;
+  cefrLevel?: string | null;
+  cefr_level?: string | null;
+  criteria?: Record<string, WritingCriterionDetail>;
+  criteria_rows?: WritingCriterionRow[];
+  parts: SpeakingPartReport[];
+  tasks?: SpeakingPartReport[];
+  transcript?: string;
+  transcripts?: SpeakingTranscriptEntry[];
+  strengths: string[];
+  improvements: string[];
+  corrections: WritingCorrection[];
+  summary: string;
+}
+
 export interface AssessmentResult {
   parts: Array<{
     id: string;
@@ -106,6 +170,7 @@ export interface AssessmentResult {
   off_topic?: boolean;
   needs_review?: boolean;
   writingReport?: WritingReport | null;
+  speakingReport?: SpeakingReport | null;
   summary?: string;
 }
 
@@ -136,6 +201,7 @@ export interface AssessmentJobView {
   approvedFeedback: AssessmentResult | null;
   finalResult?: AssessmentResult | null;
   writingReport?: WritingReport | null;
+  speakingReport?: SpeakingReport | null;
   submissions: Array<{
     questionId: string;
     partId: string;
@@ -200,6 +266,7 @@ export interface AttemptAssessments {
   band_8_rewrite?: string;
   speechDiagnostics?: Record<string, any> | null;
   writingReport?: WritingReport | null;
+  speakingReport?: SpeakingReport | null;
   assessments: AssessmentJobView[];
 }
 
@@ -215,6 +282,23 @@ export interface TeacherWritingTaskInput {
   improvements?: string[];
   corrections?: WritingCorrection[];
   summary?: string;
+}
+
+export interface TeacherSpeakingPartInput {
+  id?: string;
+  max?: number;
+  maxScore?: number;
+  criteria?: Record<string, number | { score?: number; justification?: string }>;
+  rawScore?: number;
+  taskScore?: number;
+  band?: number;
+  score?: number;
+  strengths?: string[];
+  improvements?: string[];
+  corrections?: WritingCorrection[];
+  summary?: string;
+  forCovered?: boolean | null;
+  againstCovered?: boolean | null;
 }
 
 export interface TeacherGradeAttemptInput {
@@ -233,6 +317,12 @@ export interface TeacherGradeAttemptInput {
   writingTasks?: TeacherWritingTaskInput[];
   writing_feedback?: Record<string, unknown>;
   writingFeedback?: Record<string, unknown>;
+  speaking_parts?: TeacherSpeakingPartInput[];
+  speakingParts?: TeacherSpeakingPartInput[];
+  speaking_feedback?: Record<string, unknown>;
+  speakingFeedback?: Record<string, unknown>;
+  speaking_report?: Record<string, unknown>;
+  speakingReport?: Record<string, unknown>;
   feedback?: Record<string, unknown>;
 }
 
