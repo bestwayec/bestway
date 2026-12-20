@@ -29,7 +29,9 @@ export function NoteSummaryCompletionGroup({
 }: GroupRendererProps) {
   const tg = useTranslations("mock.runnerUx");
   const unplacedQuestions = group.hasGappedHtml
-    ? group.questions.filter((q) => !group.gapNumberSet.has(q.number))
+    ? group.questions.filter(
+        (q) => !group.gapNumberSet.has(q.number) && !group.gapNumberSet.has(q.displayNumber),
+      )
     : group.questions;
 
   return (
@@ -46,8 +48,9 @@ export function NoteSummaryCompletionGroup({
           attemptId={attemptId}
           answers={answers}
           onAnswer={onAnswer}
+          practice={practice}
           review={review}
-          className="leading-relaxed [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-5 [&_p]:my-2 [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5"
+          className="leading-relaxed text-fg [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-5 [&_p]:my-2 [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5"
         />
       )}
 
@@ -123,12 +126,14 @@ export function NoteSummaryCompletionGroup({
                     />
                   )}
                 </div>
-                {!group.hasGappedHtml && practice && (skill === "listening" || skill === "reading") && (
-                  <RevealAnswer
-                    attemptId={attemptId}
-                    questionId={q.id}
-                    initiallyRevealed={practice.revealed.has(q.id)}
-                  />
+                {practice && (skill === "listening" || skill === "reading") && (
+                  <div className="sm:pl-9">
+                    <RevealAnswer
+                      attemptId={attemptId}
+                      questionId={q.id}
+                      initiallyRevealed={practice.revealed.has(q.id)}
+                    />
+                  </div>
                 )}
               </li>
             );

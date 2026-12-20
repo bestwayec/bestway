@@ -22,6 +22,9 @@ from apps.legacy_schema.models import MockQuestionGroup
 KEY_PREFIX = 'listening:'
 # A recording may start a little late (buffering): keep the audio reachable this long after its end.
 GRACE_SECONDS = 120
+# Time before "Start Listening Exam" (instructions, device check) given back to the countdown, at most.
+# Mirrors LISTENING_PRE_START_ALLOWANCE_MS in frontend/src/lib/listening-exam-machine.ts.
+PRE_START_ALLOWANCE_SECONDS = 15 * 60
 
 
 def reading_seconds(exam_type: str) -> int:
@@ -85,12 +88,50 @@ def start(actor, attempt_id: str, group_id: str) -> dict:
         if schedule is None:
             owner = _recording_owner(attempt.exam_id, group)
             now = timezone.now()
+            fields = ['media_state']
+            if not started_parts(attempt):
+                fields += begin_section_clock(attempt, now)
             reading = reading_seconds(attempt.exam.type)
             schedule = dict(startedAt=engine.iso(now), readingEndsAt=engine.iso(now + timedelta(seconds=reading)),
                             readingSeconds=reading, durationSec=owner.audio_duration_sec)
             attempt.media_state = {**(attempt.media_state or {}), state_key(owner.id): schedule}
-            attempt.save(update_fields=['media_state'])
-        return dict(schedule, serverTime=engine.iso(timezone.now()))
+            attempt.save(update_fields=fields)
+        return dict(schedule, serverTime=engine.iso(timezone.now()),
+                    sectionDeadlines=attempt.section_deadlines,
+                    overallDeadlineAt=engine.iso(engine.aware(attempt.overall_deadline_at)) if attempt.overall_deadline_at else None)
+
+
+def begin_section_clock(attempt, now) -> list[str]:
+    """Starts the Listening countdown when the student presses "Start Listening Exam".
+
+    The attempt's deadlines are written when the attempt opens, but the timed Listening runner keeps
+    its countdown paused (at the full section duration) until the first part is started. The time
+    spent before that (instructions, device check) is added back to every deadline, bounded by
+    ``PRE_START_ALLOWANCE_SECONDS`` so the questions cannot be studied indefinitely. A supervised
+    fixed-close exam keeps its common closing time. Returns the changed fields.
+    """
+    if attempt.mode != 'timed' or attempt.current_skill != 'listening' or not attempt.started_at:
+        return []
+    if engine.fixed_close_of(attempt) is not None:
+        return []
+    idle = (now - engine.aware(attempt.started_at)).total_seconds()
+    shift = timedelta(seconds=max(0.0, min(float(PRE_START_ALLOWANCE_SECONDS), idle)))
+    if shift.total_seconds() < 1:
+        return []
+    fields = []
+    if attempt.section_deadlines:
+        attempt.section_deadlines = {
+            skill: engine.iso(engine.aware(parse_datetime(value)) + shift) if value else value
+            for skill, value in attempt.section_deadlines.items()
+        }
+        fields.append('section_deadlines')
+    if attempt.overall_deadline_at:
+        attempt.overall_deadline_at = engine.aware(attempt.overall_deadline_at) + shift
+        fields.append('overall_deadline_at')
+    if attempt.deadline_at:
+        attempt.deadline_at = engine.aware(attempt.deadline_at) + shift
+        fields.append('deadline_at')
+    return fields
 
 
 def access_window_open(attempt, group) -> bool | None:

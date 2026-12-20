@@ -27,6 +27,7 @@ const ALLOWED_TAGS = [
 export interface GappedQuestionRef {
   id: string;
   number: number;
+  displayNumber?: number;
   prompt: string;
 }
 
@@ -161,10 +162,18 @@ export function GappedContent<Question extends GappedQuestionRef>({
   highlightStorageKey?: string;
   highlightLabels?: GappedHighlightLabels;
 }) {
-  const byNumber = React.useMemo(
-    () => new Map(questions.map((question) => [question.number, question])),
-    [questions],
-  );
+  const byNumber = React.useMemo(() => {
+    const map = new Map<number, Question>();
+    for (const question of questions) {
+      map.set(question.number, question);
+    }
+    for (const question of questions) {
+      if (typeof question.displayNumber === "number" && !map.has(question.displayNumber)) {
+        map.set(question.displayNumber, question);
+      }
+    }
+    return map;
+  }, [questions]);
   const safeHtml = React.useMemo(() => sanitizeGappedContent(contentHtml), [contentHtml]);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const popoverRef = React.useRef<HTMLDivElement | null>(null);

@@ -47,12 +47,15 @@ import {
 import {
   createInitialListeningState,
   isListeningTimerRunning,
+  listeningPausedRemainingMs,
+  listeningPreStartShiftMs,
   loadListeningExamState,
   recoverListeningExamState,
   saveListeningExamState,
   transitionListeningState,
   type ListeningExamState,
 } from "@/lib/listening-exam-machine";
+import { objectivePositionCount, selectedObjectiveOptions } from "@/lib/objective-question";
 import { microphonePermission } from '@/lib/microphone';
 import { canReuseMicReady, rememberMicReady } from '@/lib/mic-readiness';
 import { api } from '@/lib/api-client';
@@ -161,7 +164,15 @@ function countAnswered(exam: MockExamDetail, answers: Record<string, string>, au
       for (const q of (g?.questions || [])) {
         if ((q.type as string) === "speaking_task" || (q.type as string) === "speaking" || (q as any).questionType === "speaking_prompt") {
           if (audio.has(q.id)) n++;
-        } else if ((answers[q.id] ?? "").trim()) n++;
+        } else {
+          const positions = objectivePositionCount(q);
+          if (positions > 1) {
+            const selected = selectedObjectiveOptions(answers[q.id] ?? "", q.options ?? []);
+            n += Math.min(positions, new Set(selected).size);
+          } else if ((answers[q.id] ?? "").trim()) {
+            n++;
+          }
+        }
       }
     }
   }
@@ -480,9 +491,18 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   const [conflictCount, setConflictCount] = React.useState(0);
   const [submitUnconfirmed, setSubmitUnconfirmed] = React.useState(() => readUnconfirmedSubmit(attempt.id));
   const activeQuestionIds = React.useMemo(() => {
-    const section = attempt.sections?.find((item) => item.skill === attempt.currentSkill);
-    return new Set(sectionGroupsOf(section).flatMap((group) => (group.questions ?? []).map((question) => question.id)));
-  }, [attempt.sections, attempt.currentSkill]);
+    const ids = new Set<string>();
+    const attemptSection = attempt.sections?.find((item) => item.skill === attempt.currentSkill);
+    const examSection = exam?.sections?.find((item) => item.skill === attempt.currentSkill);
+    for (const sec of [attemptSection, examSection]) {
+      for (const group of sectionGroupsOf(sec)) {
+        for (const question of group.questions ?? []) {
+          ids.add(question.id);
+        }
+      }
+    }
+    return ids;
+  }, [attempt.sections, attempt.currentSkill, exam?.sections]);
   const canSaveQuestion = React.useCallback((id: string) => !lockedSection || activeQuestionIds.has(id), [activeQuestionIds, lockedSection]);
   const saveItems = React.useCallback(() =>
     [...edits.current].filter(([id]) => canSaveQuestion(id) && !conflicts.current.has(id))
@@ -611,10 +631,14 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     return () => clearTimeout(id);
   }, [answers, flush, saveRevision]);
 
+  const effectiveDeadlineRef = React.useRef<number | null>(null);
+  const listeningTimerLockedRef = React.useRef(false);
+
   function setAnswer(qid: string, val: string) {
     if (submittingRef.current || submitUnconfirmed || !canSaveQuestion(qid) || !Object.hasOwn(initial.ans, qid)) return;
     // After the server deadline the answer is locked; the server would refuse it anyway.
-    if (deadline != null && Date.now() + serverOffsetRef.current >= deadline) return;
+    const activeDeadline = effectiveDeadlineRef.current;
+    if (!listeningTimerLockedRef.current && activeDeadline != null && Date.now() + serverOffsetRef.current >= activeDeadline) return;
     const previous = edits.current.get(qid);
     const stamp = Math.max(Date.now() + serverOffsetRef.current, lastLocalEdit.current + 1);
     lastLocalEdit.current = stamp;
@@ -672,24 +696,31 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   // Native-feeling tap feedback on answer options and buttons (touch devices only).
   React.useEffect(() => installHaptics(), []);
 
+  const [listeningStartDeadlines, setListeningStartDeadlines] = React.useState<{
+    sectionDeadlines?: Partial<Record<MockSkill, string>> | null;
+    overallDeadlineAt?: string | null;
+  } | null>(null);
+  const resolvedSectionDeadlines = listeningStartDeadlines?.sectionDeadlines ?? attempt.sectionDeadlines;
+  const resolvedOverallDeadlineAt = listeningStartDeadlines?.overallDeadlineAt ?? attempt.overallDeadlineAt;
+
   // Timer (faqat vaqtli rejim; standard IELTS Speaking has no mandatory overall timer unless capped by classroom overallDeadlineAt)
   const isUntimedIeltsSpeaking =
     attempt.currentSkill === "speaking" &&
-    !attempt.sectionDeadlines?.speaking &&
+    !resolvedSectionDeadlines?.speaking &&
     exam?.type !== "multilevel";
   const sectionScopedDeadline = Boolean(
-    (isSingleSection && targetSkill && attempt.sectionDeadlines?.[targetSkill]) ||
-    (isFullTest && attempt.currentSkill && attempt.sectionDeadlines?.[attempt.currentSkill]),
+    (isSingleSection && targetSkill && resolvedSectionDeadlines?.[targetSkill]) ||
+    (isFullTest && attempt.currentSkill && resolvedSectionDeadlines?.[attempt.currentSkill]),
   );
-  const deadlineTs = isSingleSection && targetSkill && attempt.sectionDeadlines?.[targetSkill]
-    ? attempt.sectionDeadlines[targetSkill]
+  const deadlineTs = isSingleSection && targetSkill && resolvedSectionDeadlines?.[targetSkill]
+    ? resolvedSectionDeadlines[targetSkill]
     // Full test (Multilevel and IELTS): the server's deadline of the current section.
-    : isFullTest && attempt.currentSkill && attempt.sectionDeadlines?.[attempt.currentSkill]
-    ? attempt.sectionDeadlines[attempt.currentSkill]
+    : isFullTest && attempt.currentSkill && resolvedSectionDeadlines?.[attempt.currentSkill]
+    ? resolvedSectionDeadlines[attempt.currentSkill]
     : isUntimedIeltsSpeaking
-    ? attempt.overallDeadlineAt ?? null
-    : attempt.overallDeadlineAt ?? attempt.deadlineAt;
-  const overallDeadline = attempt.overallDeadlineAt ? Date.parse(attempt.overallDeadlineAt) : Infinity;
+    ? resolvedOverallDeadlineAt ?? null
+    : resolvedOverallDeadlineAt ?? attempt.deadlineAt;
+  const overallDeadline = resolvedOverallDeadlineAt ? Date.parse(resolvedOverallDeadlineAt) : Infinity;
   const deadline = deadlineTs ? Math.min(Date.parse(deadlineTs), overallDeadline) : null;
   const timerScopeHint =
     sectionScopedDeadline && (!Number.isFinite(overallDeadline) || (deadlineTs != null && Date.parse(deadlineTs) <= overallDeadline))
@@ -802,10 +833,16 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     createInitialListeningState(attempt.id, 4),
   );
   const [listeningPartIndex, setListeningPartIndex] = React.useState(0);
+  const [practiceListeningPartIndex, setPracticeListeningPartIndex] = React.useState(0);
   const listeningInitKeyRef = React.useRef<string | null>(null);
   const listeningOpenedAtRef = React.useRef<number>(Date.now());
   const [listeningIdleShiftMs, setListeningIdleShiftMs] = React.useState(0);
   const listeningReviewFiredRef = React.useRef(false);
+
+  React.useEffect(() => {
+    setPracticeListeningPartIndex(0);
+    setListeningStartDeadlines(null);
+  }, [attempt.id]);
 
   React.useEffect(() => {
     if (!isUnifiedListeningExam || unifiedListeningParts.length === 0) return;
@@ -826,14 +863,49 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     }
   }, [attempt.id, attempt.listeningSchedule, isUnifiedListeningExam, serverOffset, unifiedListeningParts]);
 
-  const listeningTimerLocked = isUnifiedListeningExam && !isListeningTimerRunning(listeningMachine);
+  const attemptStartedAtMs = React.useMemo(() => {
+    const parsed = attempt.startedAt ? Date.parse(attempt.startedAt) : Number.NaN;
+    return Number.isFinite(parsed) ? parsed : null;
+  }, [attempt.startedAt]);
+
+  const listeningSectionDurationMs = React.useMemo(() => {
+    if (
+      activeSectionData?.skill === "listening" &&
+      activeSectionData.durationMinutes != null &&
+      activeSectionData.durationMinutes > 0
+    ) {
+      return activeSectionData.durationMinutes * 60_000;
+    }
+    if (attemptStartedAtMs != null && deadline != null && deadline > attemptStartedAtMs) {
+      return deadline - attemptStartedAtMs;
+    }
+    return 30 * 60_000;
+  }, [activeSectionData, attemptStartedAtMs, deadline]);
+
+  const isListeningPendingLoad = Boolean(
+    strict &&
+      !versioned &&
+      !exam &&
+      (attempt.currentSkill === "listening" || targetSkill === "listening") &&
+      Object.keys(attempt.listeningSchedule ?? {}).length === 0,
+  );
+  const listeningTimerLocked =
+    (isUnifiedListeningExam && !isListeningTimerRunning(listeningMachine)) || isListeningPendingLoad;
   const effectiveDeadline = React.useMemo(() => {
     const base = isFullTest && currentSectionCap ? currentSectionCap.deadline : deadline;
     if (base == null) return null;
-    if (!isUnifiedListeningExam || attempt.currentSkill !== "listening" || listeningIdleShiftMs <= 0) {
+    if (listeningStartDeadlines) {
       return Math.min(base, overallDeadline);
     }
-    return Math.min(base + listeningIdleShiftMs, overallDeadline);
+    const isListeningActive =
+      isUnifiedListeningExam && (attempt.currentSkill === "listening" || targetSkill === "listening");
+    if (!isListeningActive || listeningIdleShiftMs <= 0) {
+      return Math.min(base, overallDeadline);
+    }
+    const shiftedOverall = Number.isFinite(overallDeadline)
+      ? overallDeadline + listeningIdleShiftMs
+      : overallDeadline;
+    return Math.min(base + listeningIdleShiftMs, shiftedOverall);
   }, [
     attempt.currentSkill,
     currentSectionCap,
@@ -841,12 +913,28 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     isFullTest,
     isUnifiedListeningExam,
     listeningIdleShiftMs,
+    listeningStartDeadlines,
     overallDeadline,
+    targetSkill,
   ]);
 
-  const [remaining, setRemaining] = React.useState<number | null>(
-    () => (effectiveDeadline ? effectiveDeadline - Date.now() - serverOffset : null),
-  );
+  React.useEffect(() => {
+    effectiveDeadlineRef.current = effectiveDeadline;
+    listeningTimerLockedRef.current = listeningTimerLocked;
+  }, [effectiveDeadline, listeningTimerLocked]);
+
+  const [remaining, setRemaining] = React.useState<number | null>(() => {
+    if (!effectiveDeadline) return null;
+    if (listeningTimerLocked) {
+      return listeningPausedRemainingMs({
+        deadlineMs: effectiveDeadline,
+        nowMs: Date.now() + serverOffset,
+        attemptStartedAtMs: attemptStartedAtMs ?? listeningOpenedAtRef.current,
+        sectionDurationMs: listeningSectionDurationMs,
+      });
+    }
+    return effectiveDeadline - Date.now() - serverOffset;
+  });
 
   // Server clock for the deadline math below. Reading it is an effect, never
   // render: the panel only needs second-level freshness to notice a section or
@@ -1015,7 +1103,14 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       return;
     }
     if (listeningTimerLocked) {
-      setRemaining((prev) => prev ?? effectiveDeadline - Date.now() - serverOffset);
+      setRemaining(
+        listeningPausedRemainingMs({
+          deadlineMs: effectiveDeadline,
+          nowMs: Date.now() + serverOffset,
+          attemptStartedAtMs: attemptStartedAtMs ?? listeningOpenedAtRef.current,
+          sectionDurationMs: listeningSectionDurationMs,
+        }),
+      );
       return;
     }
     setRemaining(effectiveDeadline - Date.now() - serverOffset);
@@ -1028,7 +1123,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       if (r <= 0 && !sessionElsewhereRef.current) {
         if (Date.now() < nextRetry || submittingRef.current) return;
         nextRetry = Date.now() + 10000;
-        // Full test (Multilevel and IELTS): a section's time ends в†’ the next section; only the
+        // Full test (Multilevel and IELTS): a section's time ends → the next section; only the
         // last timed section (or a single-section attempt) hands in the exam.
         if (Date.now() + serverOffset < overallDeadline && nextSectionOnTimeout(isFullTest, attempt.currentSkill, exam?.sections.map((section) => section.skill) ?? [])) {
           void goNextSection(true);
@@ -1036,7 +1131,19 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [effectiveDeadline, listeningTimerLocked, doSubmit, serverOffset, overallDeadline, isFullTest, attempt.currentSkill, goNextSection, exam]);
+  }, [
+    attemptStartedAtMs,
+    effectiveDeadline,
+    listeningSectionDurationMs,
+    listeningTimerLocked,
+    doSubmit,
+    serverOffset,
+    overallDeadline,
+    isFullTest,
+    attempt.currentSkill,
+    goNextSection,
+    exam,
+  ]);
 
   // Listening review tugashi: full_test da keyingi bo'limga, single_skill da
   // bo'lim yagona bo'lgani uchun to'g'ridan-to'g'ri auto-submit (advanceSection
@@ -1079,18 +1186,51 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
 
   const handleStartListeningExam = React.useCallback(() => {
     const now = Date.now() + serverOffset;
-    const idleShift = Math.max(0, Date.now() - listeningOpenedAtRef.current);
+    const idleShift = listeningPreStartShiftMs(attemptStartedAtMs ?? listeningOpenedAtRef.current, now);
     setListeningIdleShiftMs(idleShift);
+    if (isFullTest && sectionCapKey && fullMockDurationMinutes != null) {
+      setSectionCap({ key: sectionCapKey, deadline: now + fullMockDurationMinutes * 60_000 });
+    }
     setListeningMachine((prev) => {
       const next = transitionListeningState(prev, { type: "START_EXAM", nowMs: now }, unifiedListeningParts);
       saveListeningExamState(next);
       return next;
     });
-    const firstGroup = listeningUnitsForMachine[0];
-    if (firstGroup?.hasAudio) {
-      void api.post<ListeningSchedule>(`/mock/attempts/${attempt.id}/listening/${firstGroup.id}/start`).catch(() => {});
+    const firstGroupId =
+      unifiedListeningParts[0]?.groupId ??
+      listeningUnitsForMachine.find((g) => Boolean(g?.hasAudio))?.id;
+    const hasAudioGroup = listeningContentUnits.some((u) =>
+      u.groups.some((g) => g.id === firstGroupId && Boolean(g.hasAudio)),
+    );
+    if (firstGroupId && hasAudioGroup) {
+      void api
+        .post<
+          ListeningSchedule & {
+            sectionDeadlines?: Partial<Record<MockSkill, string>> | null;
+            overallDeadlineAt?: string | null;
+          }
+        >(`/mock/attempts/${attempt.id}/listening/${firstGroupId}/start`)
+        .then((res) => {
+          if (res && (res.sectionDeadlines || res.overallDeadlineAt !== undefined)) {
+            setListeningStartDeadlines({
+              sectionDeadlines: res.sectionDeadlines ?? undefined,
+              overallDeadlineAt: res.overallDeadlineAt ?? undefined,
+            });
+          }
+        })
+        .catch(() => {});
     }
-  }, [attempt.id, listeningUnitsForMachine, serverOffset, unifiedListeningParts]);
+  }, [
+    attempt.id,
+    attemptStartedAtMs,
+    fullMockDurationMinutes,
+    isFullTest,
+    listeningContentUnits,
+    listeningUnitsForMachine,
+    sectionCapKey,
+    serverOffset,
+    unifiedListeningParts,
+  ]);
 
   const handleListeningPartEnded = React.useCallback(() => {
     const now = Date.now() + serverOffset;
@@ -1163,6 +1303,9 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
 
   function blockClipboard(e: React.ClipboardEvent | React.MouseEvent | React.DragEvent) {
     if (!strict) return;
+    if (e.type === "dragstart" && (e.target as HTMLElement | null)?.closest?.('[draggable="true"]')) {
+      return;
+    }
     if (e.type === "paste") {
       e.preventDefault();
       return;
@@ -1492,12 +1635,24 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
               flaggedQuestions={flaggedQuestions}
               unconfirmedQuestions={unconfirmedQuestions}
               onToggleFlag={toggleQuestionFlag}
-              activePartIndex={isUnifiedListeningExam ? listeningPartIndex : undefined}
-              onActivePartIndexChange={isUnifiedListeningExam ? setListeningPartIndex : undefined}
+              activePartIndex={
+                section.skill === "listening"
+                  ? isUnifiedListeningExam
+                    ? listeningPartIndex
+                    : practiceListeningPartIndex
+                  : undefined
+              }
+              onActivePartIndexChange={
+                section.skill === "listening"
+                  ? isUnifiedListeningExam
+                    ? setListeningPartIndex
+                    : setPracticeListeningPartIndex
+                  : undefined
+              }
               onActiveQuestionChange={(number) => {
                 const sectionId = section?.id ?? null;
                 // Keep the same object when nothing changed: a new one would re-render the runner, which hands the
-                // stepper a new callback, which reports the question again вЂ” an endless render loop.
+                // stepper a new callback, which reports the question again — an endless render loop.
                 setActiveQuestion((current) => (current.section === sectionId && current.number === number ? current : { section: sectionId, number }));
               }}
               renderGroupBlock={(source, reviewComplete, partIdx, taskGroups = [source], partNumber, unitKey) => {
@@ -1561,6 +1716,14 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
                       : null
                   }
                   hideListeningPlayer={opts?.hidePlayer ?? isUnifiedListeningExam}
+                  onSelectListeningPart={
+                    section.skill === "listening" && !isUnifiedListeningExam
+                      ? (targetPartNo) => {
+                          const nextIdx = listeningContentUnits.findIndex((u) => u.number === targetPartNo);
+                          if (nextIdx >= 0) setPracticeListeningPartIndex(nextIdx);
+                        }
+                      : undefined
+                  }
                 />;
                 if (section.skill === "reading") {
                   return render(

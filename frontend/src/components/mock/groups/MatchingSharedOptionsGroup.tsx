@@ -144,30 +144,40 @@ export function MatchingSharedOptionsGroup({
 
                 <div className="mt-3 flex w-full min-w-0 flex-wrap items-center gap-2">
                   {useSelect ? (
-                    <select
-                      aria-label={tg("questionOptions", { number: numberLabel })}
-                      value={value}
-                      disabled={isReadOnly}
-                      onChange={(event) => {
-                        if (isReadOnly) return;
-                        onAnswer(q.id, event.target.value);
-                      }}
-                      className={cn(
-                        "h-9 max-w-44 rounded-field border border-border bg-surface px-2 text-sm text-fg",
-                        reviewInputClasses(rState),
-                      )}
-                    >
-                      <option value="">{tg("chooseMatchingOption")}</option>
-                      {entries.map((entry) => (
-                        <option
-                          key={entry.raw}
-                          value={entry.raw}
-                          disabled={entry.raw !== value && unavailable.includes(entry.raw)}
+                    (() => {
+                      const selectedEntry = entries.find(
+                        (entry) =>
+                          value === entry.raw ||
+                          value.trim().toUpperCase() === entry.code.toUpperCase(),
+                      );
+                      const selectValue = selectedEntry?.raw ?? value;
+                      return (
+                        <select
+                          aria-label={tg("questionOptions", { number: numberLabel })}
+                          value={selectValue}
+                          disabled={isReadOnly}
+                          onChange={(event) => {
+                            if (isReadOnly) return;
+                            onAnswer(q.id, event.target.value);
+                          }}
+                          className={cn(
+                            "h-9 max-w-44 rounded-field border border-border bg-surface px-2 text-sm text-fg",
+                            reviewInputClasses(rState),
+                          )}
                         >
-                          {entry.code}
-                        </option>
-                      ))}
-                    </select>
+                          <option value="">{tg("chooseMatchingOption")}</option>
+                          {entries.map((entry) => (
+                            <option
+                              key={entry.raw}
+                              value={entry.raw}
+                              disabled={entry.raw !== selectValue && unavailable.includes(entry.raw)}
+                            >
+                              {entry.code}
+                            </option>
+                          ))}
+                        </select>
+                      );
+                    })()
                   ) : (
                     <div
                       className="flex min-w-0 flex-wrap gap-2"
@@ -185,6 +195,7 @@ export function MatchingSharedOptionsGroup({
                             type="button"
                             disabled={isReadOnly || isUnavailable}
                             aria-pressed={checked}
+                            data-testid={`matching-opt-${q.id}-${entry.code}`}
                             title={entry.label ? `${entry.code}: ${entry.label}` : entry.code}
                             onClick={() => {
                               if (isReadOnly) return;

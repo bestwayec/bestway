@@ -51,7 +51,7 @@ export function TfngGroup({
             onClick={() => review?.onLocate?.(q.id)}
             className="scroll-mt-[var(--bw-sticky-offset,7rem)] py-2"
           >
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
               <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 <span
                   className={cn(
@@ -61,7 +61,7 @@ export function TfngGroup({
                 >
                   {numberLabel}
                 </span>
-                <div className="min-w-0 flex-1 pt-0.5 text-sm leading-snug text-fg sm:text-[15px]">
+                <div className="min-w-0 flex-1 break-words pt-0.5 text-sm leading-snug text-fg sm:text-[15px]">
                   {q.prompt?.trim() ? (
                     <AnnotatableQuestionText
                       inline
@@ -91,7 +91,7 @@ export function TfngGroup({
                   )}
                 >
                   {options.map((option) => {
-                    const checked = value.toLowerCase() === option.toLowerCase();
+                    const checked = value.trim().toLowerCase() === option.trim().toLowerCase();
                     return (
                       <button
                         key={option}

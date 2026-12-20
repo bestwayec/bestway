@@ -107,7 +107,8 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
       headerAction={headerAction} numberLabel={numberLabel} hint={hint} groupInstructions={groupInstructions} />;
   }
 
-  // Selecting text inside an option label (or clicking an existing highlight mark) must never toggle the radio/checkbox.
+  // Selecting text inside an option label (or clicking an existing highlight mark) must never toggle the radio/checkbox,
+  // while a lingering selection elsewhere on the page (e.g. the Reading passage) must still allow selecting options.
   const guardOptionLabelClick = (event: React.MouseEvent<HTMLLabelElement>) => {
     const target = event.target as HTMLElement | null;
     if (target?.tagName === "INPUT") return;
@@ -116,7 +117,15 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
       return;
     }
     const sel = typeof window !== "undefined" ? window.getSelection() : null;
-    if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
+    if (
+      sel &&
+      !sel.isCollapsed &&
+      sel.toString().trim().length >= 2 &&
+      sel.anchorNode &&
+      sel.focusNode &&
+      event.currentTarget.contains(sel.anchorNode) &&
+      event.currentTarget.contains(sel.focusNode)
+    ) {
       event.preventDefault();
     }
   };
@@ -210,7 +219,7 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
                       className={cn(
                         "inline-flex min-h-10 items-center gap-1.5 rounded-field border px-3 py-1 text-xs font-medium transition-colors touch-manipulation focus-within:ring-2 focus-within:ring-brand/40 md:min-h-8 md:px-2.5 sm:text-[13px]",
                         checked
-                          ? "border-brand bg-brand-subtle font-semibold text-brand-subtle-fg"
+                          ? "border-brand bg-brand font-semibold text-brand-fg shadow-xs"
                           : "border-border bg-surface text-fg",
                         disabled ? "opacity-50" : "cursor-pointer hover:border-brand/50 hover:bg-bg-subtle",
                       )}
@@ -247,10 +256,10 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
                           "flex min-h-10 flex-1 items-center gap-2.5 rounded-field border px-2.5 py-1.5 text-sm leading-snug transition-colors focus-within:ring-2 focus-within:ring-brand/30",
                           compact && "md:min-h-8 md:py-1",
                           checked
-                            ? "border-brand bg-brand-subtle font-medium text-brand-subtle-fg"
+                            ? "border-brand bg-brand-subtle font-medium text-brand-subtle-fg ring-1 ring-brand/40"
                             : isStruck
                               ? "border-border/60 bg-bg-subtle/60 text-fg-subtle line-through opacity-60"
-                              : "border-border text-fg",
+                              : "border-border bg-surface text-fg",
                           unavailable || disabled ? "opacity-50" : "cursor-pointer hover:border-brand/50 hover:bg-bg-subtle",
                         )}
                       >
