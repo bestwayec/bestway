@@ -50,6 +50,46 @@ import { WritingImageOcr } from "./writing-image-ocr";
 
 const ESSAY = new Set<MockQuestionType>(["essay_task1", "essay_task2"]);
 
+export interface AudioscriptBlock {
+  speaker: string | null;
+  text: string;
+}
+
+const SPEAKER_TURN_RE = /^([A-Z][A-Za-z0-9 .'-]{1,28}):\s+(.+)$/;
+
+/** Splits a Listening audioscript into readable paragraphs and speaker turns. */
+export function formatAudioscriptBlocks(script: string): AudioscriptBlock[] {
+  const normalized = script.replace(/\r\n?/g, "\n").trim();
+  if (!normalized) return [];
+
+  const blocks: AudioscriptBlock[] = [];
+  for (const rawParagraph of normalized.split(/\n{2,}/)) {
+    const lines = rawParagraph
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (lines.length === 0) continue;
+
+    let current: AudioscriptBlock | null = null;
+    for (const line of lines) {
+      const match = SPEAKER_TURN_RE.exec(line);
+      if (match) {
+        if (current) blocks.push(current);
+        current = { speaker: match[1].trim(), text: match[2].trim() };
+      } else if (current) {
+        current = {
+          speaker: current.speaker,
+          text: `${current.text} ${line}`,
+        };
+      } else {
+        current = { speaker: null, text: line };
+      }
+    }
+    if (current) blocks.push(current);
+  }
+  return blocks;
+}
+
 export function ExamGroupBlock({
   group,
   taskOnly = false,
@@ -223,6 +263,7 @@ export function ExamGroupBlock({
     tabbed,
     isWritingSplit,
     isPassageSplit,
+    scriptOpen,
     taskOnly,
   ]);
 
@@ -230,7 +271,7 @@ export function ExamGroupBlock({
     const element = splitRef.current;
     if (!tabbed || !element) return;
     const show = (event: Event) => {
-      if (readingMobileTab === "passage" && window.matchMedia("(max-width: 1023px)").matches) {
+      if (readingMobileTab === "passage" && window.matchMedia?.("(max-width: 1023px)")?.matches) {
         event.preventDefault();
         setReadingMobileTab("questions");
       }
@@ -381,11 +422,12 @@ export function ExamGroupBlock({
           <div
             ref={!taskOnly && !isBoundedSplit ? bodyScrollRef : undefined}
             data-scroll-panel={!taskOnly && !isBoundedSplit ? "" : undefined}
+            data-testid={!taskOnly && !isBoundedSplit ? "listening-questions-pane" : undefined}
             className={cn(
               !taskOnly &&
                 !isBoundedSplit &&
-                "min-h-0 flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-6 scrollbar-thin",
-              isBoundedSplit && "flex min-h-0 flex-1 flex-col lg:overflow-hidden",
+                "min-h-0 flex-1 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-12 scrollbar-thin",
+              isBoundedSplit && "flex min-h-0 flex-1 flex-col lg:h-full lg:overflow-hidden",
             )}
           >
             {group.imageUrl &&
@@ -463,7 +505,7 @@ export function ExamGroupBlock({
               className={cn(
                 isBoundedSplit ? "mt-2 min-h-0 flex-1" : "mt-2",
                 isPassageSplit || isWritingSplit
-                  ? "lg:grid lg:h-full lg:grid-cols-[minmax(280px,var(--reading-passage))_auto_minmax(320px,var(--reading-questions))] lg:items-stretch lg:gap-2 lg:overflow-hidden"
+                  ? "lg:grid lg:h-full lg:grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(280px,var(--reading-passage))_auto_minmax(320px,var(--reading-questions))] lg:items-stretch lg:gap-2 lg:overflow-hidden"
                   : undefined,
               )}
               style={
@@ -655,10 +697,13 @@ export function ExamGroupBlock({
               {taskContent ? (
                 <div
                   ref={questionsRef}
-                  data-scroll-panel
-                  data-testid="reading-task-groups"
+                  data-scroll-panel={isBoundedSplit ? "" : undefined}
+                  data-testid={skill === "reading" ? "reading-task-groups" : "listening-task-groups"}
                   className={cn(
-                    "min-h-0 min-w-0 space-y-3 lg:block lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin",
+                    "min-h-0 min-w-0 space-y-3",
+                    isBoundedSplit
+                      ? "lg:block lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-12 scrollbar-thin"
+                      : "pb-4",
                     tabbed && readingMobileTab === "passage" && "hidden",
                   )}
                 >
@@ -670,16 +715,21 @@ export function ExamGroupBlock({
                     "min-h-0 min-w-0",
                     isWritingSplit
                       ? "flex flex-col lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pl-2 lg:pr-1 scrollbar-thin"
-                      : "space-y-4",
+                      : isPassageSplit
+                        ? "lg:h-full lg:overflow-hidden"
+                        : "space-y-4",
                   )}
                 >
                   <div
+                    ref={isPassageSplit ? questionsRef : undefined}
+                    data-scroll-panel={isPassageSplit ? "" : undefined}
+                    data-testid={isPassageSplit ? "reading-questions-pane" : undefined}
                     className={cn(
                       isWritingSplit ? "flex min-h-0 flex-1 flex-col" : "space-y-3",
                       "lg:block",
                       isWritingSplit && "lg:flex lg:h-full lg:min-h-0 lg:flex-col",
                       isPassageSplit &&
-                        "lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin",
+                        "lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-12 scrollbar-thin",
                       tabbed ? (readingMobileTab === "questions" ? "block" : "hidden") : "block",
                     )}
                   >
@@ -752,15 +802,19 @@ export function ExamGroupBlock({
         );
 
         if (!showPracticeScript) return mainBody;
+        const scriptBlocks = formatAudioscriptBlocks(practice?.script ?? "");
         return (
-          <div className="flex min-h-0 flex-1 flex-col gap-3 lg:grid lg:grid-cols-[minmax(280px,38%)_minmax(0,1fr)] lg:gap-4 lg:overflow-hidden">
+          <div
+            data-testid="practice-audioscript-split"
+            className="flex min-h-0 flex-1 flex-col gap-3 lg:grid lg:h-full lg:grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(260px,34%)_minmax(0,1fr)] xl:grid-cols-[minmax(300px,36%)_minmax(0,1fr)] lg:gap-4 lg:overflow-hidden"
+          >
             <aside
               data-testid="practice-audioscript-pane"
               role="region"
               aria-label={tp("scriptTitle")}
-              className="max-h-60 shrink-0 overflow-y-auto rounded-field border border-border bg-bg-subtle p-3 text-sm leading-relaxed text-fg lg:max-h-none lg:h-full scrollbar-thin"
+              className="flex max-h-60 shrink-0 flex-col overflow-hidden rounded-field border border-border bg-bg-subtle text-sm text-fg lg:h-full lg:max-h-none lg:min-h-0"
             >
-              <div className="mb-2 flex items-center justify-between gap-2 border-b border-border pb-1.5">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-bg-subtle/95 px-3 py-2">
                 <span className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
                   {tp("scriptTitle")}
                 </span>
@@ -773,9 +827,25 @@ export function ExamGroupBlock({
                   <X className="size-3.5" aria-hidden />
                 </button>
               </div>
-              <p className="whitespace-pre-line">{practice?.script}</p>
+              <div
+                data-testid="practice-audioscript-scroll"
+                className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3.5 py-3 leading-relaxed scrollbar-thin"
+              >
+                {scriptBlocks.map((block, index) => (
+                  <p key={index} className="break-words text-sm leading-[1.68] text-fg/95">
+                    {block.speaker ? (
+                      <>
+                        <span className="mr-1.5 font-semibold text-fg">{block.speaker}:</span>
+                        <span>{block.text}</span>
+                      </>
+                    ) : (
+                      block.text
+                    )}
+                  </p>
+                ))}
+              </div>
             </aside>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:overflow-hidden">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">
               {mainBody}
             </div>
           </div>

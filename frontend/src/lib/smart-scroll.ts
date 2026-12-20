@@ -19,19 +19,43 @@ function isVerticallyScrollable(el: HTMLElement): boolean {
   if (el.scrollHeight <= el.clientHeight + 1) return false;
   if (el.hasAttribute("data-scroll-panel")) return true;
   if (typeof window === "undefined") return false;
-  const overflowY = window.getComputedStyle(el).overflowY;
-  return overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay";
+  const style = window.getComputedStyle(el);
+  const overflowY = style.overflowY;
+  if (overflowY !== "auto" && overflowY !== "scroll" && overflowY !== "overlay") {
+    return false;
+  }
+  // CSS Overflow spec computes overflow-y: auto whenever overflow-x: auto is set
+  // (e.g. horizontal table wrappers). Ignore tiny incidental vertical overflow on
+  // those wrappers so they never hijack scrolling from the real exam panel.
+  const overflowX = style.overflowX;
+  if (
+    (overflowX === "auto" || overflowX === "scroll") &&
+    el.scrollHeight - el.clientHeight <= 8
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /**
  * Finds the nearest vertically scrollable panel owning `element`.
- * Stops at `[data-exam-shell]` on desktop so inner question jumps do not scroll the document.
+ * Always prioritizes an explicit scrollable `[data-scroll-panel]` ancestor over
+ * intermediate `overflow-x-auto` wrappers (e.g. tables) so bottom-bar jumps never
+ * stall inside a table wrapper. Stops at `[data-exam-shell]` on desktop so inner
+ * question jumps do not scroll the document.
  */
 export function findScrollContainer(element: HTMLElement): HTMLElement | null {
+  let fallbackScrollable: HTMLElement | null = null;
   let node: HTMLElement | null = element.parentElement;
   while (node && node !== document.body && node !== document.documentElement) {
-    if (isVerticallyScrollable(node)) return node;
+    if (node.hasAttribute("data-scroll-panel") && node.scrollHeight > node.clientHeight + 1) {
+      return node;
+    }
+    if (!fallbackScrollable && isVerticallyScrollable(node)) {
+      fallbackScrollable = node;
+    }
     if (node.hasAttribute("data-exam-shell")) {
+      if (fallbackScrollable) return fallbackScrollable;
       // On desktop the exam shell is bounded; only fall through to <main> if <main> itself scrolls (mobile).
       const main = node.closest("main");
       if (main instanceof HTMLElement && isVerticallyScrollable(main)) return main;
@@ -39,7 +63,7 @@ export function findScrollContainer(element: HTMLElement): HTMLElement | null {
     }
     node = node.parentElement;
   }
-  return null;
+  return fallbackScrollable;
 }
 
 /**
@@ -102,6 +126,15 @@ export function scrollElementIntoViewSmart(
   }
 
   // Fallback for mobile / window-level scroll: compute actual header, sticky audio, and footer heights.
+  const docEl = document.documentElement;
+  const windowScrollable = Boolean(
+    docEl && docEl.scrollHeight > (window.innerHeight || docEl.clientHeight || 0) + 1,
+  );
+  if (!windowScrollable && typeof element.scrollIntoView === "function") {
+    element.scrollIntoView({ behavior, block, inline: "nearest" });
+    return;
+  }
+
   const header = document.querySelector<HTMLElement>("[data-runner-header]");
   const stickyAudio = document.querySelector<HTMLElement>('[data-testid="listening-sticky-audio"]');
   const footer = document.querySelector<HTMLElement>("[data-runner-bottom]");

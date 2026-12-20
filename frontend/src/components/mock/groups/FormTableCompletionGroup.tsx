@@ -71,7 +71,7 @@ export function FormTableCompletionGroup({
                 const rState = review?.getQuestionState(q.id);
                 const isReadOnly = Boolean(review && (!rState || !rState.retryEditable));
                 const inputField = (
-                  <span className="inline-flex flex-wrap items-center align-middle">
+                  <span className="inline-flex max-w-full items-center gap-1 align-middle">
                     <Input
                       value={value}
                       readOnly={isReadOnly}
@@ -83,7 +83,7 @@ export function FormTableCompletionGroup({
                       autoComplete="off"
                       spellCheck={false}
                       className={cn(
-                        "inline-flex h-8 min-h-8 w-40 max-w-full px-2 py-0 text-sm sm:w-48 sm:text-base",
+                        "inline-flex h-8 min-h-8 w-32 min-w-[6.5rem] max-w-full px-2 py-0 text-sm sm:w-40 sm:text-base",
                         !rState && answered && "border-brand/60",
                         reviewInputClasses(rState),
                       )}
@@ -120,14 +120,14 @@ export function FormTableCompletionGroup({
                     </td>
                     {parts ? (
                       <td colSpan={2} className="min-w-0 break-words py-2.5 pr-2 align-middle leading-relaxed text-fg">
-                        <div className="whitespace-pre-line">
+                        <div className={cn(prompt.includes("\n") && "whitespace-pre-line")}>
                           <PromptWithInlineGap
                             prompt={prompt}
                             skill={skill}
                             attemptId={attemptId}
                             questionId={q.id}
                             locationLabel={loc}
-                            inputField={<span className="mx-1.5 inline-block align-middle">{inputField}</span>}
+                            inputField={<span className="mx-1 inline-block align-middle">{inputField}</span>}
                           />
                         </div>
                         {revealControl}

@@ -7,6 +7,21 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 83-BLOK: Listening & Reading Bottom-Bar Scroll Sync, Audioscript Split-Pane & VPS Rollback Verification (branch `fix/deploy-and-listening-reading-root-causes`)
+- **Bottom-Bar savolga sakrash va scroll sinxronizatsiyasi (`smart-scroll.ts`, `cbt-section-stepper.tsx`, `exam-group-block.tsx`)**:
+  - `findScrollContainer` endi `overflow-x-auto` jadval wrapperlari (CSS spetsifikatsiyasi bo‘yicha `overflow-y: auto` bo‘lib qoladigan va 2–8px vertikal overflow bilan scrollni tutib qoladigan) ustidan aniq `[data-scroll-panel]` konteynerini birinchi o‘rinda tanlaydi; `window` scroll bo‘lmaydigan desktop shell'da xavfsiz `element.scrollIntoView` fallbacki qo‘shildi.
+  - `CbtSectionStepper` `jumpToQuestion` focus-lock oynasi 900ms ga uzaytirildi (smooth scroll paytida `IntersectionObserver` faol savolni orqaga qaytarib yubormasligi uchun) va `IntersectionObserver` to‘g‘ridan-to‘g‘ri `[data-scroll-panel]` ildiziga ulandi.
+  - Reading (`isPassageSplit`) va Writing CSS Grid qatorlari `lg:grid-rows-[minmax(0,1fr)]` bilan cheklanib, bitta-guruhli Reading o‘ng paneliga ham `ref={questionsRef}` va `data-scroll-panel` qo‘shildi (`lg:pb-12` pastki bo‘shliq bilan).
+- **Listening Audioscript Split-Pane va inline input joylashuvi (`mock-runner.tsx`, `exam-group-block.tsx`, `CompletionShared.tsx`, `FormTableCompletionGroup.tsx`, `NoteSummaryCompletionGroup.tsx`)**:
+  - Ko‘p-guruhli Listening qismlari (masalan, Test 2 Part 1: Q1–4 jadval + Q5–10 eslatmalar) yagona `ExamGroupBlock` `taskContent` orqali birlashtirildi — endi `Show the audioscript` bosilganda audioscript bo‘sh yuqori header ichida emas, balki barcha savollar yonida (`lg:grid-rows-[minmax(0,1fr)]`, `34% / 66%`–`36% / 64%`, mustaqil scroll konteynerlar bilan) ochiladi va pastki qismi kesilmaydi.
+  - `formatAudioscriptBlocks` yordamida audioscript paragraf va spiker turnlari (`RECEPTIONIST:`, `CALLER:`, ...) aniq ajratilgan matn va yopishqoq sarlavha bilan ko‘rsatiladi; `scriptOpen` o‘zgarganda savollar scroll pozitsiyasi saqlanadi.
+  - Fill-in-the-blank gapped/table/note inputlari split-pane kengligiga moslashtirilib (`w-28 sm:w-36` / `w-32 sm:w-40`, badge + input `shrink-0` guruhida), qo‘pol qator uzilishi va pastki clipping bartaraf etildi.
+- **VPS Deploy tekshiruvi (`.github/workflows/deploy.yml`, `scripts/deploy-release.sh`)**:
+  - `.github/workflows/deploy.yml`, `deploy-django.yml` va `docker-compose.yml` YAML validatsiyasi, `bash -n scripts/deploy-release.sh` va `test_release_deploy.py` + `test_deploy_release_script.py` (**17 passed**) bilan pruned-image rollback skip va `assessment-worker` sync tasdiqlandi.
+- **Testlar va Tekshiruvlar**:
+  - Yangi regressiya testlari: `smart-scroll.spec.ts` (overflow-x-auto hijack + scrollIntoView fallback) va `listening-reading-scroll-and-audioscript.spec.ts` (Listening multi-group Q9 scroll + Audioscript split-pane + Reading Passage 2 Q20 scroll + `formatAudioscriptBlocks`).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test -- --maxWorkers=2` — **193/193** test fayl, **1,289/1,289** test passed (jumladan `design-system.spec.ts`, `messages-parity.spec.ts`, `no-hardcoded-ui-text.spec.ts`).
+
 ### 82-BLOK: VPS Deploy Rollback Hardening, Worker Sync & E2E Speaking AI Grading Readiness (branch `fix/deploy-and-full-e2e-readiness`)
 - **VPS Deploy Rollback & `assessment-worker` sinxronizatsiyasi (`scripts/deploy-release.sh`, `tests/test_release_deploy.py`, `tests/test_deploy_release_script.py`)**:
   - `prepare` bosqichidagi `Record live images for rollback` endi `docker tag` dan oldin `docker image inspect "$image_id" >/dev/null 2>&1` orqali rasm lokal mavjudligini tekshiradi; eski/pruned SHA bo‘lsa deployni yiqitmasdan aniq ogohlantirish chiqarib o‘sha xizmatni o‘tkazib yuboradi.
