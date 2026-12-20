@@ -120,6 +120,9 @@ def for_attempt(actor,identifier):
             value['diagnosticFeedback'] = results.format_diagnostic_feedback(active_res, input)
             if isinstance(value['diagnosticFeedback'], dict) and value['diagnosticFeedback'].get('writingReport'):
                 value['writingReport'] = value['diagnosticFeedback']['writingReport']
+            if value.get('speakingReport') and isinstance(value['diagnosticFeedback'], dict):
+                value['diagnosticFeedback']['speakingReport'] = value['speakingReport']
+                value['diagnosticFeedback']['speaking_report'] = value['speakingReport']
             tr = active_res.get('topic_relevance') or active_res.get('topicRelevance') or 'on_topic'
             otr = str(active_res.get('off_topic_reason') or active_res.get('offTopicReason') or '').strip()
             is_ot = bool(active_res.get('off_topic') or active_res.get('offTopic') or tr in ('off_topic', 'memorized_or_irrelevant'))
@@ -180,6 +183,49 @@ def for_attempt(actor,identifier):
                     speechDiagnostics=speech_diag))
         value['speechDiagnostics'] = {submission['questionId']: submission['speechDiagnostics']
             for submission in value['submissions'] if submission['speechDiagnostics']}
+        if job.skill == 'speaking' and visible_result:
+            stored_speaking_report = None
+            for source in (value.get('approvedFeedback'), value.get('finalResult')):
+                if isinstance(source, dict) and isinstance(source.get('speakingReport'), dict):
+                    stored_speaking_report = source['speakingReport']
+                    break
+            if stored_speaking_report is None:
+                active_speaking_result = (
+                    value.get('approvedFeedback')
+                    or value.get('finalResult')
+                    or ((value.get('evaluation') or {}).get('result') if isinstance(value.get('evaluation'), dict) else None)
+                )
+                if isinstance(active_speaking_result, dict):
+                    speaking_transcripts = []
+                    for submission in value['submissions']:
+                        transcript = submission.get('transcript') if isinstance(submission.get('transcript'), dict) else None
+                        text = transcript.get('text') if transcript else None
+                        speaking_transcripts.append({
+                            'partId': submission.get('partId'),
+                            'part': _speaking_part_display(input.get('program'), submission.get('partId'), submission.get('partNumber')),
+                            'questionId': submission.get('questionId'),
+                            'prompt': submission.get('prompt') or '',
+                            'partNumber': submission.get('partNumber'),
+                            'transcript': text or '',
+                            'text': text or '',
+                            'durationMs': submission.get('audioDurationMs'),
+                            'wordCount': len((text or '').split()),
+                            'wpm': None,
+                            'provider': transcript.get('provider') if transcript else None,
+                            'model': transcript.get('model') if transcript else None,
+                        })
+                    try:
+                        from . import speaking_grading
+
+                        stored_speaking_report = speaking_grading.build_speaking_report_from_result(
+                            active_speaking_result,
+                            input,
+                            transcripts=speaking_transcripts,
+                        )
+                    except Exception:
+                        stored_speaking_report = None
+            if stored_speaking_report:
+                value['speakingReport'] = stored_speaking_report
         values.append(value)
     CRIT_MAP = {
         'ta': 'task_achievement',
@@ -383,6 +429,17 @@ def validate_draft_parts(snapshot, parts):
                         results.number(value, limits[part['id']], half=True)
                     if 'rawScore' in part:
                         results.number(part['rawScore'], limits[part['id']], half=True)
+                elif snapshot.get('skill') == 'speaking' and 'criteria' in part:
+                    from . import speaking_rubric
+
+                    allowed = set(speaking_rubric.MULTILEVEL_SPEAKING_CRITERIA)
+                    criteria = part.get('criteria') or {}
+                    if not isinstance(criteria, dict) or not set(criteria) <= allowed:
+                        results.invalid()
+                    for value in criteria.values():
+                        results.number(value, limits[part['id']], half=True)
+                    if 'rawScore' in part:
+                        results.number(part['rawScore'], limits[part['id']], half=True)
                 else:
                     if 'criteria' in part:
                         results.invalid()
@@ -393,7 +450,7 @@ def validate_draft_parts(snapshot, parts):
                 if not set(criteria) <= set(results.keys(snapshot)):
                     results.invalid()
                 if 'rawScore' in part:
-                    if snapshot.get('skill') != 'writing':
+                    if snapshot.get('skill') not in ('writing', 'speaking'):
                         results.invalid()
                     results.number(part['rawScore'], 9, half=True)
                 for value in criteria.values():
@@ -786,6 +843,84 @@ def _existing_writing_tasks(job, *, is_multilevel):
     return tasks
 
 
+def _speaking_part_display(program, part_id, part_number=None):
+    from . import speaking_rubric
+
+    if str(program or '').upper() == 'MULTILEVEL':
+        return speaking_rubric.MULTILEVEL_SPEAKING_PART_LABELS.get(str(part_id), f'Part {part_id}')
+    if isinstance(part_number, int) and part_number > 0:
+        return f'Part {part_number}'
+    return 'Speaking'
+
+
+def _speaking_input_parts(part_id, max_score=9, skill='speaking'):
+    return [dict(id=part_id, max=max_score, task='Speaking', context='', responses=[])]
+
+
+def _extract_speaking_override_payload(data):
+    report = data.get('speaking_report') if isinstance(data.get('speaking_report'), dict) else data.get('speakingReport')
+    if not isinstance(report, dict):
+        report = {}
+    parts = []
+    for source in (data, report):
+        for key in ('speaking_parts', 'speakingParts', 'speaking_tasks', 'speakingTasks'):
+            value = source.get(key)
+            if isinstance(value, list) and value:
+                parts = value
+                break
+        if parts:
+            break
+    if not parts:
+        for key in ('parts', 'tasks'):
+            value = report.get(key)
+            if isinstance(value, list) and value:
+                parts = value
+                break
+    feedback = data.get('speaking_feedback')
+    if feedback is None:
+        feedback = data.get('speakingFeedback')
+    if not isinstance(feedback, dict):
+        feedback = report
+    return report, parts, feedback
+
+
+def _update_speaking_answers(attempt_id, actor, job, validated_result, report, now):
+    snapshot = getattr(job, 'input_snapshot', None)
+    if not isinstance(snapshot, dict):
+        return
+    response_map = {}
+    for part in snapshot.get('parts') or []:
+        if isinstance(part, dict) and part.get('id'):
+            response_map[part['id']] = [
+                r.get('questionId') for r in part.get('responses') or []
+                if isinstance(r, dict) and r.get('questionId')
+            ]
+    parts_by_id = {str(part.get('id')): part for part in (validated_result or {}).get('parts') or [] if isinstance(part, dict)}
+    tasks_by_id = {
+        str(task.get('partId') or task.get('id')): task
+        for task in (report or {}).get('parts') or [] if isinstance(task, dict)
+    }
+    for part_id, qids in response_map.items():
+        if not qids:
+            continue
+        part = parts_by_id.get(str(part_id))
+        task = tasks_by_id.get(str(part_id), {})
+        score = task.get('taskScore', task.get('band', task.get('score')))
+        if score is None and part is not None:
+            score = part.get('rawScore')
+        values = dict(
+            score=score,
+            is_graded=True,
+            graded_by_id=actor.id,
+            rubric_scores=(part or {}).get('criteria') or task.get('criteriaScores') or {},
+            updated_at=now,
+        )
+        feedback_text = task.get('summary')
+        if feedback_text:
+            values['feedback'] = feedback_text
+        MockAnswer.objects.filter(attempt_id=attempt_id, question_id__in=qids).update(**values)
+
+
 def _build_writing_report(tasks, *, is_multilevel, partial=False):
     from .writing_grading import build_writing_report
 
@@ -857,7 +992,13 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
     w_score_val = validated_score(writing_score)
     s_score_val = validated_score(speaking_score)
 
-    if final_score_val is None and w_score_val is None and s_score_val is None and not _extract_writing_task_overrides(data):
+    if (
+        final_score_val is None
+        and w_score_val is None
+        and s_score_val is None
+        and not _extract_writing_task_overrides(data)
+        and not _extract_speaking_override_payload(data)[1]
+    ):
         fail('SCORE_REQUIRED', 'Baho kiritilishi shart', 400)
 
     now = timezone.now()
@@ -924,6 +1065,80 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
                 writing_report['strengths'] = _list_of_strings(writing_feedback_payload['strengths'])
             if isinstance(writing_feedback_payload.get('improvements'), list):
                 writing_report['improvements'] = _list_of_strings(writing_feedback_payload['improvements'])
+
+    raw_speaking_report, speaking_parts_override, speaking_feedback_payload = _extract_speaking_override_payload(data)
+    speaking_job = next((job for job in jobs if job.skill == 'speaking'), None)
+    speaking_report = None
+    speaking_tasks = []
+    speaking_result = None
+    if speaking_parts_override or (isinstance(speaking_feedback_payload, dict) and speaking_feedback_payload):
+        from . import speaking_grading
+
+        speaking_program = 'MULTILEVEL' if is_multilevel else 'IELTS'
+        speaking_snapshot = getattr(speaking_job, 'input_snapshot', None) if speaking_job is not None else None
+        if not isinstance(speaking_snapshot, dict):
+            speaking_snapshot = {
+                'program': 'MULTILEVEL' if is_multilevel else 'IELTS_ACADEMIC',
+                'skill': 'speaking',
+                'pronunciationEvidence': 'ACOUSTIC',
+                'parts': [
+                    _speaking_input_parts(
+                        str((part or {}).get('id') or (part or {}).get('partId') or 'speaking'),
+                        max_score=(part or {}).get('max', 9),
+                    )[0]
+                    for part in (speaking_parts_override or [{'id': 'speaking', 'max': 9}])
+                    if isinstance(part, dict)
+                ],
+            }
+        base_speaking_report = None
+        if speaking_job is not None:
+            for source in (getattr(speaking_job, 'approved_feedback', None), getattr(speaking_job, 'final_result', None)):
+                if isinstance(source, dict) and isinstance(source.get('speakingReport'), dict):
+                    base_speaking_report = source['speakingReport']
+                    break
+            if base_speaking_report is None:
+                base_speaking_result = getattr(speaking_job, 'approved_feedback', None) or getattr(speaking_job, 'final_result', None)
+                if isinstance(base_speaking_result, dict) and isinstance(speaking_snapshot, dict):
+                    try:
+                        base_speaking_report = speaking_grading.build_speaking_report_from_result(
+                            base_speaking_result, speaking_snapshot
+                        )
+                    except Exception:
+                        base_speaking_report = None
+        if base_speaking_report is None and isinstance(raw_speaking_report, dict) and raw_speaking_report.get('parts') and not speaking_parts_override:
+            base_speaking_report = raw_speaking_report
+        partial_speaking = bool(
+            getattr(attempt, 'flow_mode', None) == 'partial_practice'
+            or (
+                isinstance(speaking_snapshot, dict)
+                and speaking_snapshot.get('practiceMode') == 'PARTIAL'
+            )
+        )
+        try:
+            speaking_report, speaking_tasks, computed_speaking_score = speaking_grading.normalize_speaking_override_report(
+                speaking_parts_override or None,
+                program=speaking_program,
+                input_snapshot=speaking_snapshot,
+                base_report=base_speaking_report,
+                feedback_payload=speaking_feedback_payload,
+                partial=partial_speaking,
+            )
+            speaking_result, stored_speaking_snapshot = speaking_grading.validated_result_for_override(
+                speaking_report,
+                program=speaking_program,
+                input_snapshot=speaking_snapshot,
+            )
+            if speaking_job is not None and isinstance(getattr(speaking_job, 'input_snapshot', None), dict):
+                try:
+                    speaking_job.input_snapshot = stored_speaking_snapshot
+                except Exception:
+                    pass
+            if computed_speaking_score is not None:
+                s_score_val = validated_score(computed_speaking_score)
+        except ValueError as error:
+            fail('VALIDATION_ERROR', str(error), 400)
+        except results.ProviderError:
+            fail('VALIDATION_ERROR', 'Speaking criteria or scores are invalid', 400)
 
     for job in jobs:
         score_to_apply = None
@@ -994,6 +1209,28 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
                     if writing_report is not None:
                         writing_report['summary'] = writing_feedback_payload['summary'].strip()
                         approved['writingReport'] = writing_report
+            if job.skill == 'speaking' and speaking_report is not None:
+                approved['speakingReport'] = speaking_report
+                approved['speaking_report'] = speaking_report
+                approved['speakingTasks'] = speaking_tasks
+                approved['speakingParts'] = speaking_tasks
+                if speaking_result is not None:
+                    approved['parts'] = copy.deepcopy(speaking_result.get('parts') or approved.get('parts') or [])
+                    approved['grammarCorrections'] = [
+                        {
+                            'original': item.get('original', ''),
+                            'corrected': item.get('corrected', ''),
+                            'explanation': item.get('reason') or item.get('explanation', ''),
+                            'reason': item.get('reason') or item.get('explanation', ''),
+                        }
+                        for item in speaking_report.get('corrections') or []
+                        if isinstance(item, dict) and item.get('original') and item.get('corrected')
+                    ]
+                    approved['overallStrengths'] = _list_of_strings(speaking_report.get('strengths'))
+                    approved['priorityImprovements'] = _list_of_strings(speaking_report.get('improvements'))
+                    approved['recommendedPractice'] = _list_of_strings(speaking_report.get('improvements'))[:3]
+                    approved['pronunciationEvidence'] = 'ACOUSTIC'
+                    approved['summary'] = str(speaking_report.get('summary') or '').strip()
             AssessmentJob.objects.filter(id=job.id).update(
                 teacher_score=score_to_apply,
                 final_score=score_to_apply,
@@ -1018,6 +1255,8 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
         _update_writing_answers(attempt_id, actor, writing_job, writing_tasks, teacher_comment, now)
     elif writing_tasks:
         _update_writing_answers(attempt_id, actor, SimpleNamespace(input_snapshot=None), writing_tasks, teacher_comment, now)
+    if speaking_job is not None and speaking_report is not None:
+        _update_speaking_answers(attempt_id, actor, speaking_job, speaking_result, speaking_report, now)
 
     from .mock_scoring import multilevel_level, round_half
 
@@ -1052,8 +1291,17 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
         else:
             std_scores['writing'] = w_score_val
     if s_score_val is not None:
-        if is_multilevel and isinstance(std_scores.get('speaking'), dict):
-            std_scores['speaking'] = {**std_scores['speaking'], 'estimatedStandardScore': s_score_val, 'level': multilevel_level(s_score_val)}
+        if is_multilevel:
+            level = multilevel_level(s_score_val)
+            std_scores['speaking'] = {
+                **(std_scores['speaking'] if isinstance(std_scores.get('speaking'), dict) else {}),
+                'estimatedStandardScore': s_score_val,
+                'level': level,
+                'cefrLevel': level if level != 'BELOW_B1' else 'A2',
+            }
+            if speaking_report:
+                speaking_report['level'] = level
+                speaking_report['cefrLevel'] = level if level != 'BELOW_B1' else 'A2'
         else:
             std_scores['speaking'] = s_score_val
 
@@ -1121,5 +1369,14 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
             writing_tasks=writing_tasks,
             writingReport=writing_report,
             writing_report=writing_report,
+        )
+    if speaking_report is not None:
+        response.update(
+            speakingTasks=speaking_tasks,
+            speaking_tasks=speaking_tasks,
+            speakingParts=speaking_tasks,
+            speaking_parts=speaking_tasks,
+            speakingReport=speaking_report,
+            speaking_report=speaking_report,
         )
     return response

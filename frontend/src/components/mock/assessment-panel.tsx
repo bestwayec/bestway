@@ -9,13 +9,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Textarea } from "@/components/ui/input";
-import { useAiGradeWriting, useAttemptAssessments, useReviewAssessment, useTeacherGradeAttempt } from "@/hooks/use-assessment";
+import { useAiGradeSpeaking, useAiGradeWriting, useAttemptAssessments, useReviewAssessment, useTeacherGradeAttempt } from "@/hooks/use-assessment";
 import { ImageZoomModal } from "./writing-image-ocr";
 import { ApiError } from "@/lib/api-client";
 import { assessmentAudioPath, assessmentStatusKey, canAcceptAssessment, criterionKeys, hasActiveAssessments, isMultilevelWriting, MULTILEVEL_WRITING_KEYS, overrideParts, splitFeedbackLines } from "@/lib/assessment-model";
 import { ieltsTaskBand, liveWritingSummary, multilevelTaskScore } from "@/lib/writing-grading";
-import type { AssessmentJobView, AssessmentPartFeedback, AssessmentResult, AssessmentReviewAction, AssessmentReviewInput, AttemptAssessments, WritingReport } from "@/lib/assessment-types";
+import { ieltsSpeakingBand, liveSpeakingSummary, MULTILEVEL_SPEAKING_CRITERIA, multilevelSpeakingPartScore } from "@/lib/speaking-grading";
+import type { AssessmentJobView, AssessmentPartFeedback, AssessmentResult, AssessmentReviewAction, AssessmentReviewInput, AttemptAssessments, SpeakingReport, WritingReport } from "@/lib/assessment-types";
 import { deriveWritingReportFromAssessment, WritingFeedbackReport } from "./writing-feedback-report";
+import { deriveSpeakingReportFromAssessment, SpeakingFeedbackReport } from "./speaking-feedback-report";
 
 type Translate = ReturnType<typeof useTranslations>;
 const TEXT_FEEDBACK = ["taskCoverage", "grammar", "vocabulary", "fluencyCohesion", "ideaDevelopment", "register", "spellingPunctuation", "position", "argumentBalance"] as const;
@@ -39,6 +41,27 @@ function AiWritingGradeButton({ attemptId, hasEvaluation }: { attemptId: string;
     >
       <Sparkles className="size-3.5" aria-hidden />
       {mutation.isPending ? t("liveWriting.aiGrading") : t(hasEvaluation ? "liveWriting.aiRegrade" : "liveWriting.aiGrade")}
+    </Button>
+  );
+}
+
+function AiSpeakingGradeButton({ attemptId, hasEvaluation }: { attemptId: string; hasEvaluation: boolean }) {
+  const t = useTranslations("assessment");
+  const mutation = useAiGradeSpeaking(attemptId);
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      loading={mutation.isPending}
+      onClick={() => mutation.mutate({}, {
+        onSuccess: () => toast.success(t("liveSpeaking.aiGradeSuccess")),
+        onError: () => toast.error(t("liveSpeaking.aiGradeFailed")),
+      })}
+      data-testid="ai-speaking-grade-button"
+    >
+      <Sparkles className="size-3.5" aria-hidden />
+      {mutation.isPending ? t("liveSpeaking.aiGrading") : t(hasEvaluation ? "liveSpeaking.aiRegrade" : "liveSpeaking.aiGrade")}
     </Button>
   );
 }
@@ -286,6 +309,14 @@ export function AssessmentCard({ job, attemptId, isStaff }: { job: AssessmentJob
   const writingReport: WritingReport | null = job.skill === "writing" && result
     ? (job.writingReport ?? result.writingReport ?? deriveWritingReportFromAssessment(job, result))
     : null;
+  const speakingReport: SpeakingReport | null = job.skill === "speaking"
+    ? (job.speakingReport ?? result?.speakingReport ?? (result ? deriveSpeakingReportFromAssessment(job, result) : null))
+    : null;
+  const speakingTranscriptEntries = React.useMemo(() => {
+    if (!speakingReport) return [];
+    if (speakingReport.transcripts?.length) return speakingReport.transcripts;
+    return (speakingReport.parts ?? speakingReport.tasks ?? []).flatMap((part) => part.transcripts ?? []);
+  }, [speakingReport]);
   const partial = job.practiceMode === "PARTIAL";
   const title = partial ? t("partialPractice", { skill: job.skill === "writing" ? "Writing" : "Speaking" }) : job.program === "MULTILEVEL" ? t(`multilevel.${job.skill}`) : t(`ielts.${job.skill}`);
   const reviewed = job.finalScoreSource === "TEACHER";
@@ -311,6 +342,9 @@ export function AssessmentCard({ job, attemptId, isStaff }: { job: AssessmentJob
           <div className="flex flex-wrap items-center gap-1.5">
             {isStaff && job.skill === "writing" && (
               <AiWritingGradeButton attemptId={attemptId} hasEvaluation={Boolean(job.evaluation || job.aiScore != null)} />
+            )}
+            {isStaff && job.skill === "speaking" && (
+              <AiSpeakingGradeButton attemptId={attemptId} hasEvaluation={Boolean(job.evaluation || job.aiScore != null)} />
             )}
             {isTopicFlagged && topicRelevance && (
               <Badge variant={topicVariant}>{t(`topicRelevance.${topicRelevance}`)}</Badge>
@@ -355,6 +389,11 @@ export function AssessmentCard({ job, attemptId, isStaff }: { job: AssessmentJob
       {writingReport && (
         <div className="border-b border-border p-5">
           <WritingFeedbackReport report={writingReport} />
+        </div>
+      )}
+      {speakingReport && (
+        <div className="border-b border-border p-5">
+          <SpeakingFeedbackReport report={speakingReport} />
         </div>
       )}
       <div className="space-y-5 p-5">
@@ -429,9 +468,17 @@ export function AssessmentCard({ job, attemptId, isStaff }: { job: AssessmentJob
                 src={assessmentAudioPath(job.id, submission.questionId)}><track kind="captions" /></audio>}
               {isStaff && submission.audioDurationMs != null && <p className="text-xs text-fg-muted">{t("audioDuration", { seconds: Math.round(submission.audioDurationMs / 1000) })}</p>}
               {!submission.originalResponse && !submission.audioUrl && (!submission.imageUrls || submission.imageUrls.length === 0) && <p className="text-sm text-fg-muted">{scoringUnavailable ? t("scoringUnavailable") : t("noResponse")}</p>}
-              {isStaff && job.skill === "speaking" && <div className="rounded-field bg-bg-subtle p-3">
+              {isStaff && job.skill === "speaking" && (() => {
+                const reportTranscript = speakingTranscriptEntries.find((entry) =>
+                  entry.questionId === submission.questionId
+                  || (!entry.questionId && entry.partId === submission.partId),
+                );
+                const transcriptText = submission.transcript?.text
+                  || (reportTranscript?.transcript || reportTranscript?.text || "");
+                return <div className="rounded-field bg-bg-subtle p-3">
                 <h5 className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">{t("transcript")}</h5>
-                <p className="mt-1 whitespace-pre-wrap text-sm text-fg-muted">{submission.transcript?.text || (scoringUnavailable ? t("scoringUnavailable") : t("transcriptPending"))}</p>
+                <p className="mt-1 whitespace-pre-wrap text-sm text-fg-muted">{transcriptText || (scoringUnavailable ? t("scoringUnavailable") : t("transcriptPending"))}</p>
+                {reportTranscript?.provider && !submission.transcript && <p className="mt-1 text-xs text-fg-subtle">{reportTranscript.provider} · {reportTranscript.model}</p>}
                 {submission.transcriptStatus && <p className="mt-1 text-xs text-fg-subtle">{t(`transcriptionStates.${submission.transcriptStatus}`)}</p>}
                 {submission.transcript && <p className="mt-1 text-xs text-fg-subtle">
                   {submission.transcript.provider} · {submission.transcript.model}
@@ -471,7 +518,8 @@ export function AssessmentCard({ job, attemptId, isStaff }: { job: AssessmentJob
                     )}
                   </div>
                 )}
-              </div>}
+              </div>;
+              })()}
             </div>)}
             {partResult && <div className="space-y-3 rounded-control bg-bg-subtle p-4">
               <h5 className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">{t("feedback")}</h5>
@@ -646,6 +694,9 @@ const WRITING_CRITERIA_ALIASES: Record<string, string[]> = {
   organization: ["organization", "cohesion", "ideaDevelopment"],
   vocabulary: ["vocabulary", "lexicalResource", "lr"],
   grammar: ["grammar", "grammaticalRange", "gra"],
+  taskCoverage: ["taskCoverage", "content"],
+  cohesion: ["cohesion", "coherence", "organization"],
+  ideaDevelopment: ["ideaDevelopment", "development"],
   ta: ["ta", "taskAchievement", "taskResponse"],
   cc: ["cc", "coherenceCohesion"],
   lr: ["lr", "lexicalResource"],
@@ -655,19 +706,35 @@ const WRITING_CRITERIA_ALIASES: Record<string, string[]> = {
   pronunciation: ["pronunciation"],
 };
 
-function criterionInitial(criteria: Record<string, number | null | undefined> | undefined, key: string): string {
+function criterionInitial(
+  criteria: Record<string, number | null | { score?: number | null } | undefined> | undefined,
+  key: string,
+): string {
   if (!criteria) return "";
   for (const alias of WRITING_CRITERIA_ALIASES[key] ?? [key]) {
     const value = criteria[alias];
-    if (value != null) return String(value);
+    if (value != null) {
+      if (typeof value === "object") {
+        if (value.score != null) return String(value.score);
+      } else {
+        return String(value);
+      }
+    }
   }
   return "";
+}
+
+function speakingReportPart(job: AssessmentJobView, partId: string) {
+  const report = job.speakingReport ?? job.approvedFeedback?.speakingReport ?? job.finalResult?.speakingReport ?? null;
+  if (!report) return null;
+  return (report.parts ?? report.tasks ?? []).find((part) => part.partId === partId) ?? null;
 }
 
 function initialOverrideValues(job: AssessmentJobView): Record<string, Record<string, string>> {
   return Object.fromEntries(job.parts.map((part) => {
     const result = (job.finalResult ?? job.approvedFeedback ?? job.evaluation?.result)?.parts.find((item) => item.id === part.id);
     const draft = job.teacherDraft?.parts.find((item) => item.id === part.id);
+    const reportPart = job.skill === "speaking" ? speakingReportPart(job, part.id) : null;
     if (isMultilevelWriting(job)) {
       const criteriaSource = draft?.criteria ?? result?.criteria;
       const values: Record<string, string> = Object.fromEntries(
@@ -683,16 +750,40 @@ function initialOverrideValues(job: AssessmentJobView): Record<string, Record<st
       }
       return [part.id, values];
     }
+    if (job.skill === "speaking" && job.program === "MULTILEVEL") {
+      const criteriaSource = [draft?.criteria, result?.criteria, reportPart?.criteria]
+        .find((source) => source && Object.keys(source).length > 0) as Record<string, number | null | { score?: number | null } | undefined> | undefined;
+      const values: Record<string, string> = Object.fromEntries(
+        MULTILEVEL_SPEAKING_CRITERIA.map((key) => [key, criterionInitial(criteriaSource, key)]),
+      );
+      const feedback = result?.feedback;
+      const computed = MULTILEVEL_SPEAKING_CRITERIA.every((key) => values[key] !== "")
+        ? multilevelSpeakingPartScore(values, part.max, {
+            partId: part.id,
+            forCovered: feedback?.forCovered,
+            againstCovered: feedback?.againstCovered,
+          })
+        : null;
+      const raw = draft?.rawScore ?? computed ?? result?.rawScore ?? reportPart?.taskScore ?? reportPart?.rawScore;
+      values.rawScore = raw == null ? "" : String(raw);
+      return [part.id, values];
+    }
     if (job.program === "MULTILEVEL") {
       return [part.id, { rawScore: draft?.rawScore?.toString() ?? (result?.rawScore == null ? "" : String(result.rawScore)) }];
     }
+    const speakingCriteriaSource = [draft?.criteria, result?.criteria, reportPart?.criteria]
+      .find((source) => source && Object.keys(source).length > 0) as Record<string, number | null | { score?: number | null } | undefined> | undefined;
     const values: Record<string, string> = Object.fromEntries(
-      criterionKeys(job).map((key) => [key, criterionInitial(draft?.criteria ?? result?.criteria, key)]),
+      criterionKeys(job).map((key) => [key, criterionInitial(speakingCriteriaSource, key)]),
     );
     if (job.skill === "writing") {
       const raw = draft?.rawScore ?? result?.rawScore;
       const computed = ieltsTaskBand(values);
       values.rawScore = raw != null ? String(raw) : computed == null ? "" : String(computed);
+    } else if (job.skill === "speaking") {
+      const raw = draft?.rawScore ?? result?.rawScore;
+      const computed = ieltsSpeakingBand(values);
+      values.rawScore = computed != null ? String(computed) : raw != null ? String(raw) : reportPart?.taskScore != null ? String(reportPart.taskScore) : "";
     }
     return [part.id, values];
   }));
@@ -746,7 +837,9 @@ function CorrectionsEditor({
 export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobView; attemptId: string }) {
   const t = useTranslations("assessment");
   const mutation = useReviewAssessment(attemptId, job.id);
-  const [action, setAction] = React.useState<AssessmentReviewAction>(canAcceptAssessment(job) && !job.teacherDraft ? "ACCEPT" : "OVERRIDE");
+  const [action, setAction] = React.useState<AssessmentReviewAction>(
+    job.skill === "speaking" ? "OVERRIDE" : canAcceptAssessment(job) && !job.teacherDraft ? "ACCEPT" : "OVERRIDE",
+  );
   const [reason, setReason] = React.useState<string | null>(null);
   const [comment, setComment] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -763,6 +856,7 @@ export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobVie
   const reasonText = reason ?? job.teacherDraft?.reason ?? "";
   const commentText = comment ?? job.teacherDraft?.comment ?? job.teacherComment ?? "";
   const multilevelWriting = isMultilevelWriting(job);
+  const multilevelSpeaking = job.skill === "speaking" && job.program === "MULTILEVEL";
   const draftParts = job.parts.map((part) => {
     const values = scores[part.id] ?? {};
     if (multilevelWriting) {
@@ -777,6 +871,28 @@ export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobVie
   });
   const liveSummary = job.skill === "writing"
     ? liveWritingSummary(job.program === "MULTILEVEL" ? "MULTILEVEL" : "IELTS", draftParts, {
+        partial: job.practiceMode === "PARTIAL",
+      })
+    : null;
+  const speakingDraftParts = job.skill === "speaking"
+    ? job.parts.map((part) => {
+        const values = scores[part.id] ?? {};
+        const feedbackPart = feedback?.parts.find((item) => item.id === part.id)?.feedback;
+        const criteria = multilevelSpeaking
+          ? Object.fromEntries(MULTILEVEL_SPEAKING_CRITERIA.map((key) => [key, values[key] ?? ""]))
+          : Object.fromEntries(criterionKeys(job).map((key) => [key, values[key] ?? ""]));
+        return {
+          id: part.id,
+          max: part.max,
+          criteria,
+          rawScore: values.rawScore,
+          forCovered: feedbackPart?.forCovered,
+          againstCovered: feedbackPart?.againstCovered,
+        };
+      })
+    : [];
+  const liveSpeaking = job.skill === "speaking"
+    ? liveSpeakingSummary(job.program === "MULTILEVEL" ? "MULTILEVEL" : "IELTS", speakingDraftParts, {
         partial: job.practiceMode === "PARTIAL",
       })
     : null;
@@ -811,6 +927,22 @@ export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobVie
       } else {
         const criteria = Object.fromEntries(criterionKeys(job).map((criterion) => [criterion, next[partId]?.[criterion] ?? ""]));
         const derived = ieltsTaskBand(criteria);
+        next[partId] = { ...next[partId], rawScore: derived == null ? "" : String(derived) };
+      }
+    } else if (job.skill === "speaking" && key !== "rawScore") {
+      const part = job.parts.find((item) => item.id === partId);
+      if (multilevelSpeaking) {
+        const criteria = Object.fromEntries(MULTILEVEL_SPEAKING_CRITERIA.map((criterion) => [criterion, next[partId]?.[criterion] ?? ""]));
+        const feedbackPart = feedback?.parts.find((item) => item.id === partId)?.feedback;
+        const derived = multilevelSpeakingPartScore(criteria, part?.max ?? 5, {
+          partId,
+          forCovered: feedbackPart?.forCovered,
+          againstCovered: feedbackPart?.againstCovered,
+        });
+        next[partId] = { ...next[partId], rawScore: derived == null ? "" : String(derived) };
+      } else {
+        const criteria = Object.fromEntries(criterionKeys(job).map((criterion) => [criterion, next[partId]?.[criterion] ?? ""]));
+        const derived = ieltsSpeakingBand(criteria);
         next[partId] = { ...next[partId], rawScore: derived == null ? "" : String(derived) };
       }
     }
@@ -923,8 +1055,53 @@ export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobVie
         {job.practiceMode === "PARTIAL" && <p className="text-xs text-fg-muted">{t("liveWriting.partialNote")}</p>}
       </div>
     )}
+    {job.skill === "speaking" && liveSpeaking && (
+      <div className="space-y-2.5 rounded-control border border-border bg-surface p-3" data-testid="live-speaking-summary">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h5 className="text-sm font-semibold text-fg">{t("liveSpeaking.title")}</h5>
+          <span className="text-xs text-fg-muted">{t(job.program === "MULTILEVEL" ? "liveSpeaking.rubricMultilevel" : "liveSpeaking.rubricIelts")}</span>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          {liveSpeaking.parts.map((part) => {
+            const jobPart = job.parts.find((item) => item.id === part.id);
+            return (
+              <div key={part.id} className="rounded-field border border-border bg-bg-subtle px-3 py-2 text-xs">
+                <span className="block font-medium text-fg-muted">{jobPart?.task ?? part.id}</span>
+                <span className="mt-0.5 block font-mono font-semibold text-fg">
+                  {job.program === "MULTILEVEL"
+                    ? `${t("liveSpeaking.partScore")}: ${part.taskScore == null ? "—" : part.taskScore.toFixed(1)} / ${part.maxScore}`
+                    : `${t("liveSpeaking.partBand")}: ${part.taskScore == null ? "—" : part.taskScore.toFixed(1)}`}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-field border border-brand/30 bg-brand-subtle px-3 py-2 text-sm" data-testid="live-speaking-overall">
+          {job.program === "MULTILEVEL" ? (
+            <>
+              <span className="text-fg">
+                {t("liveSpeaking.overallScore")}: <strong className="font-mono text-brand">{liveSpeaking.overallScore == null ? "—" : `${liveSpeaking.overallScore} / 75`}</strong>
+              </span>
+              {liveSpeaking.rawTotal != null && liveSpeaking.rawMax != null && (
+                <span className="text-xs text-fg-muted">{t("liveSpeaking.rawTotal", { raw: liveSpeaking.rawTotal, max: liveSpeaking.rawMax })}</span>
+              )}
+              {liveSpeaking.cefrLevel && <Badge variant="info">{t("liveSpeaking.cefr")}: {liveSpeaking.cefrLevel}</Badge>}
+            </>
+          ) : (
+            <span className="text-fg">
+              {t("liveSpeaking.overallBand")}: <strong className="font-mono text-brand">{liveSpeaking.overallBand == null ? "—" : liveSpeaking.overallBand.toFixed(1)}</strong>
+            </span>
+          )}
+        </div>
+        {(liveSpeaking.overallBand == null && liveSpeaking.overallScore == null) && (
+          <p className="text-xs text-fg-muted">{t("liveSpeaking.incomplete")}</p>
+        )}
+        {job.practiceMode === "PARTIAL" && <p className="text-xs text-fg-muted">{t("liveSpeaking.partialNote")}</p>}
+        <p className="text-xs text-fg-subtle">{t("liveSpeaking.overallMockHint")}</p>
+      </div>
+    )}
     {editingScores && <div className="space-y-3">
-      {job.skill === "speaking" && job.program !== "MULTILEVEL" && <p className="text-sm text-warning">{t("teacherPronunciation")}</p>}
+      {job.skill === "speaking" && job.program !== "MULTILEVEL" && (feedback?.pronunciationEvidence !== "ACOUSTIC" || feedback?.parts?.every((part) => part.criteria?.pronunciation == null)) && <p className="text-sm text-warning">{t("teacherPronunciation")}</p>}
       {job.parts.map((part) => <fieldset key={part.id} className="grid gap-2 rounded-control border border-border bg-surface p-3 sm:grid-cols-2 xl:grid-cols-4"><legend className="px-1 text-sm font-semibold">{part.task}</legend>
         {multilevelWriting ? (
           <>
@@ -956,6 +1133,36 @@ export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobVie
                 onChange={(event) => updateScore(part.id, "rawScore", event.target.value)} />
             </label>
           </>
+        ) : multilevelSpeaking ? (
+          <>
+            {MULTILEVEL_SPEAKING_CRITERIA.map((key) => (
+              <label key={key} className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
+                <span>{t(`criteria.${key}`)} (0–{part.max})</span>
+                <Input type="number" min={0} max={part.max} step={0.5} required={action === "OVERRIDE"} value={scores[part.id]?.[key] ?? ""} className="w-24"
+                  onChange={(event) => updateScore(part.id, key, event.target.value)} />
+              </label>
+            ))}
+            <label className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
+              <span>{t("liveSpeaking.partScore")} (0–{part.max})</span>
+              <Input type="number" min={0} max={part.max} step={0.5} required={action === "OVERRIDE"} value={scores[part.id]?.rawScore ?? ""} className="w-24"
+                onChange={(event) => updateScore(part.id, "rawScore", event.target.value)} />
+            </label>
+          </>
+        ) : job.skill === "speaking" ? (
+          <>
+            {criterionKeys(job).map((key) => (
+              <label key={key} className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
+                <span>{t(`criteria.${key}`)} (0–9)</span>
+                <Input type="number" min={0} max={9} step={0.5} required={action === "OVERRIDE"} value={scores[part.id]?.[key] ?? ""} className="w-24"
+                  onChange={(event) => updateScore(part.id, key, event.target.value)} />
+              </label>
+            ))}
+            <label className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
+              <span>{t("liveSpeaking.overallBand")} (0–9)</span>
+              <Input type="number" min={0} max={9} step={0.5} required={action === "OVERRIDE"} value={scores[part.id]?.rawScore ?? ""} className="w-24"
+                onChange={(event) => updateScore(part.id, "rawScore", event.target.value)} />
+            </label>
+          </>
         ) : (
           (job.program === "MULTILEVEL" ? ["rawScore"] : criterionKeys(job)).map((key) => <label key={key} className="flex items-center justify-between gap-3 text-sm sm:flex-col sm:items-start sm:gap-1">
             <span>{key === "rawScore" ? t("rawPart") : t(`criteria.${key}`)} (0–{job.program === "MULTILEVEL" ? part.max : 9})</span>
@@ -980,17 +1187,29 @@ export function AssessmentReviewForm({ job, attemptId }: { job: AssessmentJobVie
             return (
               <div key={part.id} className="space-y-2 rounded-field border border-border bg-bg-subtle p-3">
                 <span className="text-xs font-semibold text-fg">{jobPart?.task ?? part.id}</span>
-                {job.skill === "writing" && Object.keys(part.evidence ?? {}).map((key) => (
+                {(job.skill === "writing" || job.skill === "speaking") && Object.keys(part.evidence ?? {}).map((key) => (
                   <label key={key} className="block space-y-1 text-xs">
                     <span>{t.has(`criteria.${key}`) ? t(`criteria.${key}`) : key}</span>
                     <Textarea value={part.evidence?.[key] ?? ""} maxLength={8000} onChange={(event) => updatePartEvidence(part.id, key, event.target.value)} />
                   </label>
                 ))}
-                {job.skill === "writing" && (
+                {(job.skill === "writing" || job.skill === "speaking") && (
                   <label className="block space-y-1 text-xs">
-                    <span>{t("writingReport.summary")}</span>
+                    <span>{t(job.skill === "speaking" ? "liveSpeaking.summary" : "writingReport.summary")}</span>
                     <Textarea value={part.feedback.taskCoverage ?? ""} maxLength={8000} onChange={(event) => updatePartFeedback(part.id, "taskCoverage", event.target.value)} />
                   </label>
+                )}
+                {job.skill === "speaking" && (
+                  <>
+                    <label className="block space-y-1 text-xs">
+                      <span>{t("liveSpeaking.strengths")}</span>
+                      <Textarea value={(part.feedback.strengths ?? []).join("\n")} maxLength={12000} onChange={(event) => updatePartFeedback(part.id, "strengths", splitFeedbackLines(event.target.value))} />
+                    </label>
+                    <label className="block space-y-1 text-xs">
+                      <span>{t("liveSpeaking.improvements")}</span>
+                      <Textarea value={(part.feedback.issues ?? []).join("\n")} maxLength={12000} onChange={(event) => updatePartFeedback(part.id, "issues", splitFeedbackLines(event.target.value))} />
+                    </label>
+                  </>
                 )}
               </div>
             );

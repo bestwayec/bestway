@@ -1,4 +1,5 @@
 import type { AssessmentJobView, AssessmentReviewInput, AssessmentStatus, AttemptAssessments } from "./assessment-types";
+import { IELTS_SPEAKING_KEYS, MULTILEVEL_SPEAKING_CRITERIA } from "./speaking-grading";
 
 export const ASSESSMENT_POLL_INTERVAL_MS = 15_000;
 export const ASSESSMENT_POLL_LIMIT = 20;
@@ -39,7 +40,7 @@ export function criterionKeys(job: AssessmentJobView): string[] {
   if (job.skill === "writing") {
     return job.program === "MULTILEVEL" ? [...MULTILEVEL_WRITING_KEYS] : [...IELTS_WRITING_KEYS];
   }
-  return ["fluency", "lexical", "grammar", "pronunciation"];
+  return job.program === "MULTILEVEL" ? [...MULTILEVEL_SPEAKING_CRITERIA] : [...IELTS_SPEAKING_KEYS];
 }
 
 function assertScore(raw: string, max: number): number {
@@ -72,6 +73,29 @@ export function overrideParts(job: AssessmentJobView, values: Record<string, Rec
       if (!result.criteria && result.rawScore === undefined) throw new Error("INVALID_ASSESSMENT_SCORE");
       return result;
     }
+    if (job.skill === "speaking" && job.program === "MULTILEVEL") {
+      const partValues = values[part.id] ?? {};
+      const criteria: Record<string, number> = {};
+      for (const key of MULTILEVEL_SPEAKING_CRITERIA) {
+        const raw = partValues[key]?.trim();
+        if (!raw) {
+          if (partial) continue;
+          continue;
+        }
+        criteria[key] = assertScore(raw, part.max);
+      }
+      const rawTaskScore = partValues.rawScore?.trim();
+      const result: NonNullable<AssessmentReviewInput["parts"]>[number] = { id: part.id };
+      if (Object.keys(criteria).length) result.criteria = criteria;
+      if (rawTaskScore) result.rawScore = assertScore(rawTaskScore, part.max);
+      if (!result.criteria && result.rawScore === undefined) {
+        if (partial) return result;
+        // A holistic Multilevel part raw score remains valid for legacy manual grading.
+        if (partValues.rawScore !== undefined) throw new Error("INVALID_ASSESSMENT_SCORE");
+      }
+      if (!result.criteria && result.rawScore === undefined) throw new Error("INVALID_ASSESSMENT_SCORE");
+      return result;
+    }
     if (job.skill === "writing") {
       const partValues = values[part.id] ?? {};
       const criteria = Object.fromEntries(criterionKeys(job).flatMap((key) => {
@@ -83,6 +107,20 @@ export function overrideParts(job: AssessmentJobView, values: Record<string, Rec
       const result: NonNullable<AssessmentReviewInput["parts"]>[number] = { id: part.id };
       if (Object.keys(criteria).length) result.criteria = criteria;
       if (rawTaskScore) result.rawScore = assertScore(rawTaskScore, 9);
+      if (!result.criteria && result.rawScore === undefined) throw new Error("INVALID_ASSESSMENT_SCORE");
+      return result;
+    }
+    if (job.skill === "speaking") {
+      const partValues = values[part.id] ?? {};
+      const criteria = Object.fromEntries(criterionKeys(job).flatMap((key) => {
+        const raw = partValues[key]?.trim();
+        if (!raw && partial) return [];
+        return [[key, assertScore(raw ?? "", 9)]];
+      }));
+      const rawScore = partValues.rawScore?.trim();
+      const result: NonNullable<AssessmentReviewInput["parts"]>[number] = { id: part.id };
+      if (Object.keys(criteria).length) result.criteria = criteria;
+      if (rawScore) result.rawScore = assertScore(rawScore, 9);
       if (!result.criteria && result.rawScore === undefined) throw new Error("INVALID_ASSESSMENT_SCORE");
       return result;
     }

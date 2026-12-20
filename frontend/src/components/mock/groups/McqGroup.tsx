@@ -20,11 +20,7 @@ import {
 import { parseMcqOptionBadge, resolveMultiSelectCount } from "./group-adapter";
 
 function shouldIgnoreOptionToggle(target: HTMLElement | null): boolean {
-  if (target?.closest("[data-annotation-mark], [data-note-badge]")) {
-    return true;
-  }
-  const sel = typeof window !== "undefined" ? window.getSelection() : null;
-  return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length >= 2);
+  return Boolean(target?.closest("[data-annotation-mark], [data-note-badge]"));
 }
 
 export function McqGroup({
@@ -183,7 +179,7 @@ export function McqGroup({
                           ? rState.showCorrectCheck
                             ? "border-success bg-success-bg/30 font-medium text-fg"
                             : "border-danger bg-danger-bg/25 font-medium text-fg"
-                          : "border-brand bg-brand-subtle font-medium text-brand-subtle-fg"
+                          : "border-brand bg-brand font-medium text-brand-fg shadow-xs"
                         : disabledByLimit
                           ? "cursor-not-allowed border-border/50 bg-bg-subtle/40 text-fg-muted opacity-50"
                           : "border-border bg-surface text-fg hover:border-brand/50 hover:bg-bg-subtle",
@@ -197,7 +193,7 @@ export function McqGroup({
                             ? rState.showCorrectCheck
                               ? "border-success bg-success text-white"
                               : "border-danger bg-danger text-white"
-                            : "border-brand bg-brand text-brand-fg"
+                            : "border-brand-fg/30 bg-brand-fg/20 text-brand-fg"
                           : "border-border-strong bg-bg-subtle text-fg",
                       )}
                     >

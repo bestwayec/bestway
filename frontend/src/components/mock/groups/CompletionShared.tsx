@@ -150,42 +150,6 @@ export function GroupWordLimitBanner({
   );
 }
 
-export function PracticeGroupAnswers({
-  group,
-  skill,
-  attemptId,
-  practice,
-}: {
-  group: NormalizedIeltsGroup;
-  skill: MockSkill;
-  attemptId: string;
-  practice?: { script?: string | null; revealed: Set<string> } | null;
-}) {
-  const tg = useTranslations("mock.runnerUx");
-  if (!practice || (skill !== "listening" && skill !== "reading")) return null;
-  return (
-    <details className="mb-3 text-sm">
-      <summary className="cursor-pointer text-xs font-medium text-fg-muted">
-        {tg("practiceShowAnswers")}
-      </summary>
-      <ul className="mt-2 space-y-1">
-        {group.questions.map((q) => (
-          <li key={q.id} className="flex flex-wrap items-baseline gap-2">
-            <span className="font-semibold tabular-nums text-fg">
-              {q.displayNumber ?? q.number}
-            </span>
-            <RevealAnswer
-              attemptId={attemptId}
-              questionId={q.id}
-              initiallyRevealed={practice.revealed.has(q.id)}
-            />
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
 export function QuestionFlagButton({
   isFlagged,
   onToggle,

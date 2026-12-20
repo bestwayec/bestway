@@ -7,6 +7,28 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 80-BLOK: Practice UI Bug Fixes + Dynamic Free Audio AI Speaking Grading (IELTS va Multilevel) (branch `feat/fix-practice-bugs-and-speaking-ai`)
+- **Listening Practice MCQ, Show answer va Writing Task 2 dedupe (`McqGroup.tsx`, `mock-runner.tsx`, `CompletionShared.tsx`, `FormTableCompletionGroup.tsx`, `MapDiagramLabelGroup.tsx`, `NoteSummaryCompletionGroup.tsx`, `exam-group-block.tsx`, `writing-rules.ts`)**:
+  - Listening practice MCQ endi eski matn tanlovi (window selection) mavjud bo‘lsa ham ishonchli tanlanadi, tanlangan variant solid `bg-brand text-brand-fg` ko‘rinishida darhol ajralib turadi, `setAnswer` examdagi barcha savol IDlarini qabul qiladi va bottom-bar counterlari (`Part 2 1/10`, `1/40`) darhol yangilanib serverga saqlanadi.
+  - Guruh darajasidagi `Show answers (practice)` va har savoldagi `Show answer` takrori olib tashlandi — endi faqat bitta izchil per-question `Show answer` toggle qoldi.
+  - Writing Task 2 chap panelida instructions ichida yoki promptning o‘zida takrorlangan essay savoli (curly quote, raqamlash, ortiqcha paragraflar bilan ham) dedupe qilinadi; javob panelida prompt takroran chiqmaydi.
+- **Dynamic Free OpenRouter Audio-Input Speaking AI (`openrouter_free.py`, `speaking_grading.py`, `speaking_rubric.py`)**:
+  - `GET /api/v1/models` orqali `:free` yoki `$0` narxli va `input_modalities` da `"audio"` bo‘lgan OpenRouter modellari dinamik topiladi va 6 soatga keshlanadi (`discover_free_audio_models` / `free_audio_models`).
+  - Speaking audio submission avval free audio-input modelga to‘g‘ridan-to‘g‘ri audio yuborib baholanadi (Pronunciation va Fluency real nutqdan); model bo‘lmasa yoki 400/429/5xx xatolik bo‘lsa Groq Whisper API (`https://api.groq.com/openai/v1/audio/transcriptions`, `whisper-large-v3-turbo`, `GROQ_API_KEY`) orqali transcript + duration/WPM olinadi, so‘ng OpenRouter `openrouter/free` matn zanjirida baholanadi. API kaliti yo‘qligi yoki rate-limit student submissionni buzmaydi — audio saqlanadi va qayta urinish mumkin.
+  - Yangi bir bosishli `POST /v1/assessment/attempts/<id>/speaking/ai-grade` endpointi audio yoki fallback natijani yangi `AssessmentJob` generationi sifatida saqlaydi.
+- **IELTS va Multilevel Speaking rubrikalari (`speaking_rubric.py`, `speaking_grading.py`, `assessment_results.py`)**:
+  - IELTS Speaking (Academic/General) Parts 1–3 0.0–9.0 (0.5 qadam) bo‘yicha 4 mezon: `fluencyCoherence`, `lexicalResource`, `grammaticalRange`, `pronunciation`; Overall Speaking Band 4 mezon o‘rtachasidan eng yaqin 0.5 ga yaxlitlanadi.
+  - Multilevel Speaking Part 1.1 / 1.2 / Part 2 / Part 3 (native /5, /5, /5, /6 = /21) platformaning 5 mezoni (`taskCoverage`, `grammar`, `vocabulary`, `cohesion`, `ideaDevelopment`) bo‘yicha baholanadi, Part 3 top /6 ikkala tomon (for/against) yoritilganda beriladi; /21 xom ball rasmiy jadval orqali /75 standart ball va CEFR (`A2`/`B1`/`B2`/`C1`) ga aylantiriladi.
+  - Ikkala trek uchun structured JSON qaytariladi: `transcript` (per part/question), `criteria` (score + justification), `strengths`, `improvements`, `corrections` (`{original, corrected, reason}`), `summary`.
+- **Teacher Manual Override & Auto-Recalculation (`assessment.py`, `assessment_results.py`, `assessment_views.py`, `urls.py`)**:
+  - O‘qituvchi Speaking bo‘yicha mezon baholari, part/overall Speaking bali, feedback, strengths/improvements va correctionsni tahrirlay oladi (IELTS va Multilevel); `teacher_grade_attempt` yoki legacy review `OVERRIDE` saqlanganda Speaking avtomati qayta hisoblanadi (IELTS 0.5 band yoki Multilevel /75 + CEFR) va Mock Attempt umumiy bali (IELTS overall band / Multilevel overall score + CEFR) qayta hisoblanib `AssessmentJob`, `MockAnswer` va attemptga saqlanadi.
+- **Frontend Teacher Speaking Workspace & Student Report (`speaking-grading.ts`, `speaking-feedback-report.tsx`, `assessment-panel.tsx`, `assessment-model.ts`, `assessment-types.ts`, `use-assessment.ts`, `en.json`, `uz.json`)**:
+  - O‘qituvchi panelida har bir Part/question uchun inline audio pleyer, AI transcript, IELTS 4 mezonli (0–9, 0.5 step) yoki Multilevel 5 mezonli rubrika, CEFR/xom ball, **AI grade / AI re-grade** tugmasi, to‘liq qo‘lda mezon/feedback/corrections tahriri va tahrir paytida jonli Speaking average + Overall Speaking / CEFR hisoblanadi.
+  - O‘quvchi natijasida trekka mos Speaking hisoboti: IELTS Band yoki Multilevel /75 + CEFR badge, mezonlar breakdowni, `Original → Corrected` xato kartalari, strengths va improvement tips; barcha yangi matnlar `en.json`/`uz.json` da 100% paritet.
+- **Testlar va Tekshiruvlar**:
+  - Backend: `tests/test_speaking_ai_and_grading.py` (18 passed) + tegishli assessment/openrouter/writing/STT suite (**159 passed, 2 skipped, 48 subtests passed**); `manage.py makemigrations --check --dry-run --settings=config.settings.test` — `No changes detected` (DB migratsiyasi qo‘shilmadi).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors, 433 mavjud warning), `npm test -- --maxWorkers=2` (**190/190** test fayl, **1,275/1,275** test passed).
+
 ### 79-BLOK: IELTS & Multilevel Writing AI/Teacher Grading, Weighted Averages & Student Feedback Report (branch `feat/writing-ielts-multilevel-grading`)
 - **IELTS Writing Rubric & Weighted Formula (`writing_rubric.py`, `assessment_results.py`, `mock_scoring.py`, `mock_grading.py`)**:
   - Task 1 (`taskAchievement`) va Task 2 (`taskResponse`) to'rt mezonli 0.0–9.0 (0.5 qadam) rubrikasi; har bir task bandi 4 mezon o'rtachasi 0.5 ga yaxlitlanadi; Overall Writing Band `round_to_half((Task1 + 2 * Task2) / 3)` (bitta task bo'lsa o'sha task bandi) hisoblanadi va Writing baholanganda/yangilanganda Mock Attempt umumiy IELTS bandi avtomatik qayta hisoblanadi.
@@ -203,10 +225,10 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
   - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npx vitest run --maxWorkers=2` (**174/174** test files, **1,171/1,171** tests passed).
 
 ## Jarayonda
-- `feat/writing-ielts-multilevel-grading` tarmog'ini commit qilib push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
+- `feat/fix-practice-bugs-and-speaking-ai` tarmog'ini commit qilib push qilish, `main` ga PR ochish, CI tekshiruvlarini kuzatish va barcha tekshiruvlar yashil bo'lgach squash-merge qilish.
 
 ## Keyingi qadamlar
-- `feat/writing-ielts-multilevel-grading` PR barcha CI tekshiruvlaridan o'tgach `main` ga squash-merge qilish va lokal `main` ni sinxronlash.
+- `feat/fix-practice-bugs-and-speaking-ai` PR barcha CI tekshiruvlaridan o'tgach `main` ga squash-merge qilish va lokal `main` ni sinxronlash.
 - Production Contabo VPS ga yangi relizni zero-downtime deploy qilish (yangi DB migratsiyasi talab qilinmaydi) va HTTP 200 OK tekshirish.
 
 ## Muhim qarorlar

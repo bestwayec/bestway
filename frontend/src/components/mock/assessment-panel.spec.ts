@@ -23,6 +23,8 @@ vi.mock("@/hooks/use-assessment", () => ({
   useAttemptAssessments: () => ({ data: hookState.data, isLoading: hookState.loading, isError: hookState.error, isFetching: false, pollingStopped: hookState.pollingStopped, refresh: vi.fn() }),
   useReviewAssessment: () => ({ isPending: false, mutate: vi.fn() }),
   useAiGradeWriting: () => ({ isPending: false, mutate: vi.fn() }),
+  useAiGradeSpeaking: () => ({ isPending: false, mutate: vi.fn() }),
+  useTeacherGradeAttempt: () => ({ isPending: false, mutate: vi.fn() }),
 }));
 
 import { AssessmentCard, AssessmentPanel } from "./assessment-panel";

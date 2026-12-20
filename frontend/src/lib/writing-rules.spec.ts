@@ -80,4 +80,17 @@ describe("distinctWritingTaskContent", () => {
     const prompt = "The bar chart below shows renewable energy generation across five countries.";
     expect(distinctWritingTaskContent(instr, prompt)).toEqual({ instructions: instr, prompt });
   });
+
+  it("drops a prompt repeated inside instructions even with numbering, curly quotes or different paragraph spacing", () => {
+    const question = "Some people believe governments should fund public transit. Discuss both views and give the government's own opinion.";
+    const instr = `You should spend about 40 minutes on this task.\n\nTask 2\n\nWrite about the following topic:\n\n${question.replace("government's", "government’s")}\n\nWrite at least 250 words.`;
+    const prompt = `2. ${question}`;
+    expect(distinctWritingTaskContent(instr, prompt).prompt).toBeNull();
+  });
+
+  it("collapses a prompt that repeats the same essay question twice back-to-back", () => {
+    const question = "Some people think online learning is better. Discuss both views and give your opinion.";
+    const prompt = `${question}\n\n${question}`;
+    expect(distinctWritingTaskContent(null, prompt)).toEqual({ instructions: null, prompt: question });
+  });
 });
