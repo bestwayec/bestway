@@ -969,6 +969,36 @@ def writing_round_half(value) -> float | None:
     return math.floor(number * 2 + 0.5) / 2
 
 
+def _transcribe_fallback_audio(path, mime: str, *, groq_transport=None) -> dict:
+    """Transcribe Speaking audio using configured STT provider (faster_whisper / Groq) with safe failover."""
+    if groq_transport is not None:
+        return transcribe_with_groq(path, mime, transport=groq_transport)
+
+    provider = os.environ.get("STT_PROVIDER", "groq").strip().lower()
+    if provider in ("faster_whisper", "faster-whisper"):
+        try:
+            from . import assessment_local_stt
+
+            return assessment_local_stt.transcribe(path, mime, "en")
+        except Exception as local_error:
+            logger.warning("Local faster_whisper STT failed (%s); attempting Groq Whisper fallback", local_error)
+            if os.environ.get("GROQ_API_KEY", "").strip():
+                return transcribe_with_groq(path, mime)
+            raise SpeakingAIUnavailable("local_stt_unavailable") from None
+
+    try:
+        return transcribe_with_groq(path, mime)
+    except SpeakingAIUnavailable:
+        if os.environ.get("STT_ALLOW_LOCAL_FALLBACK", "").strip().lower() in {"1", "true", "yes"}:
+            try:
+                from . import assessment_local_stt
+
+                return assessment_local_stt.transcribe(path, mime, "en", fallback=True)
+            except Exception as local_error:
+                logger.warning("Local faster_whisper fallback failed: %s", local_error)
+        raise
+
+
 def _grade_submission(
     attempt,
     snapshot: dict,
@@ -1032,7 +1062,7 @@ def _grade_submission(
                     transcript_provider = "openrouter"
                     transcript_model = model
             except Exception as error:
-                logger.warning("OpenRouter free audio speaking grading failed (%s); falling back to Groq Whisper", error)
+                logger.warning("OpenRouter free audio speaking grading failed (%s); falling back to STT + text grading", error)
                 normalized = None
 
     if normalized is None:
@@ -1048,7 +1078,7 @@ def _grade_submission(
                 continue
             mime = _mime_for_key(response.get("audioKey"), response.get("mimeType"))
             try:
-                output = transcribe_with_groq(path, mime, transport=groq_transport)
+                output = _transcribe_fallback_audio(path, mime, groq_transport=groq_transport)
             except SpeakingAIUnavailable as error:
                 logger.warning("Speaking fallback transcription unavailable: %s", error)
                 raise

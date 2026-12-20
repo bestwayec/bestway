@@ -22,12 +22,20 @@ DEFAULT_FREE_MODELS = [
     'google/gemma-3-27b-it:free',
 ]
 FREE_MODEL = DEFAULT_FREE_MODELS[0]
-PAID_MODELS = {'deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1017'}
+PAID_MODELS = {
+    'deepseek/deepseek-v4.1-flash',
+    'deepseek/deepseek-v4.1-flash-1017',
+    'deepseek/deepseek-v4.1-flash-1214',
+}
+APPROVED_PRIMARY_MODELS = {
+    'deepseek/deepseek-v4.1-flash-1214',
+}
 
 
 def openrouter_free_models(primary=None):
-    """Ordered free OpenRouter models; OPENROUTER_FREE_MODELS overrides the list."""
+    """Ordered OpenRouter evaluation models; OPENROUTER_FREE_MODELS overrides the free fallback chain."""
     raw = os.environ.get('OPENROUTER_FREE_MODELS', '').strip()
+    configured = []
     if raw:
         value = raw
         if value.startswith('['):
@@ -37,16 +45,18 @@ def openrouter_free_models(primary=None):
                     value = ','.join(str(item) for item in parsed)
             except ValueError:
                 value = ''
-        models = []
         for item in value.split(','):
             model = item.strip()
-            if model and model not in models:
-                models.append(model)
-        if models:
-            return models
+            if model and model not in configured:
+                configured.append(model)
+    base = configured or list(DEFAULT_FREE_MODELS)
+    if primary and primary in APPROVED_PRIMARY_MODELS:
+        return [primary, *[m for m in base if m != primary]]
+    if configured:
+        return configured
     if primary and primary != FREE_MODEL:
         return [primary]
-    return list(DEFAULT_FREE_MODELS)
+    return base
 
 
 def enabled(name):
@@ -101,11 +111,11 @@ def authorize_remote(url, provider, model, *, paid_microusd=0):
     reserve_request(provider, model, paid_microusd=paid_microusd)
 
 
-def request_remote(transport, url, body, headers, timeout, provider):
+def request_remote(transport, url, body, headers, timeout, provider, *, record_cooldown=True):
     try:
         return transport(url, body, headers, timeout)
     except ProviderError as error:
-        if error.code == 'PROVIDER_RATE_LIMITED' and not is_loopback(url):
+        if record_cooldown and error.code == 'PROVIDER_RATE_LIMITED' and not is_loopback(url):
             now = timezone.now()
             period = min(86400, max(15, error.retry_after))
             with transaction.atomic():
@@ -123,9 +133,17 @@ def openrouter_route(model, paid):
     if not providers:
         raise ProviderError('PROVIDER_PRIVACY_ROUTE_REQUIRED')
     if not paid:
-        if model not in openrouter_free_models():
+        if model not in openrouter_free_models() and model not in APPROVED_PRIMARY_MODELS:
             raise ProviderError('ASSESSMENT_FREE_MODEL_REQUIRED')
         prompt_price = completion_price = 0
+        if model in APPROVED_PRIMARY_MODELS:
+            try:
+                p_max = float(os.environ.get('OPENROUTER_MAX_PROMPT_PRICE', '0') or 0)
+                c_max = float(os.environ.get('OPENROUTER_MAX_COMPLETION_PRICE', '0') or 0)
+                if 0 < p_max <= 100 and 0 < c_max <= 100:
+                    prompt_price, completion_price = p_max, c_max
+            except ValueError:
+                pass
     else:
         if not enabled('ASSESSMENT_ALLOW_PAID_FALLBACK') or model not in PAID_MODELS:
             raise ProviderError('ASSESSMENT_PAID_FALLBACK_DISABLED')

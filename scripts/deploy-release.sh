@@ -45,7 +45,11 @@ case "$stage" in
     for svc in "${!live_image[@]}"; do
       cid=$("${compose[@]}" ps -q "$svc" 2>/dev/null | head -n1 || true)
       [[ -n "$cid" ]] || { echo "No running $svc container; nothing to roll back to"; continue; }
-      image_id=$(docker inspect --format '{{.Image}}' "$cid")
+      image_id=$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null || true)
+      if [[ -z "$image_id" ]] || ! docker image inspect "$image_id" >/dev/null 2>&1; then
+        echo "WARNING: $svc live image ${image_id:-<unknown>} is not present locally (likely pruned); skipping rollback tag for $svc." >&2
+        continue
+      fi
       docker tag "$image_id" "bestway-rollback/$svc:previous"
       printf '%s %s\n' "$svc" "$image_id" >> .local/rollback-images.tmp
       echo "$svc rollback image: $image_id"
@@ -74,13 +78,43 @@ case "$stage" in
 
     swapped=0
     rollback() {
-      [[ -s "$rollback_file" ]] || { echo 'No recorded rollback images; manual recovery required.' >&2; return 1; }
+      if [[ ! -s "$rollback_file" ]]; then
+        echo 'WARNING: No recorded rollback images; skipping automatic rollback (manual recovery required).' >&2
+        return 1
+      fi
+      declare -A recorded_images=()
       while read -r svc image_id; do
-        [[ -n "${live_image[$svc]:-}" ]] || continue
-        docker tag "$image_id" "${live_image[$svc]}"
-        echo "Restored $svc -> $image_id" >&2
+        [[ -n "${svc:-}" && -n "${image_id:-}" ]] || continue
+        recorded_images["$svc"]="$image_id"
       done < "$rollback_file"
-      timeout 8m "${compose[@]}" up -d --no-build --no-deps --wait --wait-timeout 300 "${app_services[@]}"
+
+      restored_services=()
+      for svc in "${!live_image[@]}"; do
+        image_id="${recorded_images[$svc]:-}"
+        rollback_tag="bestway-rollback/$svc:previous"
+        source_ref=""
+        if [[ -n "$image_id" ]] && docker image inspect "$image_id" >/dev/null 2>&1; then
+          source_ref="$image_id"
+        elif [[ -n "$image_id" ]] && docker image inspect "$rollback_tag" >/dev/null 2>&1; then
+          source_ref="$rollback_tag"
+        else
+          echo "WARNING: No local rollback image recorded for $svc; skipping rollback for $svc." >&2
+          continue
+        fi
+        docker tag "$source_ref" "${live_image[$svc]}"
+        echo "Restored $svc -> $source_ref" >&2
+        if [[ "$svc" == "backend" ]]; then
+          restored_services+=(backend assessment-worker game-scheduler telegram-bot)
+        else
+          restored_services+=("$svc")
+        fi
+      done
+
+      if (( ${#restored_services[@]} == 0 )); then
+        echo 'WARNING: No rollback images could be restored; manual recovery required.' >&2
+        return 1
+      fi
+      timeout 8m "${compose[@]}" up -d --no-build --no-deps --wait --wait-timeout 300 --force-recreate "${restored_services[@]}"
     }
     failed() {
       status=$?
@@ -115,9 +149,12 @@ case "$stage" in
 
     phase "Replace application containers"
     swapped=1
-    timeout 8m "${compose[@]}" up -d --no-build --wait --wait-timeout 300 "${app_services[@]}"
+    timeout 8m "${compose[@]}" up -d --no-build --wait --wait-timeout 300 --force-recreate "${app_services[@]}"
     phase "Health checks"
     "${compose[@]}" exec -T backend python -m config.healthcheck
+    worker_cid=$("${compose[@]}" ps -q assessment-worker 2>/dev/null | head -n1 || true)
+    [[ -n "$worker_cid" && "$(docker inspect --format '{{.State.Status}}' "$worker_cid" 2>/dev/null || true)" == "running" ]] \
+      || { echo 'assessment-worker is not running after activation' >&2; exit 1; }
     curl -fsS --max-time 10 --retry 15 --retry-delay 2 --retry-all-errors http://127.0.0.1:3001/v1/health >/dev/null
     curl -fsS --max-time 10 --retry 15 --retry-delay 2 --retry-all-errors http://127.0.0.1:3005/ >/dev/null
     "${compose[@]}" ps
