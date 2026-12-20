@@ -199,7 +199,7 @@ export function CbtSectionStepper({
 
   const jumpToQuestion = (q: (typeof flattenedQuestions)[number]) => {
     cancelJumpRef.current?.();
-    focusLockUntilRef.current = Date.now() + 450;
+    focusLockUntilRef.current = Date.now() + 900;
     setActivePartIndex(q.groupIndex);
     setActiveQuestionId(q.id);
     cancelJumpRef.current = waitForElementById(`q-${q.id}`, (element) => {
@@ -369,8 +369,7 @@ export function CbtSectionStepper({
     if (questionElements.length === 0) return;
 
     const candidateRoot = questionElements[0].closest<HTMLElement>("[data-scroll-panel]");
-    const scrollRoot =
-      candidateRoot && candidateRoot.scrollHeight > candidateRoot.clientHeight ? candidateRoot : null;
+    const scrollRoot = candidateRoot ?? null;
     const visible = new Map<string, { ratio: number; top: number }>();
 
     const observer = new IntersectionObserver(

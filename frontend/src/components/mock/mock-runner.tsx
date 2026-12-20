@@ -1747,25 +1747,16 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
                 }
                 if (section.skill === "listening" && taskGroups.length > 1) {
                   const audioSource = resolvedListening?.audioGroup ?? source;
-                  return <div key={unitKey} className="flex min-h-0 flex-1 flex-col gap-2 lg:my-2 lg:overflow-hidden">
-                    {!isUnifiedListeningExam && (
-                      <div className="shrink-0">
-                        {render(
-                          { ...audioSource, title: null, questions: [], contentHtml: null, instructions: null, imageUrl: null },
-                          false,
-                          undefined,
-                          { hidePlayer: false, scriptOverride: resolvedListening?.script ?? null },
-                        )}
+                  return render(
+                    { ...audioSource, title: null, questions: [], contentHtml: null, instructions: null, imageUrl: null },
+                    false,
+                    taskGroups.map((group) => (
+                      <div key={group.id}>
+                        {render(group, true, undefined, { hidePlayer: true })}
                       </div>
-                    )}
-                    <div data-scroll-panel className="min-h-0 flex-1 space-y-3 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-8 scrollbar-thin">
-                      {taskGroups.map((group) => (
-                        <div key={group.id}>
-                          {render(group, true, undefined, { hidePlayer: true })}
-                        </div>
-                      ))}
-                    </div>
-                  </div>;
+                    )),
+                    { hidePlayer: isUnifiedListeningExam, scriptOverride: resolvedListening?.script ?? null },
+                  );
                 }
                 return render(source);
               }}

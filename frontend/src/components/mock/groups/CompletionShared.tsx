@@ -244,32 +244,34 @@ export function CompletionGappedDocument({
             onClick={() => review?.onLocate?.(question.id)}
             className="mx-1 inline-flex max-w-full flex-wrap items-center gap-1 align-middle"
           >
-            <span
-              className={cn(
-                "grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums",
-                reviewNumberBadgeClasses(rState, answered),
-              )}
-            >
-              {(question as { displayNumber?: number }).displayNumber ?? number}
+            <span className="inline-flex max-w-full shrink-0 items-center gap-1">
+              <span
+                className={cn(
+                  "grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums",
+                  reviewNumberBadgeClasses(rState, answered),
+                )}
+              >
+                {(question as { displayNumber?: number }).displayNumber ?? number}
+              </span>
+              <Input
+                value={value}
+                readOnly={isReadOnly}
+                onChange={(event) => {
+                  if (isReadOnly) return;
+                  onAnswer(question.id, event.target.value);
+                }}
+                aria-label={tg("answerFor", {
+                  number: (question as { displayNumber?: number }).displayNumber ?? number,
+                })}
+                autoComplete="off"
+                spellCheck={false}
+                className={cn(
+                  "inline-flex h-8 min-w-[6.5rem] w-28 max-w-full shrink-0 px-2 py-0 sm:w-36",
+                  !rState && answered && "border-brand/60",
+                  reviewInputClasses(rState),
+                )}
+              />
             </span>
-            <Input
-              value={value}
-              readOnly={isReadOnly}
-              onChange={(event) => {
-                if (isReadOnly) return;
-                onAnswer(question.id, event.target.value);
-              }}
-              aria-label={tg("answerFor", {
-                number: (question as { displayNumber?: number }).displayNumber ?? number,
-              })}
-              autoComplete="off"
-              spellCheck={false}
-              className={cn(
-                "inline-flex h-8 min-w-24 w-32 sm:w-40",
-                !rState && answered && "border-brand/60",
-                reviewInputClasses(rState),
-              )}
-            />
             <ReviewInlinePill questionId={question.id} state={rState} onLocate={review?.onLocate} />
             {canPracticeReveal && practice && (
               <RevealAnswer

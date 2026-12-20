@@ -70,7 +70,7 @@ export function NoteSummaryCompletionGroup({
             const rState = review?.getQuestionState(q.id);
             const isReadOnly = Boolean(review && (!rState || !rState.retryEditable));
             const inputField = (
-              <span className="inline-flex flex-wrap items-center align-baseline">
+              <span className="inline-flex max-w-full items-center gap-1 align-baseline">
                 <Input
                   value={value}
                   readOnly={isReadOnly}
@@ -82,7 +82,7 @@ export function NoteSummaryCompletionGroup({
                   autoComplete="off"
                   spellCheck={false}
                   className={cn(
-                    "mx-1 inline-flex h-8 min-h-8 w-36 max-w-full px-2 py-0 align-baseline text-sm sm:w-44 sm:text-base",
+                    "mx-1 inline-flex h-8 min-h-8 w-32 min-w-[6.5rem] max-w-full px-2 py-0 align-baseline text-sm sm:w-40 sm:text-base",
                     !rState && answered && "border-brand/60",
                     reviewInputClasses(rState),
                   )}
