@@ -120,7 +120,7 @@ export function parseMcqOptionBadge(
   index: number,
 ): { letter: string; label: string; raw: string } {
   const trimmed = option.trim();
-  const prefixed = trimmed.match(/^([A-Z])(?:[.)]\s*|\s{2,}|\s+[-–—]\s+|\s+(?=\S))(.*)$/);
+  const prefixed = trimmed.match(/^([A-H])(?:[.)]\s*|\s{2,}|\s+[-–—]\s+)(.*)$/);
   if (prefixed) {
     return {
       letter: prefixed[1],

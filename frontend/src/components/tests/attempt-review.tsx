@@ -316,8 +316,27 @@ function QuestionReview({
       </span>
     );
 
+  const hasBlank = /\[__\d+__\]|_{2,}|…+|\.{4,}/.test(q.prompt ?? "");
+  const canonicalRight = (q.correctAnswer ?? "").split("|")[0]?.trim() || "";
+  const filledOriginal = hasBlank ? (q.prompt ?? "").replace(/\[__\d+__\]|_{2,}|…+|\.{4,}/, q.answer?.trim() || "___") : null;
+  const filledCorrected = hasBlank && canonicalRight ? (q.prompt ?? "").replace(/\[__\d+__\]|_{2,}|…+|\.{4,}/, canonicalRight) : null;
+  const autoExplanation =
+    !isManual && autoCorrect !== null && canonicalRight
+      ? autoCorrect
+        ? `Correct! '${canonicalRight}' matches the expected answer.`
+        : !q.answer?.trim()
+          ? `No answer entered. The exact right answer is '${canonicalRight}'.`
+          : `Expected '${canonicalRight}' instead of '${q.answer.trim()}' for grammatical and contextual accuracy.`
+      : null;
+
   return (
-    <Card className="p-5">
+    <Card
+      className={cn(
+        "p-5 transition-colors",
+        autoCorrect === true && "border-success-border bg-success-bg/20",
+        autoCorrect === false && "border-danger-border bg-danger-bg/20",
+      )}
+    >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="grid size-6 place-items-center rounded-full bg-brand-subtle text-xs font-bold text-brand-subtle-fg tabular-nums">
@@ -331,18 +350,53 @@ function QuestionReview({
 
       <p className="mb-2 whitespace-pre-wrap text-sm leading-relaxed text-fg">{q.prompt}</p>
 
-      <div className={cn("rounded-field px-3 py-2 text-sm", autoCorrect === false ? "bg-danger-bg/50" : "bg-bg-subtle")}>
+      <div
+        className={cn(
+          "rounded-field border px-3 py-2 text-sm",
+          autoCorrect === true
+            ? "border-success-border bg-success-bg/50"
+            : autoCorrect === false
+              ? "border-danger-border bg-danger-bg/50"
+              : "border-border bg-bg-subtle",
+        )}
+      >
         <span className="text-xs font-medium text-fg-subtle">{tFallback(t, "yourAnswer", "Your answer")}: </span>
-        <span className={cn("font-medium", autoCorrect === false ? "text-danger" : "text-fg")}>
+        <span
+          className={cn(
+            "font-medium",
+            autoCorrect === true ? "text-success" : autoCorrect === false ? "text-danger line-through" : "text-fg",
+          )}
+        >
           {q.answer ? q.answer : <em className="font-normal text-fg-subtle">{tFallback(t, "noAnswer", "No answer")}</em>}
         </span>
       </div>
 
+      {/* Original -> Corrected comparison for gap-fill / sentence questions */}
+      {autoCorrect === false && filledOriginal && filledCorrected && (
+        <div className="mt-2 grid gap-2 rounded-field border border-border bg-surface p-3 text-xs sm:grid-cols-2">
+          <div>
+            <span className="font-semibold uppercase tracking-wide text-danger">Original:</span>
+            <p className="mt-0.5 text-danger line-through">{filledOriginal}</p>
+          </div>
+          <div>
+            <span className="font-semibold uppercase tracking-wide text-success">Corrected:</span>
+            <p className="mt-0.5 font-semibold text-success">{filledCorrected}</p>
+          </div>
+        </div>
+      )}
+
       {/* The key on every question whenever the server sends it (staff, or the student's completed attempt). */}
       {q.correctAnswer && (
-        <p className="mt-1.5 text-xs">
-          <span className="font-medium text-success">{tFallback(t, "correctAnswer", "Correct answer")}:</span>{" "}
-          <span className="font-medium text-success">{q.correctAnswer}</span>
+        <p className="mt-2 text-xs">
+          <span className="font-semibold text-success">{tFallback(t, "correctAnswer", "Correct answer")}:</span>{" "}
+          <span className="font-semibold text-success">{q.correctAnswer}</span>
+        </p>
+      )}
+
+      {autoExplanation && !q.comment && (
+        <p className="mt-1.5 flex items-start gap-1.5 text-xs text-fg-muted">
+          <Lightbulb className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
+          <span>{autoExplanation}</span>
         </p>
       )}
 

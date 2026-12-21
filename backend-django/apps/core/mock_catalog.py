@@ -242,16 +242,71 @@ def start_ready(exam):
     return exam.type != 'multilevel' or not multilevel_readiness(_exam_tree(exam))['issues']
 
 
+def _shape_first_attempt(attempt, exam_type: str | None = None) -> dict:
+    """Compact baseline summary for a student's first completed attempt on an exam."""
+    etype = exam_type or getattr(getattr(attempt, "exam", None), "type", None)
+    grading_system = "sat" if etype == "sat" else ("multilevel" if etype == "multilevel" else "ielts")
+    standard = attempt.standard_scores if isinstance(attempt.standard_scores, dict) else None
+    sat_scores = standard if etype == "sat" else None
+    raw_scores = attempt.raw_scores if isinstance(attempt.raw_scores, dict) else None
+    return {
+        "attemptId": attempt.id,
+        "examType": etype,
+        "gradingSystem": grading_system,
+        "flowMode": attempt.flow_mode or "full_test",
+        "overallBand": attempt.overall_band,
+        "overallScore": attempt.overall_score,
+        "cefrLevel": attempt.cefr_level,
+        "rawScores": raw_scores,
+        "satScores": sat_scores,
+        "submittedAt": attempt.submitted_at or attempt.finished_at or attempt.started_at,
+    }
+
+
+def _first_completed_attempt_map(user, exam_ids: list[str], exam_types: dict[str, str]) -> dict[str, dict]:
+    """Fetch each exam's earliest completed attempt for the current user in a single query."""
+    if not user or not getattr(user, "id", None) or not exam_ids:
+        return {}
+    from apps.legacy_schema.models import MockAttempt
+    rows = (
+        MockAttempt.objects.filter(
+            student_id=user.id,
+            exam_id__in=exam_ids,
+            status="completed",
+        )
+        .order_by("submitted_at", "finished_at", "started_at")
+    )
+    first_by_exam: dict[str, dict] = {}
+    for att in rows:
+        if att.exam_id in first_by_exam:
+            continue
+        first_by_exam[att.exam_id] = _shape_first_attempt(att, exam_types.get(att.exam_id))
+    return first_by_exam
+
+
 def list_exams(user, *, program=None, exam_type=None, practice_level=None):
     from .mock_practice import metadata
     staff = is_staff(user)
+    exams = list(catalogue_queryset(user, program, exam_type, practice_level))
+    exam_types = {exam.id: exam.type for exam in exams}
+    first_attempts = {} if staff else _first_completed_attempt_map(user, [e.id for e in exams], exam_types)
     items = []
-    for exam in catalogue_queryset(user, program, exam_type, practice_level):
+    for exam in exams:
         data = shape_exam(exam, staff)
         from apps.legacy_schema.models import MockExamImport
         latest = MockExamImport.objects.filter(exam_id=exam.id).order_by('-revision').first()
-        data.update({"skills": [section["skill"] for section in data["sections"]], "durationMinutes": total_duration(exam, data['sections']), "sectionDurations": section_durations(exam, data['sections']), "price": exam.price, "access": access_for(user, exam), "canEdit": bool(user and (user.role in {"admin", "super_admin"} or (user.role == "teacher" and exam.created_by_id == user.id))), "ready": start_ready(exam), "imported": dict(packageId=latest.package_id, revision=latest.revision, importedAt=latest.created_at) if latest else None})
-        data = {k: data[k] for k in ('id', 'type', 'profile', 'rawProfile', 'title', 'description', 'level', 'practiceLevel', 'isDemo', 'isPublished', *(('lifecycle',) if staff else ()), 'ready', 'canEdit', 'skills', 'questionCount', 'durationMinutes', 'sectionDurations', 'price', 'access', 'imported')}
+        data.update({
+            "skills": [section["skill"] for section in data["sections"]],
+            "durationMinutes": total_duration(exam, data['sections']),
+            "sectionDurations": section_durations(exam, data['sections']),
+            "price": exam.price,
+            "access": access_for(user, exam),
+            "canEdit": bool(user and (user.role in {"admin", "super_admin"} or (user.role == "teacher" and exam.created_by_id == user.id))),
+            "ready": start_ready(exam),
+            "imported": dict(packageId=latest.package_id, revision=latest.revision, importedAt=latest.created_at) if latest else None,
+            "firstAttemptResult": first_attempts.get(exam.id),
+        })
+        data = {k: data[k] for k in ('id', 'type', 'profile', 'rawProfile', 'title', 'description', 'level', 'practiceLevel', 'isDemo', 'isPublished', *(('lifecycle',) if staff else ()), 'ready', 'canEdit', 'skills', 'questionCount', 'durationMinutes', 'sectionDurations', 'price', 'access', 'imported', 'firstAttemptResult')}
         if exam.type in ('multilevel', 'ielts_academic', 'ielts_general', 'sat'):
             data.update(metadata(exam))
         items.append(data)
@@ -273,7 +328,14 @@ def get_exam(user, exam_id: str):
         output = {k: output[k] for k in ('id', 'type', 'title', 'description', 'level', 'practiceLevel', 'isPublished', 'isDemo', 'createdAt', 'updatedAt', 'contentVersion', 'questionCount')}
         output.update(sections=[], durationMinutes=duration)
     output["sectionDurations"] = durations
-    output.update({"ready": start_ready(exam), "price": exam.price, "isFreeForApproved": exam.is_free_for_approved, "access": access})
+    first_map = {} if staff else _first_completed_attempt_map(user, [exam.id], {exam.id: exam.type})
+    output.update({
+        "ready": start_ready(exam),
+        "price": exam.price,
+        "isFreeForApproved": exam.is_free_for_approved,
+        "access": access,
+        "firstAttemptResult": first_map.get(exam.id),
+    })
     if exam.type in ('multilevel', 'ielts_academic', 'ielts_general', 'sat'):
         output.update(metadata(exam))
     try:

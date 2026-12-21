@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   ArrowLeft,
+  Award,
   BookOpenText,
   Calculator,
   Clock,
@@ -39,6 +40,7 @@ import { formatMoney } from "@/lib/utils";
 import { MultilevelReadiness, studentStartMessage } from "./multilevel-student-ui";
 import { useMe } from "@/hooks/use-me";
 import { AttemptScoreSummary } from "./attempt-score-summary";
+import { formatFirstAttemptScore, resolveFirstAttempt } from "@/lib/exam-progress";
 
 const SKILL_ICON: Record<MockSkill, typeof Headphones> = {
   listening: Headphones,
@@ -53,6 +55,7 @@ const SKILL_ICON: Record<MockSkill, typeof Headphones> = {
 
 export function MockExamDetailView({ examId }: { examId: string }) {
   const t = useTranslations("mock");
+  const tCat = useTranslations("mock.catalog");
   const tc = useTranslations("common");
   const router = useRouter();
   const me = useMe();
@@ -185,7 +188,7 @@ export function MockExamDetailView({ examId }: { examId: string }) {
         <h1 className="mt-3 text-2xl font-bold tracking-tight text-fg">{exam.title}</h1>
         {exam.description && <p className="mt-2 text-fg-muted">{exam.description}</p>}
 
-        <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-fg-muted">
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-fg-muted">
           <span className="flex items-center gap-1.5">
             <FileQuestion className="size-4" />
             {exam.questionCount} {t("questions")}
@@ -196,6 +199,27 @@ export function MockExamDetailView({ examId }: { examId: string }) {
               {displayTotalMinutes(exam.sections)} {t("minutes")}
             </span>
           )}
+          {(() => {
+            if (staff) return null;
+            const first = resolveFirstAttempt(exam, attempts);
+            const scoreLabel = first
+              ? formatFirstAttemptScore(first, {
+                  bandLabel: (band) => tCat("firstAttemptBand", { band }),
+                  belowB1Label: t("levelBelowB1"),
+                })
+              : null;
+            if (!first || !scoreLabel) return null;
+            return (
+              <Link
+                href={`/mock/attempt/${first.attemptId}`}
+                data-testid={`detail-first-attempt-badge-${exam.id}`}
+                className="inline-flex items-center gap-1.5 rounded-chip border border-brand/30 bg-brand-subtle px-2.5 py-1 text-xs font-semibold text-brand-subtle-fg transition-colors hover:border-brand/60 tabular-nums"
+              >
+                <Award className="size-3.5 shrink-0" aria-hidden />
+                <span>{tCat("firstAttemptResult", { score: scoreLabel })}</span>
+              </Link>
+            );
+          })()}
         </div>
 
         {multilevel && <p className="mt-4 text-sm font-medium text-fg-muted">Listening · Reading · Writing · Speaking</p>}

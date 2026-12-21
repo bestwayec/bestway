@@ -63,6 +63,9 @@ const MIGRATED: Record<string, { neutralOnly?: boolean }> = {
   "src/components/simulator/CDLayout.tsx": {},
   "src/components/mock/cbt-annotated-text.tsx": { neutralOnly: true },
   "src/components/mock/exam-notes-panel.tsx": {},
+  "src/components/mock/sat-bluebook-runner.tsx": {},
+  "src/components/mock/desmos-calculator-drawer.tsx": {},
+  "src/components/general-english/SentenceGapChecker.tsx": {},
   // Exam Builder, vocabulary, teacher workspace
   "src/components/exam-builder/BulkQuestionImporterModal.tsx": {},
   "src/components/exam-builder/ExamBuilderList.tsx": {},

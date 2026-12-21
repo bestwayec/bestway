@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import {
+  Award,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -60,7 +61,14 @@ import type { MockAttemptSummary, MockExamListItem, MockSkill } from "@/lib/type
 import { cn, formatMoney, formatPhone } from "@/lib/utils";
 import { MultilevelReadiness } from "./multilevel-student-ui";
 import { availablePracticeSkills } from "@/lib/mock-practice";
-import { examProgress, matchesProgressFilter, type ExamProgress, type ProgressFilter } from "@/lib/exam-progress";
+import {
+  examProgress,
+  formatFirstAttemptScore,
+  matchesProgressFilter,
+  resolveFirstAttempt,
+  type ExamProgress,
+  type ProgressFilter,
+} from "@/lib/exam-progress";
 
 const SKILL_ICON: Record<MockSkill, typeof Headphones> = {
   listening: Headphones,
@@ -342,6 +350,13 @@ export function MockExamCard({
   const lastDone = examAttempts
     .filter((attempt) => attempt.status === "completed" || attempt.status === "grading")
     .sort((x, y) => (y.submittedAt ?? y.startedAt).localeCompare(x.submittedAt ?? x.startedAt))[0];
+  const firstAttempt = !isStaff ? resolveFirstAttempt(exam, attempts) : null;
+  const firstAttemptScore = firstAttempt
+    ? formatFirstAttemptScore(firstAttempt, {
+        bandLabel: (band) => tCat("firstAttemptBand", { band }),
+        belowB1Label: t("levelBelowB1"),
+      })
+    : null;
 
   const availableSkills: MockSkill[] = React.useMemo(() => {
     if (inProgress?.practiceScope?.skills && inProgress.practiceScope.skills.length > 0) {
@@ -441,6 +456,18 @@ export function MockExamCard({
           )}
         </div>
 
+        {/* Baseline First Attempt Result badge */}
+        {!isStaff && firstAttempt && firstAttemptScore && (
+          <Link
+            href={`/mock/attempt/${firstAttempt.attemptId}`}
+            data-testid={`first-attempt-badge-${exam.id}`}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-chip border border-brand/30 bg-brand-subtle px-2.5 py-1 text-xs font-semibold text-brand-subtle-fg transition-colors hover:border-brand/60 tabular-nums"
+          >
+            <Award className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">{tCat("firstAttemptResult", { score: firstAttemptScore })}</span>
+          </Link>
+        )}
+
         {/* 3. Sections: each one starts on its own when the exam can be started; otherwise they are labels. */}
         <div className="border-t border-border pt-3">
           {sectionStart ? (
@@ -458,10 +485,10 @@ export function MockExamCard({
                     onClick={() => setSetupSkill(s as MockPracticeSkill)}
                     aria-label={tCat("startSection", { skill: t(`skills.${s}`) })}
                     title={startable ? tCat("startSection", { skill: t(`skills.${s}`) }) : tCat("sectionNotReady")}
-                    className="inline-flex min-h-11 items-center gap-2 rounded-control border border-border bg-surface px-3 text-sm font-medium text-fg transition-colors duration-fast hover:border-brand hover:bg-brand-subtle/40 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-surface md:min-h-10"
+                    className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-control border border-border bg-surface px-3 text-left text-sm font-medium text-fg transition-colors duration-fast hover:border-brand hover:bg-brand-subtle/40 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-surface md:min-h-10"
                   >
-                    {startingSkill === s ? <RefreshCw className="size-3.5 animate-spin" aria-hidden /> : <Icon className="size-3.5" aria-hidden />}
-                    {t(`skills.${s}`)}
+                    {startingSkill === s ? <RefreshCw className="size-3.5 shrink-0 animate-spin" aria-hidden /> : <Icon className="size-3.5 shrink-0" aria-hidden />}
+                    <span className="truncate">{t(`skills.${s}`)}</span>
                   </button>
                 );
               })}

@@ -7,6 +7,22 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 84-BLOK: Digital SAT Bluebook/Magoosh UI (Desmos & Eliminator), First-Attempt Result Badges, IELTS/Multilevel UI Audit & General English Checker (branch `feat/sat-bluebook-ui-general-english-and-exam-audit`)
+- **Digital SAT — Bluebook / Magoosh 1-by-1 Exam UI (`sat-bluebook-runner.tsx`, `desmos-calculator-drawer.tsx`, `mock-runner.tsx`, `group-adapter.ts`, `objective-question-input.tsx`)**:
+  - Digital SAT modullari (Reading & Writing + Math) endi 1-savoldan ko‘rsatadigan Bluebook interfeysida ishlaydi: R&W uchun o‘zgartiriladigan split-pane (chapda matn, o‘ngda savol va variantlar, mobilda moslashuvchan), Math uchun toza markazlashtirilgan/split ko‘rinish (MCQ + SPR grid-in).
+  - Har bir MCQ variantida `X` chiqarib tashlash (strikethrough + past shaffoflik) tugmasi qo‘shildi va urinish davomida savol kesimida saqlanadi (`sessionStorage`).
+  - SAT Math header va savol panelida bloklamaydigan, kengaytiriladigan/yon panelga mahkamlanadigan **Desmos Graphing Calculator** (`https://www.desmos.com/testing/cb-digital-sat/graphing`) hamda xavfsiz "Open in new tab" fallback qo‘shildi.
+  - SAT MCQ tanlash va counter xatosi bartaraf etildi (`parseMcqOptionBadge` prefiks tuzatildi, `sectionGroupsOf` bo‘sh massiv fallbacki tuzatildi): `D` bosilishi bilan darhol solid aktiv holatga o‘tadi va pastki panel counteri (`1/22`) zudlik bilan yangilanadi; `Previous`/`Next`, bosiladigan `1..22`/`1..27` savol raqamlari va `Question X of N` **Review Section** grid popoveri ishlaydi.
+- **IELTS & Multilevel — First-Attempt Result & Flexible Exam UI Audit (`mock_catalog.py`, `legacy_tests.py`, `exam-progress.ts`, `mock-exams-view.tsx`, `mock-exam-detail-view.tsx`, `student-tests-view.tsx`, `exam-group-block.tsx`, `cbt-section-stepper.tsx`)**:
+  - Mock va Test katalog API'larida bitta bulk so‘rov orqali talabaning birinchi yakunlangan urinish natijasi (`firstAttemptResult` — N+1 siz) qaytariladi va IELTS (Band), Multilevel (CEFR + /75), Digital SAT (/1600) hamda General English kartochkalari va overview sahifasida **First Attempt Result** nishoni ko‘rsatiladi.
+  - Mobil/planshetda IELTS Writing savol matnining (`writing-task-panel`) yashirilib qolishi, Listening/Speaking mobil pastki bo‘shlig‘i, `cbt-section-stepper` gorizontal scrollbar va uzun bo‘lim nomlarining kartochkalarda kesilishi bartaraf etildi.
+- **General English — Grammar, Reading & Interactive Sentence/Gap Checker (`general_english_checker.py`, `assessment_views.py`, `urls.py`, `general-english-checker.ts`, `SentenceGapChecker.tsx`, `attempt-review.tsx`)**:
+  - `/general-english/check-gaps` va `/general-english/check-sentence` endpointlari qo‘shildi (avval aniq javob kaliti / qoida dvigateli, ochiq gaplar uchun mavjud OpenRouter free AI fallback).
+  - `/tests` ichida **Grammar & Reading** tabiga interaktiv Gap-Fill (yashil Correct / qizil Incorrect, aniq to‘g‘ri javob va grammatik izoh), Reading Practice va **Original → Corrected** Sentence Checker ulandi; `attempt-review.tsx` ham gap-fill/grammatika savollari uchun `Original → Corrected` va izohlar bilan boyitildi.
+- **Testlar va Tekshiruvlar**:
+  - Backend: `manage.py makemigrations --check --dry-run --settings=config.settings.test` — `No changes detected` (0 ta DB migratsiya); `pytest` (jumladan yangi `test_general_english_checker.py` + SAT/catalog/grading/migration to‘plamlari) — **150 passed, 1 skipped**.
+  - Frontend: yangi `sat-bluebook-runner.spec.ts`, `first-attempt-card.spec.ts`, `SentenceGapChecker.spec.ts`; `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test -- --maxWorkers=2` — **196/196** test fayl, **1,307/1,307** test passed (EN/UZ i18n parity, hardcoded-text va design-system tekshiruvlari 100% yashil).
+
 ### 83-BLOK: Listening & Reading Bottom-Bar Scroll Sync, Audioscript Split-Pane & VPS Rollback Verification (branch `fix/deploy-and-listening-reading-root-causes`)
 - **Bottom-Bar savolga sakrash va scroll sinxronizatsiyasi (`smart-scroll.ts`, `cbt-section-stepper.tsx`, `exam-group-block.tsx`)**:
   - `findScrollContainer` endi `overflow-x-auto` jadval wrapperlari (CSS spetsifikatsiyasi bo‘yicha `overflow-y: auto` bo‘lib qoladigan va 2–8px vertikal overflow bilan scrollni tutib qoladigan) ustidan aniq `[data-scroll-panel]` konteynerini birinchi o‘rinda tanlaydi; `window` scroll bo‘lmaydigan desktop shell'da xavfsiz `element.scrollIntoView` fallbacki qo‘shildi.

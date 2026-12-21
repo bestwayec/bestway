@@ -86,7 +86,7 @@ export function ObjectiveQuestionInput({ question: q, value, onChange, unavailab
   const selected = multiple || sharedBank ? selectedObjectiveOptions(value, options) : [value];
   const hint = answerRuleHint(q);
   const hasResponse = multiple ? selected.length > 0 : !!value.trim();
-  const isShortOptions = options.length >= 4 && options.every((o) => o.trim().length <= 3);
+  const isShortOptions = !showEliminator && options.length >= 4 && options.every((o) => o.trim().length <= 3);
   const isDecisionType = !multiple && (q.type === "true_false_notgiven" || q.type === "yes_no_notgiven");
   const [eliminated, setEliminated] = React.useState<Set<string>>(() => new Set());
   const sprPreview = React.useMemo(() => (isMathSpr ? parseSatSprPreview(value) : null), [isMathSpr, value]);

@@ -115,11 +115,38 @@ def catalogue(actor, query, demo=False):
         program=active(actor,query.get('program'))
         rows=rows.filter(type='multilevel' if program=='MULTILEVEL' else 'ielts') if program else rows.none()
     total=rows.count(); page,limit=query['page'],query['limit']
+    page_rows=list(rows.order_by('-created_at')[(page-1)*limit:page*limit])
+    first_by_test={}
+    if not demo and actor and getattr(actor, 'id', None) and not staff and page_rows:
+        test_ids=[t.id for t in page_rows]
+        from django.db.models import Sum
+        max_by_test=dict(
+            Question.objects.filter(test_id__in=test_ids)
+            .values('test_id')
+            .annotate(total_max=Sum('max_score'))
+            .values_list('test_id', 'total_max')
+        )
+        for att in TestAttempt.objects.filter(
+            student_id=actor.id, test_id__in=test_ids, status='completed'
+        ).order_by('finished_at', 'started_at'):
+            if att.test_id in first_by_test:
+                continue
+            max_score=max_by_test.get(att.test_id) or 0
+            pct=round((att.total_score / max_score) * 100) if (att.total_score is not None and max_score > 0) else None
+            first_by_test[att.test_id]=dict(
+                attemptId=att.id,
+                totalScore=att.total_score,
+                maxScore=max_score or None,
+                percentage=pct,
+                finishedAt=att.finished_at or att.started_at,
+            )
     items=[]
-    for test in rows.order_by('-created_at')[(page-1)*limit:page*limit]:
+    for test in page_rows:
         sections=set(Question.objects.filter(test_id=test.id).values_list('section',flat=True))
         value=meta(test); value.pop('sectionQuestionCounts')
-        value['sections']=[s for s in SECTIONS if s in sections]; items.append(value)
+        value['sections']=[s for s in SECTIONS if s in sections]
+        value['firstAttemptResult']=first_by_test.get(test.id)
+        items.append(value)
     return items,dict(page=page,limit=limit,total=total)
 
 

@@ -426,7 +426,7 @@ export function ExamGroupBlock({
             className={cn(
               !taskOnly &&
                 !isBoundedSplit &&
-                "min-h-0 flex-1 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-12 scrollbar-thin",
+                "min-h-0 flex-1 pb-4 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-12 scrollbar-thin",
               isBoundedSplit && "flex min-h-0 flex-1 flex-col lg:h-full lg:overflow-hidden",
             )}
           >
@@ -582,7 +582,7 @@ export function ExamGroupBlock({
                           />
                         </div>
                       )}
-                      <div className="hidden space-y-3 lg:block">
+                      <div className="space-y-3">
                         {singleQuestion ? (
                           deduped.prompt ? (
                             <div
