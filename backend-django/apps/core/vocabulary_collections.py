@@ -21,12 +21,32 @@ WORD_FIELDS = {
 }
 
 
-def word_payload(word):
+def word_payload(word, vocab_set=None):
+    from .vocabulary_review import normalize_track
+
+    if vocab_set is not None:
+        vset = vocab_set
+    else:
+        state = getattr(word, "_state", None)
+        fields_cache = getattr(state, "fields_cache", {}) if state is not None else {}
+        vset = fields_cache.get("set")
+    raw_track = getattr(vset, "exam_track", VocabularyExamTrack.GENERAL) if vset is not None else VocabularyExamTrack.GENERAL
+    word_level = getattr(word, "level", "") or (getattr(vset, "level", "") if vset is not None else "")
+    collocations = getattr(word, "collocations", None)
+    clean_collocations = [c for c in collocations if isinstance(c, str) and c.strip()] if isinstance(collocations, list) else []
     return {
         "id": word.id,
         **{key: getattr(word, field) for key, (field, _) in WORD_FIELDS.items()},
         "synonyms": word.synonyms,
+        "collocations": clean_collocations,
         "level": word.level,
+        # Rich canonical aliases
+        "word": word.english,
+        "translationUz": word.uzbek,
+        "definitionEn": word.definition,
+        "phonetic": word.pronunciation,
+        "exampleSentence": word.context_sentence or "",
+        "track": normalize_track(raw_track, word_level),
     }
 
 
@@ -36,7 +56,7 @@ def snapshot(vocab_set):
         "title": vocab_set.title,
         "level": vocab_set.level,
         "examTrack": getattr(vocab_set, "exam_track", VocabularyExamTrack.GENERAL),
-        "words": [word_payload(row) for row in vocab_set.words.filter(is_archived=False)],
+        "words": [word_payload(row, vocab_set=vocab_set) for row in vocab_set.words.filter(is_archived=False)],
     }
 
 
@@ -58,14 +78,32 @@ def text(value, label, limit, required=False):
     return value.strip()
 
 
+READONLY_WORD_RESPONSE_KEYS = frozenset({
+    "wordId",
+    "setId",
+    "setTitle",
+    "deckTitle",
+    "word",
+    "translationUz",
+    "definitionEn",
+    "phonetic",
+    "exampleSentence",
+    "track",
+    "examTrack",
+    "masteryState",
+    "srs",
+})
+
+
 def clean_words(words):
     if not isinstance(words, list) or not 1 <= len(words) <= MAX_WORDS:
         invalid(f"Provide 1–{MAX_WORDS} words")
     cleaned = []
     unique = set()
     seen_ids = set()
+    allowed_keys = WORD_FIELDS.keys() | {"id", "synonyms", "collocations", "level"} | READONLY_WORD_RESPONSE_KEYS
     for row in words:
-        if not isinstance(row, dict) or set(row) - (WORD_FIELDS.keys() | {"id", "synonyms", "level"}):
+        if not isinstance(row, dict) or set(row) - allowed_keys:
             invalid("Invalid word data")
         word_id = row.get("id")
         if word_id is not None:
@@ -84,6 +122,10 @@ def clean_words(words):
         if not isinstance(synonyms, list) or len(synonyms) > 20:
             invalid("Provide up to 20 synonyms")
         entry["synonyms"] = [text(value, "synonym", 255, True) for value in synonyms]
+        collocations = row.get("collocations", [])
+        if not isinstance(collocations, list) or len(collocations) > 20:
+            invalid("Provide up to 20 collocations")
+        entry["collocations"] = [text(value, "collocation", 255, True) for value in collocations]
         level = row.get("level", "")
         if level and level not in VocabularyLevel.values:
             invalid("Invalid word level")

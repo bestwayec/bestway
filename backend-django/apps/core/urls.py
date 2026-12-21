@@ -727,6 +727,16 @@ urlpatterns = [
     path('v1/vocabulary/srs/stats', vocabulary.srs_stats_view),
     path('v1/vocabulary/srs/stats/', vocabulary.srs_stats_view),
 
+    path('vocabulary/srs/queue', vocabulary.srs_queue_view),
+    path('vocabulary/srs/queue/', vocabulary.srs_queue_view),
+    path('v1/vocabulary/srs/queue', vocabulary.srs_queue_view),
+    path('v1/vocabulary/srs/queue/', vocabulary.srs_queue_view),
+
+    path('vocabulary/srs/review', vocabulary.srs_review_view),
+    path('vocabulary/srs/review/', vocabulary.srs_review_view),
+    path('v1/vocabulary/srs/review', vocabulary.srs_review_view),
+    path('v1/vocabulary/srs/review/', vocabulary.srs_review_view),
+
     # Click-to-Vocab Lookup & Personal SRS Add
     path('vocabulary/lookup', vocabulary.vocabulary_lookup_view),
     path('vocabulary/lookup/', vocabulary.vocabulary_lookup_view),

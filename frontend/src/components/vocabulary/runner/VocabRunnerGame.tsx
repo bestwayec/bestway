@@ -1463,11 +1463,11 @@ export function VocabRunnerGame() {
       {/* Prompt Card (High-contrast, Compact & Anti-Spoiler Audio) */}
       {isPlaying && !isGameOver && currentQuestion && (
         <div
-          className="mb-2 w-full rounded-2xl border border-sky-500/35 bg-surface/95 px-4 py-2 text-center shadow-md backdrop-blur-md"
+          className="mb-2 w-full rounded-card border border-brand/35 bg-surface/95 px-4 py-2 text-center shadow-md backdrop-blur-md"
           data-testid="runner-prompt-card"
         >
           <div className="flex items-center justify-center gap-2 mb-0.5">
-            <span className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-400">
+            <span className="rounded-full bg-brand-subtle border border-brand/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand-subtle-fg">
               {currentQuestion.category}
             </span>
             <span className="text-[10px] font-semibold uppercase text-fg-muted">
@@ -1487,7 +1487,7 @@ export function VocabRunnerGame() {
                 onClick={handlePlayPromptAudio}
                 data-testid="runner-prompt-audio-btn"
                 aria-label={t("listenWord")}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-400 hover:bg-sky-500/25 transition"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-subtle px-2.5 py-1 text-xs font-bold text-brand-subtle-fg hover:bg-brand/15 transition"
               >
                 <Volume2 className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{t("listenWord")}</span>
@@ -1964,21 +1964,31 @@ export function VocabRunnerGame() {
               {/* Actions */}
               <div className="flex flex-wrap items-center gap-2">
                 {mistakes.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleRetryMissedWords}
-                    data-testid="runner-retry-missed-btn"
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 font-bold py-2.5 px-4 text-sm transition cursor-pointer"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    <span>{t("retryMissed")}</span>
-                  </button>
+                  <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={handleRetryMissedWords}
+                      data-testid="runner-retry-missed-btn"
+                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control border border-warning-border bg-warning-bg hover:bg-warning/20 text-warning font-bold py-2.5 px-4 text-sm transition cursor-pointer"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      <span>{t("retryMissed")}</span>
+                    </button>
+                    <Link
+                      href="/vocabulary/srs?queue=weak&start=1"
+                      data-testid="runner-drill-srs-link"
+                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control border border-brand/35 bg-brand-subtle hover:bg-brand/15 text-brand-subtle-fg font-bold py-2.5 px-4 text-sm transition"
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      <span>{t("drillMissedInSrs")}</span>
+                    </Link>
+                  </div>
                 )}
 
                 <button
                   type="button"
                   onClick={() => void startGame()}
-                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-brand hover:bg-brand-hover text-brand-fg font-bold py-2.5 px-4 text-sm shadow-md transition cursor-pointer"
+                  className="flex-1 min-h-11 inline-flex items-center justify-center gap-2 rounded-control bg-brand hover:bg-brand-hover text-brand-fg font-bold py-2.5 px-4 text-sm shadow-md transition cursor-pointer"
                 >
                   <RotateCcw className="h-4 w-4" />
                   <span>{t("playAgain")}</span>
@@ -1988,7 +1998,7 @@ export function VocabRunnerGame() {
                   <Link
                     href={backHref}
                     data-testid="runner-back-source-link"
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-bg-subtle hover:bg-surface-hover text-fg font-semibold py-2.5 px-4 text-sm transition"
+                    className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-control border border-border-strong bg-bg-subtle hover:bg-surface-hover text-fg font-semibold py-2.5 px-4 text-sm transition"
                   >
                     <ArrowLeft className="h-4 w-4" />
                     <span>{backLabel}</span>
@@ -2000,7 +2010,7 @@ export function VocabRunnerGame() {
                       isGameOverRef.current = false;
                       setIsGameOver(false);
                     }}
-                    className="rounded-xl border border-border-strong bg-bg-subtle hover:bg-surface-hover text-fg font-semibold py-2.5 px-4 text-sm transition cursor-pointer"
+                    className="min-h-11 rounded-control border border-border-strong bg-bg-subtle hover:bg-surface-hover text-fg font-semibold py-2.5 px-4 text-sm transition cursor-pointer"
                   >
                     {t("changeDeck")}
                   </button>
@@ -2012,7 +2022,7 @@ export function VocabRunnerGame() {
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 font-bold py-2.5 px-3.5 text-sm transition"
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-control border border-brand/35 bg-brand-subtle hover:bg-brand/15 text-brand-subtle-fg font-bold py-2.5 px-3.5 text-sm transition"
                 >
                   <Send className="h-4 w-4" />
                 </a>
