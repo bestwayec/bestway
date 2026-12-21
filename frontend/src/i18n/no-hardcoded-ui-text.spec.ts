@@ -101,6 +101,9 @@ const FILES = [
   "src/components/exam-builder/SmartBulkImportModal.tsx",
   "src/components/staff/staff-view.tsx",
   "src/components/users/user-form-dialog.tsx",
+  "src/components/mock/sat-bluebook-runner.tsx",
+  "src/components/mock/desmos-calculator-drawer.tsx",
+  "src/components/general-english/SentenceGapChecker.tsx",
 ];
 
 /** Microphone and recording screens: every message the student reads comes from the catalogue (no literal in either language). */

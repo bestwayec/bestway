@@ -566,7 +566,7 @@ export function CbtSectionStepper({
             <div
               ref={partPaletteRef}
               data-testid="part-palette"
-              className="hidden min-w-0 flex-1 flex-wrap items-center gap-1 px-0.5 py-0.5 md:flex xl:order-2 xl:flex-nowrap xl:overflow-x-auto"
+              className="hidden min-w-0 flex-1 flex-wrap items-center gap-1 px-0.5 py-0.5 md:flex xl:order-2 xl:flex-nowrap xl:overflow-x-auto scrollbar-thin"
               role="toolbar"
               aria-label={t("partQuestions", { part: partStats[activePartIndex]?.label ?? "" })}
               onKeyDown={onPaletteKeyDown}

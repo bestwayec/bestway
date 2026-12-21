@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   AlertTriangle,
+  Calculator,
   Clock,
   CheckCircle2,
   Keyboard,
@@ -74,6 +75,8 @@ import type { ListeningSchedule } from "@/lib/listening-schedule";
 import { ExamSessionGate, useExamSession } from "./exam-session-gate";
 import { MicCheckModal } from "./mic-check-modal";
 import { CbtSectionStepper } from "./cbt-section-stepper";
+import { SatBluebookRunner } from "./sat-bluebook-runner";
+import { isSatMathSkill, isSatSkill } from "@/lib/sat";
 import { SectionTransitionModal } from "./section-transition-modal";
 import {
   CBT_ANNOTATIONS_UPDATED_EVENT,
@@ -183,7 +186,7 @@ function countAnswered(exam: MockExamDetail, answers: Record<string, string>, au
 type SectionGroupShape = { title?: string | null; hasAudio?: boolean; questions?: Array<{ id: string; number?: number; displayNumber?: number | null; type?: unknown }> };
 function sectionGroupsOf(section: unknown): SectionGroupShape[] {
   const value = section as { groups?: unknown; parts?: unknown } | null | undefined;
-  if (value?.groups) return value.groups as SectionGroupShape[];
+  if (Array.isArray(value?.groups) && value.groups.length > 0) return value.groups as SectionGroupShape[];
   return (value?.parts as SectionGroupShape[] | undefined) || [];
 }
 
@@ -193,6 +196,8 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   const tm = useTranslations("errorPanel");
   const tr = useTranslations("mock.runnerUx");
   const ts = useTranslations("mock.sectionStart");
+  const tSat = useTranslations("mock.satRunner");
+  const [satCalcOpen, setSatCalcOpen] = React.useState(false);
   const examQ = useMockExam(attempt.examId);
   const audioTimestampsQ = useAudioTimestamps(attempt.examId);
   const exam = React.useMemo(() => practiceExam(examQ.data, attempt), [examQ.data, attempt]);
@@ -1464,6 +1469,20 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           </span>
           <SaveStatusChip state={shownSaveState} compact label={tr(saveLabelKey(shownSaveState, storageUnavailable))} />
           {(saveState === "error" || saveState === "offline") && <button type="button" className="hidden min-h-[36px] shrink-0 px-1 text-xs font-semibold text-brand underline-offset-2 hover:underline sm:inline" onClick={() => flush(true)}>{tr("saveRetry")}</button>}
+          {isSatMathSkill(section?.skill) && (
+            <Button
+              type="button"
+              size="sm"
+              variant={satCalcOpen ? "primary" : "outline"}
+              data-testid="header-sat-calculator-btn"
+              aria-pressed={satCalcOpen}
+              onClick={() => setSatCalcOpen((open) => !open)}
+              className="h-8 shrink-0 gap-1.5 px-2.5 text-xs font-semibold touch-manipulation"
+            >
+              <Calculator className="size-3.5 shrink-0" aria-hidden />
+              <span className="hidden sm:inline">{tSat("calculator")}</span>
+            </Button>
+          )}
           <RunnerTools
             infoOpen={infoOpen}
             onInfo={() => setInfoOpen((open) => !open)}
@@ -1621,6 +1640,28 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
               simulatorMode={simulatorMode}
               flaggedQuestions={flaggedQuestions}
               onToggleFlag={toggleQuestionFlag}
+            /> : (exam.type === "sat" || isSatSkill(section.skill)) ? <SatBluebookRunner
+              key={section.id}
+              attemptId={attempt.id}
+              skill={section.skill}
+              sectionTitle={section.title || t(`skills.${section.skill}`)}
+              groups={section.groups || (section as any).parts || []}
+              answers={answers}
+              onAnswer={setAnswer}
+              flaggedQuestions={flaggedQuestions}
+              unconfirmedQuestions={unconfirmedQuestions}
+              onToggleFlag={toggleQuestionFlag}
+              onActiveQuestionChange={(number) => {
+                const sectionId = section?.id ?? null;
+                setActiveQuestion((current) => (current.section === sectionId && current.number === number ? current : { section: sectionId, number }));
+              }}
+              onNextSection={() => setShowAdvanceConfirm(true)}
+              onSubmitSection={() => { void doSubmit(false); }}
+              isLastSection={activeSection >= exam.sections.length - 1}
+              isFullTest={isFullTest}
+              disabled={timeUp && attempt.status === "in_progress"}
+              calculatorOpen={satCalcOpen}
+              onCalculatorOpenChange={setSatCalcOpen}
             /> : <CbtSectionStepper
               // A new section starts on its first part (its own part and question state).
               key={section.id}

@@ -440,6 +440,14 @@ export interface TelegramLinkToken {
 
 /* ── Tests ───────────────────────────────────────────────────────────────── */
 
+export interface TestFirstAttemptResult {
+  attemptId: string;
+  totalScore: number | null;
+  maxScore: number | null;
+  percentage: number | null;
+  finishedAt: string | null;
+}
+
 export interface TestListItem {
   id: string;
   type: TestType;
@@ -450,6 +458,7 @@ export interface TestListItem {
   durationMinutes: number | null;
   questionCount: number;
   sections: TestSection[];
+  firstAttemptResult?: TestFirstAttemptResult | null;
 }
 
 export interface TestQuestionFull {
@@ -665,6 +674,19 @@ export interface MockExamImportRef {
 /** DRAFT → VALIDATED → PUBLISHED → ARCHIVED (staff responses only). */
 export type ExamLifecycle = "draft" | "validated" | "published" | "archived";
 
+export interface FirstAttemptResult {
+  attemptId: string;
+  examType?: MockExamType | string | null;
+  gradingSystem?: "ielts" | "multilevel" | "sat" | string | null;
+  flowMode?: string | null;
+  overallBand: number | null;
+  overallScore: number | null;
+  cefrLevel: string | null;
+  rawScores?: Record<string, { score: number; max: number; answered?: number }> | null;
+  satScores?: SatScoreBreakdown | null;
+  submittedAt: string | null;
+}
+
 export interface MockExamListItem {
   id: string;
   lifecycle?: ExamLifecycle;
@@ -691,6 +713,7 @@ export interface MockExamListItem {
   price: number;
   access: MockAccess;
   imported: MockExamImportRef | null;
+  firstAttemptResult?: FirstAttemptResult | null;
 }
 
 /** Runner savoli — o'quvchiga to'g'ri javobsiz; xodimga `correctAnswers` qo'shiladi */
@@ -820,6 +843,7 @@ export interface MockExamDetail extends MockExamStructure {
   price: number;
   isFreeForApproved: boolean;
   access: MockAccess;
+  firstAttemptResult?: FirstAttemptResult | null;
 }
 
 /** POST /mock/exams/:id/start */

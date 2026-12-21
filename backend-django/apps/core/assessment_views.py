@@ -75,6 +75,34 @@ def instant_evaluate_view(request):
     )
     return success(result)
 
+
+@api_view(['POST'])
+@permission_classes([Authenticated])
+def general_english_check_gaps_view(request):
+    """Rule-based gap-fill & grammar correctness checker returning green/red verdicts and explanations."""
+    from . import general_english_checker
+    data = request.data or {}
+    items = data.get('items')
+    if not isinstance(items, list) or not items:
+        from .domain_contracts import invalid
+        invalid('items must be a non-empty list')
+    return success(general_english_checker.check_gap_fill(items))
+
+
+@api_view(['POST'])
+@permission_classes([Authenticated])
+def general_english_check_sentence_view(request):
+    """Sentence correctness checker: answer-key / rule-based first, OpenRouter free AI fallback for open-ended checks."""
+    from . import general_english_checker
+    data = request.data or {}
+    sentence = data.get('sentence') or data.get('text') or ''
+    if not isinstance(sentence, str) or not sentence.strip():
+        from .domain_contracts import invalid
+        invalid('sentence should not be empty')
+    expected = data.get('expected') or data.get('correctAnswer') or data.get('correctAnswers')
+    use_ai = bool(data.get('useAiFallback', True))
+    return success(general_english_checker.check_sentence(sentence, expected, use_ai_fallback=use_ai))
+
 @api_view(['POST'])
 @permission_classes([roles('teacher', 'admin', 'super_admin')])
 @transaction.atomic

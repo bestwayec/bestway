@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Clock, FileText, ListChecks, Play } from "lucide-react";
+import { Award, Clock, FileText, ListChecks, Play } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Link, useRouter } from "@/i18n/navigation";
@@ -16,6 +16,7 @@ import { useStudentProgramScope } from "@/hooks/use-exam-programs";
 import { ApiError } from "@/lib/api-client";
 import { ExamTrackSelector } from '@/components/profile/exam-track-selector';
 import { ExamTrackRequired } from '@/components/exam-track/exam-track-required';
+import { SentenceGapChecker } from '@/components/general-english/SentenceGapChecker';
 import type { AttemptStatus } from "@/lib/types";
 
 const STATUS_TONE: Record<AttemptStatus, "success" | "warning" | "info"> = {
@@ -26,10 +27,11 @@ const STATUS_TONE: Record<AttemptStatus, "success" | "warning" | "info"> = {
 
 export function StudentTestsView() {
   const t = useTranslations("tests");
+  const tGe = useTranslations("generalEnglish");
   const tc = useTranslations("common");
   const format = useFormatter();
   const router = useRouter();
-  const [tab, setTab] = React.useState<"available" | "results">("available");
+  const [tab, setTab] = React.useState<"available" | "results" | "practice">("available");
 
   const testsQ = useTests();
   const attemptsQ = useMyAttempts();
@@ -49,18 +51,21 @@ export function StudentTestsView() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto max-w-4xl">
       <PageHeader title={t("title")} />
       <ExamTrackSelector />
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as "available" | "results")} className="mb-4">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as "available" | "results" | "practice")} className="mb-4">
         <TabsList>
           <TabsTrigger value="available">{t("available")}</TabsTrigger>
           <TabsTrigger value="results">{t("myResults")}</TabsTrigger>
+          <TabsTrigger value="practice">{tGe("tabPractice")}</TabsTrigger>
         </TabsList>
       </Tabs>
 
-      {tab === "available" ? (
+      {tab === "practice" ? (
+        <SentenceGapChecker />
+      ) : tab === "available" ? (
         scope.needsProgramSelection ? (
           <ExamTrackRequired />
         ) : testsQ.isError ? (
@@ -73,8 +78,28 @@ export function StudentTestsView() {
           <EmptyState icon={FileText} title={t("noTests")} />
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
-            {testsQ.data!.map((test) => (
-              <Card key={test.id} className="flex flex-col p-5">
+            {testsQ.data!.map((test) => {
+              const fallbackFirst = (attemptsQ.data ?? [])
+                .filter((a) => a.testId === test.id && a.status === "completed")
+                .sort((a, b) => Date.parse(a.finishedAt ?? a.startedAt) - Date.parse(b.finishedAt ?? b.startedAt))[0];
+              const first = test.firstAttemptResult ?? (fallbackFirst
+                ? {
+                    attemptId: fallbackFirst.id,
+                    totalScore: fallbackFirst.totalScore,
+                    maxScore: null,
+                    percentage: null,
+                    finishedAt: fallbackFirst.finishedAt ?? fallbackFirst.startedAt,
+                  }
+                : null);
+              const scoreText = first
+                ? first.maxScore && first.totalScore != null
+                  ? `${first.totalScore}/${first.maxScore}${first.percentage != null ? ` (${first.percentage}%)` : ""}`
+                  : first.totalScore != null
+                    ? `${first.totalScore} ${t("practicePoints")}`
+                    : null
+                : null;
+              return (
+              <Card key={test.id} className="flex flex-col p-5" data-testid={`test-card-${test.id}`}>
                 <div className="flex items-center gap-2">
                   <Badge variant="brand">{test.type.toUpperCase()}</Badge>
                   {test.isDemo && <Badge variant="info">{t("demo")}</Badge>}
@@ -93,6 +118,16 @@ export function StudentTestsView() {
                     </span>
                   )}
                 </div>
+                {first && scoreText && (
+                  <Link
+                    href={`/tests/attempt/${first.attemptId}`}
+                    data-testid={`test-first-attempt-badge-${test.id}`}
+                    className="mt-2 inline-flex max-w-full items-center gap-1.5 self-start rounded-chip border border-brand/30 bg-brand-subtle px-2.5 py-0.5 text-xs font-semibold text-brand-subtle-fg transition-colors hover:border-brand/60 tabular-nums"
+                  >
+                    <Award className="size-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{t("firstAttemptResult", { score: scoreText })}</span>
+                  </Link>
+                )}
                 <div className="mt-2 flex flex-wrap gap-1">
                   {test.sections.map((s) => (
                     <span key={s} className="rounded-full bg-bg-subtle px-2 py-0.5 text-[11px] text-fg-muted">
@@ -110,7 +145,8 @@ export function StudentTestsView() {
                   {t("start")}
                 </Button>
               </Card>
-            ))}
+              );
+            })}
           </div>
         )
       ) : scope.needsProgramSelection ? (
