@@ -333,3 +333,20 @@ class SrsQueueOrderingStatsAndZeroNPlusOneTests(TestCase):
         self.assertEqual(data["masteryBreakdown"]["mastered"], 1)
         self.assertEqual(data["masteryBreakdown"]["learning"], 1)
         self.assertEqual(data["masteryBreakdown"]["masteredPercent"], 50.0)
+
+    def test_collection_detail_roundtrip_patch_accepts_rich_word_payloads(self):
+        self._create_word(self.ielts_set, 401)
+        self._create_word(self.ielts_set, 402)
+        teacher_client = APIClient()
+        teacher_client.force_authenticate(user=self.teacher)
+
+        detail = teacher_client.get(f"/v1/vocabulary/sets/{self.ielts_set.id}").data["data"]
+        revised = [{**w} for w in detail["words"]]
+        revised[0]["definition"] = "Updated academic definition"
+        patch_res = teacher_client.patch(
+            f"/v1/vocabulary/sets/{self.ielts_set.id}",
+            {"revision": detail["revision"], "words": revised},
+            format="json",
+        )
+        self.assertEqual(patch_res.status_code, 200)
+        self.assertEqual(patch_res.data["data"]["revision"], detail["revision"] + 1)
