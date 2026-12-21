@@ -77,6 +77,7 @@ const MIGRATED: Record<string, { neutralOnly?: boolean }> = {
   "src/components/exam-builder/WritingTaskEditor.tsx": {},
   "src/components/vocabulary/VocabularyCatalogView.tsx": {},
   "src/components/vocabulary/VocabularyQuizRunner.tsx": {},
+  "src/components/vocabulary/VocabStudyEngine.tsx": {},
   "src/components/vocabulary/VocabBattleHost.tsx": {},
   "src/components/vocabulary/VocabBattlePlayer.tsx": {},
   "src/components/vocabulary/battle-answer-styles.ts": { neutralOnly: true },

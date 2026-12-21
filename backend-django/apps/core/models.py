@@ -104,6 +104,7 @@ class VocabularyWord(models.Model):
     part_of_speech = models.CharField(max_length=50, null=True, blank=True)
     definition = models.TextField(blank=True, default="")
     synonyms = models.JSONField(default=list, blank=True)
+    collocations = models.JSONField(default=list, blank=True)
     level = models.CharField(max_length=20, choices=VocabularyLevel.choices, blank=True, default="")
     pronunciation = models.CharField(max_length=255, blank=True, default="")
     audio_url = models.URLField(max_length=500, blank=True, default="")
@@ -171,12 +172,16 @@ class UserWeakWord(models.Model):
     next_review_at = models.DateTimeField(null=True, blank=True)
     review_count = models.PositiveIntegerField(default=0)
     interval_days = models.PositiveIntegerField(default=0)
+    ease_factor = models.FloatField(default=2.5)
     lapses = models.PositiveIntegerField(default=0)
 
     class Meta:
         db_table = "UserWeakWord"
         unique_together = ("student", "word")
         ordering = ["-mistake_count", "-last_reviewed"]
+        indexes = [
+            models.Index(fields=["student", "next_review_at"], name="user_weak_word_due_idx"),
+        ]
 
     def __str__(self):
         return f"{self.student_id} - {self.word_id} (mistakes: {self.mistake_count})"
@@ -189,6 +194,8 @@ class VocabularyReviewEvent(models.Model):
     correct = models.BooleanField()
     interval_days = models.PositiveIntegerField()
     mastered = models.BooleanField()
+    rating = models.CharField(max_length=16, blank=True, default="")
+    ease_factor = models.FloatField(default=2.5)
 
     class Meta:
         indexes = [models.Index(fields=["review", "-reviewed_at"], name="vocab_review_event_history")]

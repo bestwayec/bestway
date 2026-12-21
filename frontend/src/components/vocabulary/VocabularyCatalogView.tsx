@@ -5,9 +5,11 @@ import { useTranslations } from "next-intl";
 import {
   BookA,
   BookOpen,
+  CheckCircle2,
   ChevronRight,
   ClipboardCheck,
   FileSpreadsheet,
+  Flame,
   Gamepad2,
   Layers,
   Play,
@@ -15,6 +17,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Target,
   Zap,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
@@ -37,12 +40,17 @@ export interface VocabularySetSummary {
   description?: string;
   level: string;
   examTrack?: string;
+  track?: string;
   groupId?: string | null;
   groupName?: string | null;
   createdById?: string;
   canEdit?: boolean;
   createdByName?: string;
   wordCount: number;
+  masteredCount?: number;
+  dueCount?: number;
+  weakCount?: number;
+  masteredPercent?: number;
   createdAt: string;
   userLastScore?: number | null;
   userBestPercentage?: number | null;
@@ -54,11 +62,26 @@ export interface SrsWordPreview {
   uzbek: string;
   mistakeCount?: number;
   isMastered?: boolean;
+  masteryState?: "new" | "learning" | "review" | "mastered";
 }
 
 export interface SrsStats {
   totalWeakWords: number;
+  totalDueWords?: number;
   totalMasteredWords: number;
+  dailyReviewedCount?: number;
+  dailyGoal?: number;
+  dailyGoalProgress?: number;
+  currentStreak?: number;
+  accuracyPercent?: number;
+  masteryBreakdown?: {
+    new: number;
+    learning: number;
+    review: number;
+    mastered: number;
+    total: number;
+    masteredPercent: number;
+  };
   personalSetId?: string | null;
   canPlayRunner?: boolean;
   weakWords: SrsWordPreview[];
@@ -79,20 +102,34 @@ export interface AssignedVocabHomeworkItem {
 const ALL_LEVELS = "ALL";
 const LEVELS = [ALL_LEVELS, "A1", "A2", "B1", "B2", "C1", "C2", "ACADEMIC"];
 
-export type CatalogTrackTab = "all" | "ielts" | "multilevel" | "sat" | "saved";
+export type CatalogTrackTab = "all" | "ielts" | "multilevel" | "sat" | "general_english" | "saved";
 
 const TRACK_TABS: ReadonlyArray<{ id: CatalogTrackTab; labelKey: string }> = [
   { id: "all", labelKey: "trackAll" },
   { id: "ielts", labelKey: "trackIelts" },
   { id: "multilevel", labelKey: "trackMultilevel" },
   { id: "sat", labelKey: "trackSat" },
+  { id: "general_english", labelKey: "trackGeneral" },
   { id: "saved", labelKey: "trackSaved" },
 ];
 
-export function matchesExamTrack(setItem: Pick<VocabularySetSummary, "examTrack" | "level">, tab: CatalogTrackTab): boolean {
+export function matchesExamTrack(
+  setItem: Pick<VocabularySetSummary, "examTrack" | "level" | "track">,
+  tab: CatalogTrackTab,
+): boolean {
   if (tab === "all" || tab === "saved") return true;
-  const track = (setItem.examTrack ?? "").toLowerCase();
+  const track = (setItem.examTrack ?? setItem.track ?? "").toLowerCase();
   const level = (setItem.level ?? "").toLowerCase();
+  if (tab === "general_english") {
+    const isSpecialExam =
+      track === "ielts" ||
+      track === "multilevel" ||
+      track === "sat" ||
+      level === "ielts" ||
+      level === "multilevel" ||
+      level === "sat";
+    return track === "general_english" || track === "general" || !isSpecialExam;
+  }
   return track === tab || level === tab;
 }
 
@@ -241,24 +278,106 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
         </div>
       </div>
 
-      {/* Daily review: the first thing to do when there are words to review (spaced repetition). */}
-      {srsStats && srsStats.totalWeakWords > 0 && (
-        <section aria-label={tc("srsTitle")} className="flex flex-col justify-between gap-4 rounded-card border border-border bg-surface p-5 sm:flex-row sm:items-center">
-          <div className="min-w-0">
-            <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-fg">
-              <span>{tc("srsTitle")}</span>
-              <Badge variant="neutral" className="shrink-0 whitespace-nowrap px-2 text-xs tabular-nums">
-                {tc("srsCount", { count: srsStats.totalWeakWords })}
-              </Badge>
-            </h2>
-            <p className="mt-1 text-sm text-fg-muted">{tc("srsBody")}</p>
+      {/* Unified Vocab Dashboard KPI Summary Strip */}
+      {srsStats && (
+        <section
+          aria-label={tc("srsTitle")}
+          data-testid="vocab-dashboard-summary"
+          className="space-y-4 rounded-card border border-border bg-surface p-5"
+        >
+          <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-card border border-brand/35 bg-brand-subtle p-4">
+              <dt className="flex items-center justify-between text-xs font-semibold text-brand-subtle-fg">
+                <span>{tc("kpiDueToday")}</span>
+                <Sparkles className="h-4 w-4" aria-hidden />
+              </dt>
+              <dd className="mt-1.5 text-2xl font-bold tabular-nums text-fg" data-testid="kpi-due-today">
+                {srsStats.totalDueWords ?? srsStats.totalWeakWords}
+              </dd>
+            </div>
+
+            <div className="rounded-card border border-border bg-bg-subtle p-4">
+              <dt className="flex items-center justify-between text-xs font-semibold text-fg-muted">
+                <span>{tc("kpiWeakWords")}</span>
+                <Target className="h-4 w-4 text-warning" aria-hidden />
+              </dt>
+              <dd className="mt-1.5 text-2xl font-bold tabular-nums text-fg" data-testid="kpi-weak-words">
+                {srsStats.totalWeakWords}
+              </dd>
+            </div>
+
+            <div className="rounded-card border border-border bg-bg-subtle p-4">
+              <dt className="flex items-center justify-between text-xs font-semibold text-fg-muted">
+                <span>{tc("kpiMastered")}</span>
+                <CheckCircle2 className="h-4 w-4 text-success" aria-hidden />
+              </dt>
+              <dd className="mt-1.5 text-2xl font-bold tabular-nums text-fg" data-testid="kpi-mastered-pct">
+                {srsStats.masteryBreakdown?.masteredPercent ??
+                  (srsStats.totalWeakWords + srsStats.totalMasteredWords > 0
+                    ? Math.round(
+                        (srsStats.totalMasteredWords /
+                          (srsStats.totalWeakWords + srsStats.totalMasteredWords)) *
+                          100,
+                      )
+                    : 0)}
+                %
+              </dd>
+            </div>
+
+            <div className="rounded-card border border-border bg-bg-subtle p-4">
+              <dt className="flex items-center justify-between text-xs font-semibold text-fg-muted">
+                <span>{tc("kpiDailyStreak")}</span>
+                <Flame className="h-4 w-4 text-warning" aria-hidden />
+              </dt>
+              <dd className="mt-1.5 text-2xl font-bold tabular-nums text-fg" data-testid="kpi-daily-streak">
+                {tc("streakDays", { count: srsStats.currentStreak ?? 0 })}
+              </dd>
+            </div>
+          </dl>
+
+          <div className="flex flex-col justify-between gap-4 border-t border-border pt-4 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-fg-muted">
+                <span>
+                  {tc("dailyGoalLabel", {
+                    done: srsStats.dailyReviewedCount ?? 0,
+                    goal: srsStats.dailyGoal ?? 20,
+                  })}
+                </span>
+                <span className="font-mono font-semibold text-fg">
+                  {srsStats.dailyGoalProgress ?? 0}%
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-bg-subtle">
+                <div
+                  className="h-full rounded-full bg-brand transition-all duration-base"
+                  style={{ width: `${Math.min(100, srsStats.dailyGoalProgress ?? 0)}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Link href="/vocabulary/srs?queue=due&start=1" data-testid="dashboard-study-due-link">
+                <Button
+                  className="min-h-10 bg-brand font-semibold text-brand-fg hover:bg-brand-hover"
+                  disabled={(srsStats.totalDueWords ?? srsStats.totalWeakWords) === 0}
+                >
+                  <Sparkles className="mr-1.5 h-4 w-4" />
+                  {tc("studyDueCta")}
+                </Button>
+              </Link>
+              <Link href="/vocabulary/srs?queue=weak&start=1" data-testid="dashboard-drill-weak-link">
+                <Button
+                  variant="outline"
+                  className="min-h-10"
+                  disabled={srsStats.totalWeakWords === 0}
+                >
+                  <Target className="mr-1.5 h-4 w-4 text-warning" />
+                  {tc("drillWeakCta")}
+                </Button>
+              </Link>
+            </div>
           </div>
-          <Link href="/vocabulary/srs" className="shrink-0">
-            <Button className="w-full bg-brand font-semibold text-brand-fg hover:bg-brand-hover sm:w-auto">
-              <Sparkles className="mr-2 h-4 w-4" />
-              {tc("srsCta")}
-            </Button>
-          </Link>
         </section>
       )}
 
@@ -506,7 +625,7 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {filteredSets.map((s) => {
                 const hasScore = s.userBestPercentage !== null && s.userBestPercentage !== undefined;
-                const trackKey = (s.examTrack ?? "").toLowerCase();
+                const trackKey = (s.examTrack ?? s.track ?? "").toLowerCase();
                 const trackBadge =
                   trackKey === "ielts"
                     ? tc("examTrackBadgeIelts")
@@ -514,7 +633,15 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
                       ? tc("examTrackBadgeMultilevel")
                       : trackKey === "sat"
                         ? tc("examTrackBadgeSat")
-                        : null;
+                        : trackKey === "general" || trackKey === "general_english"
+                          ? tc("examTrackBadgeGeneral")
+                          : null;
+                const masteredCount = s.masteredCount ?? 0;
+                const masteredPct =
+                  s.masteredPercent ??
+                  (s.wordCount > 0 ? Math.round((masteredCount / s.wordCount) * 100) : 0);
+                const dueCount = s.dueCount ?? 0;
+                const weakCount = s.weakCount ?? 0;
                 return (
                   <div
                     key={s.id}
@@ -548,6 +675,37 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
                         )}
                       </div>
 
+                      {/* Deck Mastery Progress Bar */}
+                      <div className="space-y-1.5" data-testid={`set-mastery-${s.id}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-fg-muted">
+                          <span>
+                            {tc("deckMastery", {
+                              percent: Math.round(masteredPct),
+                              mastered: masteredCount,
+                              total: s.wordCount,
+                            })}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {dueCount > 0 && (
+                              <span className="rounded-full bg-brand-subtle px-1.5 py-0.5 text-[10px] font-semibold text-brand-subtle-fg tabular-nums">
+                                {tc("deckDueBadge", { count: dueCount })}
+                              </span>
+                            )}
+                            {weakCount > 0 && (
+                              <span className="rounded-full bg-warning-bg px-1.5 py-0.5 text-[10px] font-semibold text-warning tabular-nums">
+                                {tc("deckWeakBadge", { count: weakCount })}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-subtle">
+                          <div
+                            className="h-full rounded-full bg-brand transition-all duration-base"
+                            style={{ width: `${Math.min(100, Math.max(0, masteredPct))}%` }}
+                          />
+                        </div>
+                      </div>
+
                       {s.groupName && (
                         <div className="inline-flex items-center gap-1.5 text-[11px] text-fg-muted bg-bg-subtle/50 px-2.5 py-1 rounded-md">
                           <Layers className="h-3 w-3" />
@@ -576,6 +734,21 @@ export function VocabularyCatalogView({ userRole = "student" }: { userRole?: str
                             <Button className="min-h-10 w-full bg-brand text-brand-fg font-medium whitespace-nowrap hover:bg-brand-hover">
                               <Play className="mr-1.5 h-4 w-4 shrink-0" />
                               <span>{tc("startPractice")}</span>
+                            </Button>
+                          </Link>
+
+                          <Link
+                            href={`/vocabulary/srs?setId=${encodeURIComponent(s.id)}&queue=deck&start=1`}
+                            className="shrink-0"
+                          >
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="min-h-10 border-border text-fg whitespace-nowrap hover:border-brand/40"
+                              data-testid={`set-flashcards-${s.id}`}
+                            >
+                              <Sparkles className="mr-1.5 h-4 w-4 shrink-0 text-brand" />
+                              <span>{tc("deckFlashcards")}</span>
                             </Button>
                           </Link>
 

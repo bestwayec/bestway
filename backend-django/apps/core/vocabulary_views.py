@@ -1,7 +1,7 @@
 """REST API views for the Vocabulary Engine, Quizzes, SRS, and Excel Export."""
 from django.core import signing
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
@@ -88,7 +88,10 @@ def vocabulary_sets_view(request):
     require_authenticated(request)
 
     if request.method == "GET":
-        qs = VocabularySet.objects.select_related("group", "created_by").prefetch_related("words")
+        qs = (
+            VocabularySet.objects.select_related("group", "created_by")
+            .annotate(active_word_count=Count("words", filter=Q(words__is_archived=False)))
+        )
         visible = visible_collections(request.user)
         if visible is not None:
             qs = qs.filter(visible)
@@ -104,31 +107,82 @@ def vocabulary_sets_view(request):
             qs = qs.filter(created_by_id=request.user.id)
         if level:
             qs = qs.filter(level=level)
-        if exam_track and exam_track != "all":
-            qs = qs.filter(Q(exam_track=exam_track) | Q(level__iexact=exam_track))
+        track_filter = vocabulary_review.track_db_filter(exam_track)
+        if track_filter is not None:
+            db_track, lvl_match = track_filter
+            qs = qs.filter(Q(exam_track=db_track) | Q(level__iexact=lvl_match))
 
-        # For students: include their last attempt and best score
+        sets_list = list(qs)
+        set_ids = [s.id for s in sets_list]
+
+        # For students: include their last attempt and best score (1 query)
         user_id = request.user.id
         user_attempts = {
             a.set_id: a
-            for a in VocabularyAttempt.objects.filter(student_id=user_id).order_by("completed_at")
-        }
+            for a in VocabularyAttempt.objects.filter(student_id=user_id, set_id__in=set_ids).order_by("completed_at")
+        } if set_ids else {}
+
+        # Single grouped SRS fetch across all returned sets (zero N+1)
+        now = timezone.now()
+        progress_by_set: dict[str, dict[str, int]] = {}
+        if set_ids:
+            srs_rows = UserWeakWord.objects.filter(
+                student_id=user_id,
+                word__set_id__in=set_ids,
+                word__is_archived=False,
+            ).values(
+                "word__set_id",
+                "is_mastered",
+                "next_review_at",
+                "lapses",
+                "mistake_count",
+                "correct_streak",
+                "interval_days",
+                "review_count",
+                "ease_factor",
+            )
+            for row in srs_rows:
+                sid = row["word__set_id"]
+                bucket = progress_by_set.setdefault(
+                    sid, {"mastered": 0, "review": 0, "learning": 0, "due": 0, "weak": 0, "tracked": 0}
+                )
+                bucket["tracked"] += 1
+                row_ns = type("Row", (), row)()
+                state = vocabulary_review.classify_mastery_state(row_ns)
+                if state in bucket:
+                    bucket[state] += 1
+                if vocabulary_review.is_due_word(row_ns, now):
+                    bucket["due"] += 1
+                if vocabulary_review.is_weak_word(row_ns):
+                    bucket["weak"] += 1
 
         data = []
-        for s in qs:
+        for s in sets_list:
             att = user_attempts.get(s.id)
+            word_count = int(getattr(s, "active_word_count", 0) or 0)
+            prog = progress_by_set.get(s.id, {"mastered": 0, "review": 0, "learning": 0, "due": 0, "weak": 0, "tracked": 0})
+            new_count = max(0, word_count - prog["tracked"])
+            mastered_pct = round(100.0 * prog["mastered"] / word_count, 1) if word_count > 0 else 0.0
             data.append({
                 "id": s.id,
                 "title": s.title,
                 "description": s.description,
                 "level": s.level,
                 "examTrack": s.exam_track,
+                "track": vocabulary_review.normalize_track(s.exam_track, s.level),
                 "groupId": s.group_id,
                 "groupName": s.group.name if s.group else None,
                 "createdById": s.created_by_id,
                 "createdByName": getattr(s.created_by, "name", "") if s.created_by else "",
                 "canEdit": can_manage_set(request.user, s),
-                "wordCount": s.words.filter(is_archived=False).count(),
+                "wordCount": word_count,
+                "masteredCount": prog["mastered"],
+                "dueCount": prog["due"],
+                "weakCount": prog["weak"],
+                "learningCount": prog["learning"],
+                "reviewCount": prog["review"],
+                "newCount": new_count,
+                "masteredPercent": mastered_pct,
                 "createdAt": s.created_at.isoformat(),
                 "userBestPercentage": round(att.percentage, 1) if att else None,
                 "myAttempt": {
@@ -220,7 +274,34 @@ def vocabulary_set_detail_view(request, set_id):
         vocab_set.delete()
         return success({"deleted": True})
 
-    words = vocabulary_collections.snapshot(vocab_set)["words"]
+    active_words = list(vocab_set.words.filter(is_archived=False))
+    now = timezone.now()
+    reviews_by_word: dict[str, UserWeakWord] = {}
+    if active_words:
+        reviews_by_word = {
+            r.word_id: r
+            for r in UserWeakWord.objects.filter(
+                student_id=request.user.id,
+                word_id__in=[w.id for w in active_words],
+            )
+        }
+
+    words = []
+    mastery_summary = {"new": 0, "learning": 0, "review": 0, "mastered": 0, "due": 0, "weak": 0}
+    for w in active_words:
+        rev = reviews_by_word.get(w.id)
+        payload_word = vocabulary_review.serialize_rich_word(w, rev, now=now, vocab_set=vocab_set)
+        words.append(payload_word)
+        state = payload_word["masteryState"]
+        mastery_summary[state] = mastery_summary.get(state, 0) + 1
+        if payload_word["srs"]["isDue"]:
+            mastery_summary["due"] += 1
+        if payload_word["srs"]["isWeak"]:
+            mastery_summary["weak"] += 1
+
+    total_w = len(active_words)
+    mastery_summary["total"] = total_w
+    mastery_summary["masteredPercent"] = round(100.0 * mastery_summary["mastered"] / total_w, 1) if total_w > 0 else 0.0
 
     # Student's attempt history on this set
     attempts = [
@@ -245,20 +326,23 @@ def vocabulary_set_detail_view(request, set_id):
         "description": vocab_set.description,
         "level": vocab_set.level,
         "examTrack": getattr(vocab_set, "exam_track", "general"),
+        "track": vocabulary_review.normalize_track(getattr(vocab_set, "exam_track", "general"), vocab_set.level),
         "groupId": vocab_set.group_id,
         "groupName": vocab_set.group.name if vocab_set.group else None,
         "words": words,
         "wordCount": len(words),
+        "masterySummary": mastery_summary,
         "attempts": attempts,
         # How many words can support each Vocabulary 3.0 question type (grounded data only).
-        "questionTypes": question_type_counts(vocab_set),
+        "questionTypes": question_type_counts(vocab_set, active_words=active_words),
     })
 
 
-def question_type_counts(vocab_set):
+def question_type_counts(vocab_set, active_words=None):
     from . import vocabulary_questions
     counts = {t: 0 for t in vocabulary_questions.NEW_TYPES}
-    for word in vocab_set.words.filter(is_archived=False)[:service.MAX_PRACTICE_WORDS]:
+    source = active_words[:service.MAX_PRACTICE_WORDS] if active_words is not None else vocab_set.words.filter(is_archived=False)[:service.MAX_PRACTICE_WORDS]
+    for word in source:
         for q_type in vocabulary_questions.eligible_types(word):
             counts[q_type] += 1
     return counts
@@ -387,29 +471,48 @@ def srs_stats_view(request):
     require_authenticated(request)
     weak_records = list(
         UserWeakWord.objects.filter(student_id=request.user.id)
-        .select_related("word")
-        .order_by("-mistake_count")
+        .select_related("word", "word__set")
+        .order_by("-lapses", "-mistake_count", "-last_reviewed")
     )
     now = timezone.now()
     total_unmastered = sum(1 for r in weak_records if not r.is_mastered)
     total_mastered = sum(1 for r in weak_records if r.is_mastered)
+    total_due = sum(1 for r in weak_records if vocabulary_review.is_due_word(r, now))
 
-    words = [
-        {
+    words = []
+    for r in weak_records[:50]:
+        rich = vocabulary_review.serialize_rich_word(r.word, r, now=now)
+        words.append({
             "id": r.word.id,
+            "wordId": r.word.id,
             "english": r.word.english,
             "uzbek": r.word.uzbek,
+            "word": rich["word"],
+            "translationUz": rich["translationUz"],
+            "definitionEn": rich["definitionEn"],
+            "phonetic": rich["phonetic"],
+            "partOfSpeech": rich["partOfSpeech"],
+            "exampleSentence": rich["exampleSentence"],
+            "collocations": rich["collocations"],
+            "synonyms": rich["synonyms"],
+            "track": rich["track"],
+            "level": rich["level"],
+            "setId": rich["setId"],
+            "setTitle": rich["setTitle"],
+            "masteryState": rich["masteryState"],
             "mistakeCount": r.mistake_count,
             "correctStreak": r.correct_streak,
             "isMastered": r.is_mastered,
+            "isDue": rich["srs"]["isDue"],
+            "isWeak": rich["srs"]["isWeak"],
+            "easeFactor": rich["srs"]["easeFactor"],
             "lastReviewed": r.last_reviewed.isoformat(),
             "nextReviewAt": r.next_review_at.isoformat() if r.next_review_at else None,
             "reviewCount": r.review_count,
             "intervalDays": r.interval_days,
             "lapses": r.lapses,
-        }
-        for r in weak_records[:50]
-    ]
+            "intervalPreviews": rich["srs"]["intervalPreviews"],
+        })
 
     personal_set_id = None
     try:
@@ -425,17 +528,264 @@ def srs_stats_view(request):
     except Exception:
         personal_set_id = None
 
+    daily_stats = vocabulary_review.compute_daily_stats(request.user.id, weak_records, now=now)
+
     return success({
         "totalWeakWords": total_unmastered,
-        "totalDueWords": sum(
-            (r.next_review_at <= now if r.next_review_at is not None else not r.is_mastered)
-            for r in weak_records
-        ),
+        "totalDueWords": total_due,
         "totalMasteredWords": total_mastered,
         "personalSetId": personal_set_id,
         "canPlayRunner": len(weak_records) > 0,
         "weakWords": words,
+        **daily_stats,
     })
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def srs_queue_view(request):
+    """Unified Due Today / Weak Words / Deck study queue with rich payloads and zero N+1 queries."""
+    require_authenticated(request)
+    now = timezone.now()
+
+    queue_type = (request.query_params.get("queue") or "due").strip().lower()
+    if queue_type not in ("due", "weak", "deck", "all"):
+        raise ContractAPIException("VALIDATION_ERROR", "Queue turi yaroqsiz (due, weak, deck, all)", 400)
+
+    raw_track = (request.query_params.get("track") or request.query_params.get("examTrack") or "").strip().lower()
+    track_filter = vocabulary_review.track_db_filter(raw_track)
+
+    set_id = (request.query_params.get("setId") or request.query_params.get("deckId") or "").strip() or None
+    mastery_filter = (request.query_params.get("masteryState") or request.query_params.get("state") or "").strip().lower() or None
+    if mastery_filter and mastery_filter not in vocabulary_review.VALID_MASTERY_STATES:
+        raise ContractAPIException("VALIDATION_ERROR", "Mastery holati yaroqsiz (new, learning, review, mastered)", 400)
+    weak_only = (request.query_params.get("weakOnly") or "").strip().lower() in ("true", "1", "yes")
+
+    try:
+        limit = int(request.query_params.get("limit", 20))
+    except (TypeError, ValueError):
+        limit = 20
+    limit = max(1, min(100, limit))
+
+    pairs: list[tuple[VocabularyWord, UserWeakWord | None, VocabularySet | None]] = []
+    due_count = 0
+    weak_count = 0
+
+    if set_id:
+        vocab_set = visible_set(request, set_id)
+        active_words = list(vocab_set.words.filter(is_archived=False))
+        word_ids = [w.id for w in active_words]
+        reviews_map = {
+            r.word_id: r
+            for r in UserWeakWord.objects.filter(student_id=request.user.id, word_id__in=word_ids)
+        } if word_ids else {}
+
+        for w in active_words:
+            rev = reviews_map.get(w.id)
+            if vocabulary_review.is_due_word(rev, now):
+                due_count += 1
+            if vocabulary_review.is_weak_word(rev):
+                weak_count += 1
+            state = vocabulary_review.classify_mastery_state(rev)
+            if mastery_filter and state != mastery_filter:
+                continue
+            if weak_only and not vocabulary_review.is_weak_word(rev):
+                continue
+            if queue_type == "due" and rev is not None and not vocabulary_review.is_due_word(rev, now):
+                continue
+            if queue_type == "weak" and not vocabulary_review.is_weak_word(rev):
+                continue
+            pairs.append((w, rev, vocab_set))
+
+        # Order: overdue/weakest first, then new words
+        def _deck_sort_key(item):
+            _w, rev, _vs = item
+            if rev is None:
+                return (1, 0, 0, 2.5, _w.english.lower())
+            due_rank = 0 if vocabulary_review.is_due_word(rev, now) else 2
+            return (
+                due_rank,
+                -int(rev.lapses or 0),
+                -int(rev.mistake_count or 0),
+                float(rev.ease_factor or 2.5),
+                _w.english.lower(),
+            )
+
+        pairs.sort(key=_deck_sort_key)
+    else:
+        base_qs = (
+            UserWeakWord.objects.filter(student_id=request.user.id, word__is_archived=False)
+            .select_related("word", "word__set")
+        )
+        if track_filter is not None:
+            db_track, lvl_match = track_filter
+            base_qs = base_qs.filter(Q(word__set__exam_track=db_track) | Q(word__set__level__iexact=lvl_match))
+
+        if queue_type == "weak" or weak_only:
+            rows = list(base_qs.order_by("-lapses", "-mistake_count", "ease_factor", "-last_reviewed", "word_id"))
+        else:
+            from django.db.models import F as DbF
+            rows = list(base_qs.order_by(DbF("next_review_at").asc(nulls_first=True), "-lapses", "-mistake_count", "word_id"))
+
+        tracked_word_ids: set[str] = set()
+        for rev in rows:
+            tracked_word_ids.add(rev.word_id)
+            if vocabulary_review.is_due_word(rev, now):
+                due_count += 1
+            if vocabulary_review.is_weak_word(rev):
+                weak_count += 1
+            state = vocabulary_review.classify_mastery_state(rev)
+            if mastery_filter and state != mastery_filter:
+                continue
+            if weak_only and not vocabulary_review.is_weak_word(rev):
+                continue
+            if queue_type == "due" and not vocabulary_review.is_due_word(rev, now):
+                continue
+            if queue_type == "weak" and not vocabulary_review.is_weak_word(rev):
+                continue
+            pairs.append((rev.word, rev, rev.word.set))
+
+        # Include unstudied ("new") words from visible sets when requested
+        if (queue_type == "all" or mastery_filter == "new") and not weak_only and (mastery_filter in (None, "new")):
+            new_qs = VocabularyWord.objects.filter(is_archived=False).select_related("set")
+            visible = visible_collections(request.user)
+            if visible is not None:
+                visible_set_ids = list(VocabularySet.objects.filter(visible).values_list("id", flat=True))
+                new_qs = new_qs.filter(set_id__in=visible_set_ids)
+            if track_filter is not None:
+                db_track, lvl_match = track_filter
+                new_qs = new_qs.filter(Q(set__exam_track=db_track) | Q(set__level__iexact=lvl_match))
+            if tracked_word_ids:
+                new_qs = new_qs.exclude(id__in=tracked_word_ids)
+            remaining = max(0, limit - len(pairs))
+            if remaining > 0:
+                for w in new_qs.order_by("-set__created_at", "english")[:remaining]:
+                    pairs.append((w, None, w.set))
+
+    total_count = len(pairs)
+    selected = pairs[:limit]
+    items = [
+        vocabulary_review.serialize_rich_word(w, rev, now=now, vocab_set=vset)
+        for w, rev, vset in selected
+    ]
+
+    # Collect clean distractors for Context Cloze / MC drills without N+1
+    eng_pool = list(dict.fromkeys(item["word"] for item in items if item["word"]))
+    uz_pool = list(dict.fromkeys(item["translationUz"] for item in items if item["translationUz"]))
+    if len(eng_pool) < 8 or len(uz_pool) < 8:
+        extra_rows = list(
+            VocabularyWord.objects.filter(is_archived=False, set__is_public=True)
+            .values_list("english", "uzbek")[:24]
+        )
+        for eng, uz in extra_rows:
+            if eng and eng not in eng_pool:
+                eng_pool.append(eng)
+            if uz and uz not in uz_pool:
+                uz_pool.append(uz)
+            if len(eng_pool) >= 16 and len(uz_pool) >= 16:
+                break
+
+    return success({
+        "queueType": queue_type,
+        "totalCount": total_count,
+        "dueCount": due_count,
+        "weakCount": weak_count,
+        "items": items,
+        "distractorPool": {
+            "english": eng_pool[:24],
+            "uzbek": uz_pool[:24],
+        },
+    })
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@transaction.atomic
+def srs_review_view(request):
+    """Submit one or more SM-2 card ratings (again / hard / good / easy) with zero N+1 lookups."""
+    require_authenticated(request)
+    from .domain_contracts import invalid
+
+    body = request.data if isinstance(request.data, dict) else {}
+    is_batch = isinstance(body.get("reviews"), list)
+    raw_reviews = body.get("reviews") if is_batch else [body]
+
+    if not raw_reviews or len(raw_reviews) > 50:
+        invalid("Kamida 1 ta va ko'pi bilan 50 ta takrorlash yuborilishi mumkin")
+
+    validated: list[tuple[str, str]] = []
+    for entry in raw_reviews:
+        if not isinstance(entry, dict):
+            invalid("Takrorlash formati yaroqsiz")
+        word_id = entry.get("wordId") or entry.get("word_id") or entry.get("id")
+        rating = str(entry.get("rating") or "").strip().lower()
+        if not isinstance(word_id, str) or not word_id.strip():
+            invalid("wordId kiritilishi shart")
+        if rating not in vocabulary_review.VALID_RATINGS:
+            invalid("Reyting yaroqsiz (again, hard, good, easy)")
+        validated.append((word_id.strip(), rating))
+
+    unique_ids = list(dict.fromkeys(wid for wid, _ in validated))
+    words_qs = VocabularyWord.objects.select_related("set").filter(id__in=unique_ids, is_archived=False)
+    words_by_id = {w.id: w for w in words_qs}
+
+    # Verify ownership/visibility in bulk (1 query max for tracked words, 1 for visible sets)
+    visible = visible_collections(request.user)
+    if visible is not None:
+        visible_set_ids = set(
+            VocabularySet.objects.filter(visible, id__in={w.set_id for w in words_by_id.values()}).values_list("id", flat=True)
+        )
+        already_tracked_ids = set(
+            UserWeakWord.objects.filter(student_id=request.user.id, word_id__in=unique_ids).values_list("word_id", flat=True)
+        )
+    else:
+        visible_set_ids = {w.set_id for w in words_by_id.values()}
+        already_tracked_ids = set(unique_ids)
+
+    now = timezone.now()
+    results = []
+    total_xp = 0
+    newly_mastered_count = 0
+
+    for word_id, rating in validated:
+        word = words_by_id.get(word_id)
+        if word is None or (word.set_id not in visible_set_ids and word.id not in already_tracked_ids):
+            raise ContractAPIException("WORD_NOT_FOUND", "So'z topilmadi", 404)
+        row, outcome, newly_mastered = vocabulary_review.record_sm2_review(request.user.id, word, rating, now)
+        xp = 2 if outcome.correct else 1
+        if newly_mastered:
+            xp += 5
+            newly_mastered_count += 1
+        total_xp += xp
+        rich = vocabulary_review.serialize_rich_word(word, row, now=now, vocab_set=word.set)
+        results.append({
+            "wordId": word.id,
+            "rating": outcome.rating,
+            "correct": outcome.correct,
+            "masteryState": outcome.mastery_state,
+            "isMastered": outcome.is_mastered,
+            "newlyMastered": newly_mastered,
+            "easeFactor": outcome.ease_factor,
+            "intervalDays": outcome.interval_days,
+            "intervalLabel": outcome.interval_label,
+            "correctStreak": outcome.correct_streak,
+            "lapses": outcome.lapses,
+            "mistakeCount": row.mistake_count,
+            "reviewCount": row.review_count,
+            "nextReviewAt": row.next_review_at.isoformat() if row.next_review_at else None,
+            "intervalPreviews": rich["srs"]["intervalPreviews"],
+            "xpEarned": xp,
+            "word": rich,
+        })
+
+    if is_batch:
+        return success({
+            "results": results,
+            "count": len(results),
+            "newlyMasteredCount": newly_mastered_count,
+            "xpEarned": total_xp,
+        })
+    return success(results[0])
 
 
 @api_view(["GET"])
@@ -447,7 +797,7 @@ def review_history_view(request):
     query = pagination(request)
     start = (query["page"] - 1) * query["limit"]
     rows = VocabularyReviewEvent.objects.filter(review__student_id=request.user.id).order_by("-reviewed_at", "-pk")
-    page = list(rows.values("id", "review__word__english", "reviewed_at", "next_review_at", "correct", "interval_days", "mastered")
+    page = list(rows.values("id", "review__word__english", "reviewed_at", "next_review_at", "correct", "interval_days", "mastered", "rating", "ease_factor")
                 [start:start + query["limit"] + 1])
     return success({
         "entries": page[:query["limit"]], "page": query["page"], "hasNext": len(page) > query["limit"],

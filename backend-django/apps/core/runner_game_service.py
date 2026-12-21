@@ -1396,27 +1396,24 @@ def _submit_session(user: User, session_id: str, data: Dict[str, Any]) -> Dict[s
 def _record_weak_words(user: User, mistakes: Any) -> None:
     if not mistakes or not isinstance(mistakes, list):
         return
-    from apps.core.models import UserWeakWord, VocabularyWord
+    from apps.core.models import VocabularyWord
+    from apps.core.vocabulary_review import record_sm2_review
+
+    now = timezone.now()
+    seen_word_ids: set[str] = set()
     for m in mistakes[:10]:
         if not isinstance(m, dict):
             continue
         word_obj = None
         wid = str(m.get("wordId") or "").strip()
         if wid:
-            word_obj = VocabularyWord.objects.filter(id=wid).first()
+            word_obj = VocabularyWord.objects.filter(id=wid, is_archived=False).first()
         if word_obj is None:
             target_prompt = str(m.get("english") or m.get("prompt") or m.get("correct") or "").strip()
-            word_obj = VocabularyWord.objects.filter(english__iexact=target_prompt).first() if target_prompt else None
-        if word_obj:
-            weak, created = UserWeakWord.objects.get_or_create(
-                student_id=user.id, word_id=word_obj.id,
-                defaults={"mistake_count": 1, "correct_streak": 0, "is_mastered": False},
-            )
-            if not created:
-                weak.mistake_count += 1
-                weak.correct_streak = 0
-                weak.is_mastered = False
-                weak.save(update_fields=["mistake_count", "correct_streak", "is_mastered", "last_reviewed"])
+            word_obj = VocabularyWord.objects.filter(english__iexact=target_prompt, is_archived=False).first() if target_prompt else None
+        if word_obj and word_obj.id not in seen_word_ids:
+            seen_word_ids.add(word_obj.id)
+            record_sm2_review(user.id, word_obj, "again", now=now)
 
 
 def submit_runner_score(user: Optional[User], data: Dict[str, Any]) -> Dict[str, Any]:
