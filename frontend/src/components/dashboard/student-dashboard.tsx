@@ -9,6 +9,8 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  GraduationCap,
+  Loader2,
   Play,
   Plus,
   Trophy,
@@ -21,8 +23,16 @@ import { Link } from "@/i18n/navigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Field, Input } from "@/components/ui/input";
 import { ErrorState, Skeleton } from "@/components/ui/feedback";
 import { PageHeader } from "@/components/app/page-header";
 import { StatTile } from "@/components/ui/stat-tile";
@@ -246,21 +256,26 @@ export function StudentDashboard() {
       )}
 
       {activeGroups.length > 0 && (
-        <Card className="rounded-card border border-border bg-surface p-4" data-testid="student-active-groups">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Users className="size-4 text-brand" aria-hidden />
-              <h2 className="text-sm font-semibold text-fg">{ts("activeGroups")}</h2>
-              <Badge variant="neutral">{ts("groupsSummary", { count: activeGroups.length })}</Badge>
+        <Card className="rounded-card border border-border bg-surface p-4 sm:p-5" data-testid="student-active-groups">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-control bg-brand-subtle text-brand">
+                <Users className="size-4" aria-hidden />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-fg">{ts("activeGroups")}</h2>
+                <Badge variant="neutral">{ts("groupsSummary", { count: activeGroups.length })}</Badge>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={ts("activeGroups")}>
               <button
                 type="button"
+                aria-pressed={selectedGroupId === null}
                 onClick={() => setSelectedGroupId(null)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                className={`min-h-8 rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
                   selectedGroupId === null
                     ? "bg-brand text-brand-fg"
-                    : "border border-border bg-bg-subtle text-fg-muted hover:text-fg"
+                    : "border border-border bg-bg-subtle text-fg-muted hover:border-border-strong hover:text-fg"
                 }`}
               >
                 {ts("allGroupsFilter")}
@@ -269,11 +284,12 @@ export function StudentDashboard() {
                 <button
                   key={g.id}
                   type="button"
+                  aria-pressed={selectedGroupId === g.id}
                   onClick={() => setSelectedGroupId((cur) => (cur === g.id ? null : g.id))}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  className={`min-h-8 rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
                     selectedGroupId === g.id
                       ? "bg-brand text-brand-fg"
-                      : "border border-border bg-bg-subtle text-fg-muted hover:text-fg"
+                      : "border border-border bg-bg-subtle text-fg-muted hover:border-border-strong hover:text-fg"
                   }`}
                 >
                   {g.name}
@@ -401,14 +417,19 @@ export function StudentDashboard() {
           </Card>
 
           {/* Guruh va ballar */}
-          <Card className="rounded-card border border-border bg-surface p-5">
+          <Card className="rounded-card border border-border bg-surface p-5 transition-colors hover:border-border-strong">
             <div className="flex flex-col justify-between h-full gap-3">
               <div>
-                <p className="flex items-center gap-2 text-sm font-medium text-fg"><Users className="size-4" aria-hidden />{tc("group")}</p>
-                <p className="mt-1 text-sm text-fg-muted">
-                  {profile.groupName ?? ts("noGroup")}
+                <div className="flex items-center gap-2">
+                  <span className="flex size-7 items-center justify-center rounded-control bg-brand-subtle text-brand">
+                    <Users className="size-4" aria-hidden />
+                  </span>
+                  <p className="text-sm font-semibold text-fg">{tc("group")}</p>
+                </div>
+                <p className="mt-2 text-sm text-fg-muted">
+                  {headerGroupSummary}
                 </p>
-                <p className="mt-2 text-2xl font-bold text-fg tabular-nums">
+                <p className="mt-2.5 text-2xl font-bold text-fg tabular-nums">
                   {profile.currentPoints}{" "}
                   <span className="text-sm font-normal text-fg-muted">
                     {ts("myPoints").toLowerCase()}
@@ -418,7 +439,7 @@ export function StudentDashboard() {
               <div className="pt-2">
                 <Button asChild variant="outline" className="w-full min-h-[44px]">
                   <Link href="/leaderboard">
-                    <Trophy className="mr-2 size-4" />
+                    <Trophy className="mr-2 size-4" aria-hidden />
                     {tn("leaderboard")}
                   </Link>
                 </Button>
@@ -428,38 +449,70 @@ export function StudentDashboard() {
         </div>
       </div>
 
-      <Dialog open={joinOpen} onOpenChange={(next) => { setJoinOpen(next); if (!next) setJoinPreview(null); }}>
-        <DialogContent>
+      <Dialog open={joinOpen} onOpenChange={(next) => { if (!joinBusy) { setJoinOpen(next); if (!next) setJoinPreview(null); } }}>
+        <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>{tu("assignments.joinGroup")}</DialogTitle>
-            <DialogDescription>{tu("assignments.joinHint")}</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(e) => void handleJoinSubmit(e)} className="space-y-4">
-            <Input
-              value={joinCode}
-              onChange={(e) => {
-                setJoinCode(e.target.value.toUpperCase());
-                setJoinPreview(null);
-              }}
-              placeholder={tu("assignments.codePlaceholder")}
-              autoFocus
-            />
-            {joinPreview && (
-              <div className="rounded-control border border-border bg-bg-subtle p-3 text-xs text-fg">
-                <p className="font-semibold">{joinPreview.groupName}</p>
-                <p className="mt-0.5 text-fg-muted">
-                  {joinPreview.requiresApproval ? inviteText("approvalNeeded") : inviteText("instantJoin")}
-                </p>
+            <div className="flex items-center gap-2.5">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-control bg-brand-subtle text-brand">
+                <GraduationCap className="size-5" aria-hidden />
               </div>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => { setJoinOpen(false); setJoinPreview(null); }}>
+              <div className="min-w-0">
+                <DialogTitle>{tu("assignments.joinGroup")}</DialogTitle>
+                <DialogDescription className="mt-0.5">{tu("assignments.joinHint")}</DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+          <form onSubmit={(e) => void handleJoinSubmit(e)}>
+            <DialogBody className="space-y-4">
+              <Field label={tu("assignments.codeLabel")} htmlFor="dashboard-join-code">
+                <Input
+                  id="dashboard-join-code"
+                  value={joinCode}
+                  onChange={(e) => {
+                    setJoinCode(e.target.value.toUpperCase());
+                    setJoinPreview(null);
+                  }}
+                  placeholder={tu("assignments.codePlaceholder")}
+                  spellCheck={false}
+                  autoComplete="off"
+                  maxLength={40}
+                  disabled={joinBusy}
+                  className="font-mono text-base font-semibold tracking-wider uppercase"
+                  autoFocus
+                />
+              </Field>
+              {joinPreview && (
+                <div
+                  role="status"
+                  className="rounded-card border border-brand/30 bg-brand-subtle/60 p-3.5 text-sm text-fg"
+                >
+                  <p className="font-semibold text-fg">{joinPreview.groupName}</p>
+                  <p className="mt-0.5 text-xs text-fg-muted">
+                    {joinPreview.requiresApproval ? inviteText("approvalNeeded") : inviteText("instantJoin")}
+                  </p>
+                </div>
+              )}
+            </DialogBody>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={joinBusy}
+                onClick={() => { setJoinOpen(false); setJoinPreview(null); }}
+              >
                 {tc("cancel")}
               </Button>
-              <Button type="submit" disabled={joinBusy}>
-                {joinPreview ? inviteText("confirmJoin") : tu("assignments.joinButton")}
+              <Button type="submit" disabled={joinBusy || !joinCode.trim()}>
+                {joinBusy ? (
+                  <>
+                    <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />
+                    {tu("assignments.checking")}
+                  </>
+                ) : (
+                  joinPreview ? inviteText("confirmJoin") : tu("assignments.joinButton")
+                )}
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>

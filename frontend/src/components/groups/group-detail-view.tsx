@@ -243,9 +243,44 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
 
       {canSeePhones && tab === "overview" && (
         <section id="group-panel-overview" role="tabpanel" aria-labelledby="group-tab-overview" className="mb-4 grid gap-3 sm:grid-cols-3">
-          <button type="button" onClick={() => setTab("attendance")} className="min-h-24 rounded-card border border-brand/40 bg-brand-subtle p-4 text-left font-semibold text-fg hover:bg-brand/15">{wt("home.action.attendance")}<span className="mt-1 block text-xs font-normal text-fg-muted">{wt("home.students", { n: group.students.length })}</span></button>
-          <Link href={`/teacher/assign?group=${groupId}`} className="min-h-24 rounded-card border border-brand/40 bg-brand-subtle p-4 font-semibold text-fg hover:bg-brand/15">{wt("home.action.assign")}<span className="mt-1 block text-xs font-normal text-fg-muted">{wt("group.assignHint")}</span></Link>
-          <button type="button" onClick={() => setTab("results")} className="min-h-24 rounded-card border border-border bg-surface p-4 text-left font-semibold text-fg hover:bg-surface-hover">{wt("home.action.results")}<span className="mt-1 block text-xs font-normal text-fg-muted">{wt("group.resultsHint")}</span></button>
+          <button
+            type="button"
+            onClick={() => setTab("attendance")}
+            className="min-h-24 rounded-card border border-brand/35 bg-brand-subtle p-4 text-left font-semibold text-fg transition-colors hover:border-brand/60 hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
+          >
+            <span className="flex items-center gap-2">
+              <CheckSquare className="size-4 text-brand" aria-hidden />
+              <span>{wt("home.action.attendance")}</span>
+            </span>
+            <span className="mt-1.5 block text-xs font-normal text-fg-muted">
+              {wt("home.students", { n: group.students.length })}
+            </span>
+          </button>
+          <Link
+            href={`/teacher/assign?group=${groupId}`}
+            className="min-h-24 rounded-card border border-brand/35 bg-brand-subtle p-4 font-semibold text-fg transition-colors hover:border-brand/60 hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
+          >
+            <span className="flex items-center gap-2">
+              <Plus className="size-4 text-brand" aria-hidden />
+              <span>{wt("home.action.assign")}</span>
+            </span>
+            <span className="mt-1.5 block text-xs font-normal text-fg-muted">
+              {wt("group.assignHint")}
+            </span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setTab("results")}
+            className="min-h-24 rounded-card border border-border bg-surface p-4 text-left font-semibold text-fg transition-colors hover:border-border-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
+          >
+            <span className="flex items-center gap-2">
+              <Sparkles className="size-4 text-brand" aria-hidden />
+              <span>{wt("home.action.results")}</span>
+            </span>
+            <span className="mt-1.5 block text-xs font-normal text-fg-muted">
+              {wt("group.resultsHint")}
+            </span>
+          </button>
         </section>
       )}
 
@@ -349,11 +384,41 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {group.students.length > 0 && <label className="mb-3 block">
-            <span className="sr-only">{ws("searchStudents")}</span>
-            <input type="search" className="min-h-11 w-full rounded-control border border-border bg-surface px-3 focus-visible:outline-2 focus-visible:outline-brand"
-              value={rosterSearch} placeholder={ws("searchStudents")} onChange={(event) => { setRosterSearch(event.target.value); setRosterLimit(20); }} />
-          </label>}
+          {group.students.length > 0 && (
+            <div className="relative mb-3">
+              <label htmlFor="classroom-roster-search" className="sr-only">
+                {ws("searchStudents")}
+              </label>
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-subtle"
+                aria-hidden
+              />
+              <Input
+                id="classroom-roster-search"
+                type="search"
+                value={rosterSearch}
+                placeholder={ws("searchStudents")}
+                onChange={(event) => {
+                  setRosterSearch(event.target.value);
+                  setRosterLimit(20);
+                }}
+                className="pl-9 pr-8"
+              />
+              {rosterSearch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRosterSearch("");
+                    setRosterLimit(20);
+                  }}
+                  aria-label={tc("close")}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-control p-1 text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                >
+                  <X className="size-3.5" aria-hidden />
+                </button>
+              )}
+            </div>
+          )}
           {matchingStudents.length === 0 ? (
             <EmptyState title={rosterSearch.trim() ? ws("noMatches") : t("noStudents")} className="border-0 py-6" />
           ) : (
@@ -371,7 +436,10 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
                   </>
                 );
                 return (
-                  <div key={s.studentId} className="flex items-center justify-between gap-2 py-2.5">
+                  <div
+                    key={s.studentId}
+                    className="flex items-center justify-between gap-2 rounded-control px-2 -mx-2 py-2.5 transition-colors hover:bg-bg-subtle/60"
+                  >
                     {isOffice ? (
                       <Link
                         href={`/students/${s.studentId}`}

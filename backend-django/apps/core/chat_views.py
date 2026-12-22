@@ -105,6 +105,12 @@ def thread_voice_view(request, thread_id: str):
     return success(msg, 201)
 
 
+@api_view(["DELETE"])
+@permission_classes([Authenticated])
+def message_detail_view(request, message_id: str):
+    return success(service.delete_message(request.user, message_id))
+
+
 @api_view(["GET"])
 @permission_classes([Authenticated])
 def message_audio_view(request, message_id: str):

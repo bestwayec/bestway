@@ -7,6 +7,19 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 86-BLOK: Final Release Polish — Join Group i18n Fix, Groups UI Polish, Chat Delete Message & Premium Chat UI, SAT Single Calculator Header (branch `feat/final-polish-groups-chat-delete-and-ui`)
+- **Join Group Modal & Repo-Wide i18n Fix (`frontend/messages/en.json`, `uz.json`, `student-dashboard.tsx`, `groups-view.tsx`, `group-detail-view.tsx`, `design-system.spec.ts`)**:
+  - `uiText.assignments.*` (`joinGroup`, `joinHint`, `codePlaceholder`, `joinButton`, `loadFailed`, `reload`), `classroomInvitation.*` (`approvalNeeded`, `instantJoin`, `confirmJoin`) va `examBuilder.partShort` kalitlari `en.json` va `uz.json` kataloglariga to‘liq qo‘shildi — ilova bo‘ylab xom `uiText.*` kalitlari 0 ta.
+  - Join Group modali (`DialogHeader`/`DialogBody`/`DialogFooter`, `<Field>` label, monospace kod inputi, jonli holat preview), Dashboard guruh kartochkalari hamda `GroupsView` / `GroupDetailView` boshqaruv ekranlari silliq focus ring va Light/Dark semantik tokenlar bilan sayqallandi (`design-system.spec.ts` himoyasiga qo‘shildi).
+- **Messages / Chat — Delete Message API & Premium Chat UI (`chat_service.py`, `chat_views.py`, `urls.py`, `MessengerView.tsx`, `MessageBubble.tsx`, `chat-types.ts`)**:
+  - Backend: yangi `DELETE /v1/chat/messages/<id>` (va `/v1/messages/<id>` alias) endpointi qo‘shildi (`ChatMessage.deleted_at` soft-delete ishlatilgan, **0 ta DB migratsiya**). Yuboruvchi o‘z xabarini o‘chira oladi, guruh o‘qituvchisi va admin/super_admin guruh xabarlarini moderatsiya qila oladi, begona va ruxsatsiz urinishlar `403` qaytaradi; o‘chirishda `ChatThread.last_message_at` va `lastMessage` previewi aniq qayta hisoblanadi.
+  - Frontend (`/messages`): avatarli suhbatlar ro‘yxati, unread badge'li `All / Groups / Direct` tablari, kun ajratuvchilari (`Today`/`Yesterday`/sana), ketma-ket xabarlarni guruhlash, hamda o‘chirish mumkin bo‘lgan xabarlarda hover/tap axlat qutisi tugmasi → tasdiqlash oynasi → optimistik o‘chirish va xatolikda avtomatik rollback.
+- **SAT Math Single Calculator Button & Platform UI Sweep (`sat-bluebook-runner.tsx`, `mock-runner.tsx`)**:
+  - SAT Math savol kartochkasi ichidagi takroriy `Calculator` tugmasi olib tashlandi; yuqori imtihon sarlavhasida bitta toza, `aria-label` bilan ta’minlangan `Calculator` tugmasi saqlandi.
+- **Testlar va Tekshiruvlar**:
+  - Backend: `manage.py makemigrations --check --dry-run --settings=config.settings.test` — `No changes detected` (0 ta DB migratsiya); `pytest tests/test_chat_messenger.py` — **11 passed** (egasi, guruh ustozi/admin moderatsiyasi, begona/ruxsatsiz `403`, DM egasi chegarasi va preview yangilanishi).
+  - Frontend: yangi `student-dashboard-join-group.spec.ts`, `messenger-delete.spec.ts` va yangilangan `sat-bluebook-runner.spec.ts`; `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test -- --maxWorkers=2` — **199/199** test fayl, **1,321/1,321** test passed (EN/UZ i18n parity, hardcoded-text va design-system tekshiruvlari 100% yashil).
+
 ### 85-BLOK: Vocabulary Engine 2x Upgrade — True SM-2 SRS, 4 Active-Recall Modes, Audio Spelling & Weak-Word Drills (branch `feat/vocab-engine-2x-upgrade`)
 - **Backend SM-2 SRS, Mastery States & Zero-N+1 Queues (`models.py`, `0040_vocab_sm2_srs_and_collocations.py`, `vocabulary_review.py`, `vocabulary_views.py`, `vocabulary_collections.py`, `runner_game_service.py`, `urls.py`)**:
   - Sof additiv migratsiya `0040_vocab_sm2_srs_and_collocations.py` (`UserWeakWord.ease_factor`, `VocabularyWord.collocations`, `VocabularyReviewEvent.rating`/`ease_factor`, `user_weak_word_due_idx` — nol destruktiv SQL).

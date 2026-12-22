@@ -102,6 +102,11 @@ const MIGRATED: Record<string, { neutralOnly?: boolean }> = {
   // Global Command Palette & Topbar (Wave 2 — Phase 3)
   "src/components/app/command-palette.tsx": {},
   "src/components/app/app-topbar.tsx": {},
+  // Final Release Polish (Groups & Student Dashboard)
+  "src/components/dashboard/student-dashboard.tsx": {},
+  "src/components/groups/groups-view.tsx": {},
+  "src/components/groups/group-detail-view.tsx": {},
+  "src/components/groups/group-form-dialog.tsx": {},
 };
 
 const root = path.resolve(__dirname, "..");

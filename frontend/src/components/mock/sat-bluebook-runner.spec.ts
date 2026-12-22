@@ -138,6 +138,8 @@ function StatefulRunner(props: {
   skill: "rw_module_1" | "math_module_1";
   sectionTitle: string;
   groups: MockGroup[];
+  calculatorOpen?: boolean;
+  onCalculatorOpenChange?: (open: boolean) => void;
 }) {
   const [answers, setAnswers] = React.useState<Record<string, string>>({});
   const [flagged, setFlagged] = React.useState<Set<string>>(() => new Set());
@@ -157,6 +159,8 @@ function StatefulRunner(props: {
         else next.add(qid);
         return next;
       }),
+    calculatorOpen: props.calculatorOpen,
+    onCalculatorOpenChange: props.onCalculatorOpenChange,
   });
 }
 
@@ -307,25 +311,49 @@ describe("SatBluebookRunner — Digital SAT Bluebook 1-by-1 Exam UI", () => {
     expect(elimBAfter.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("opens and closes the non-blocking Desmos Graphing Calculator in SAT Math with new-tab fallback", async () => {
+  it("renders no duplicate Calculator button inside the SAT Math question card and opens Desmos via the single header button", async () => {
     const groups = makeSatMathGroups(4);
-    await act(async () => {
-      root.render(
+    function HeaderAndRunner() {
+      const [calcOpen, setCalcOpen] = React.useState(false);
+      return React.createElement(
+        "div",
+        null,
+        React.createElement(
+          "button",
+          {
+            type: "button",
+            "data-testid": "header-sat-calculator-btn",
+            "aria-pressed": calcOpen,
+            onClick: () => setCalcOpen((open) => !open),
+          },
+          "Calculator",
+        ),
         React.createElement(StatefulRunner, {
           attemptId: "sat-att-calc-1",
           skill: "math_module_1",
           sectionTitle: "Math — Module 1",
           groups,
+          calculatorOpen: calcOpen,
+          onCalculatorOpenChange: setCalcOpen,
         }),
       );
+    }
+
+    await act(async () => {
+      root.render(React.createElement(HeaderAndRunner));
     });
 
-    const calcToggle = host.querySelector<HTMLButtonElement>('[data-testid="sat-calculator-toggle"]')!;
-    expect(calcToggle).not.toBeNull();
+    // No redundant Calculator button inside the SAT Math question card
+    expect(host.querySelector('[data-testid="sat-calculator-toggle"]')).toBeNull();
+    const calculatorButtons = Array.from(host.querySelectorAll("button")).filter((btn) =>
+      (btn.textContent ?? "").toLowerCase().includes("calculator"),
+    );
+    expect(calculatorButtons).toHaveLength(1);
+    expect(calculatorButtons[0].getAttribute("data-testid")).toBe("header-sat-calculator-btn");
     expect(host.querySelector('[data-testid="desmos-calculator-drawer"]')).toBeNull();
 
-    // Open Desmos calculator
-    await act(async () => calcToggle.click());
+    // Open Desmos calculator via the single top header button
+    await act(async () => calculatorButtons[0].click());
     const drawer = host.querySelector('[data-testid="desmos-calculator-drawer"]');
     expect(drawer).not.toBeNull();
 
@@ -346,7 +374,7 @@ describe("SatBluebookRunner — Digital SAT Bluebook 1-by-1 Exam UI", () => {
     expect(host.querySelector('[data-testid="desmos-calculator-drawer"]')).toBeNull();
   });
 
-  it("hides the Calculator button in Reading & Writing modules", async () => {
+  it("hides the Calculator drawer and button in Reading & Writing modules", async () => {
     const groups = makeSatRwGroups();
     await act(async () => {
       root.render(
@@ -360,5 +388,6 @@ describe("SatBluebookRunner — Digital SAT Bluebook 1-by-1 Exam UI", () => {
     });
 
     expect(host.querySelector('[data-testid="sat-calculator-toggle"]')).toBeNull();
+    expect(host.querySelector('[data-testid="desmos-calculator-drawer"]')).toBeNull();
   });
 });

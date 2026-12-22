@@ -668,7 +668,10 @@
     "preview": "Guruhni ko‘rish",
     "confirm": "A’zolikni tasdiqlash",
     "pendingStudent": "{name} guruhiga qo‘shilish so‘rovi tasdiqlanishi kutilmoqda.",
-    "rejectedStudent": "{name} guruhiga qo‘shilish bo‘yicha avvalgi so‘rovingiz rad etilgan."
+    "rejectedStudent": "{name} guruhiga qo‘shilish bo‘yicha avvalgi so‘rovingiz rad etilgan.",
+    "approvalNeeded": "Guruhga kirishdan oldin o'qituvchi tasdig'i talab qilinadi.",
+    "instantJoin": "Siz darhol ushbu guruhga qo'shilasiz.",
+    "confirmJoin": "Tasdiqlash va qo'shilish"
   },
   "groups": {
     "title": "Guruhlar",
@@ -2834,6 +2837,7 @@
   },
   "examBuilder": {
     "moveUnitTaskGroup": "{group} guruhini boshqa matn yoki qismga ko‘chirish",
+    "partShort": "Qism",
     "moveUnitTaskGroupShort": "Ko‘chirish…",
     "moveUnitTaskGroupUp": "{group} guruhini yuqoriga ko‘chirish",
     "moveUnitTaskGroupDown": "{group} guruhini pastga ko‘chirish",
@@ -4194,7 +4198,13 @@
       "noneYet": "Hozircha topshiriq yo‘q",
       "noAssignmentsTitle": "O‘qituvchingizdan hozircha topshiriq yo‘q",
       "noAssignmentsHint": "Siz {group} guruhidasiz. O‘qituvchingiz bergan uy vazifasi, lug‘at va imtihonlar shu yerda paydo bo‘ladi.",
-      "deadline": "Muddat: {when}"
+      "deadline": "Muddat: {when}",
+      "joinGroup": "O'quv guruhiga qo'shilish",
+      "joinHint": "O'qituvchingiz bergan taklif kodini kiriting.",
+      "codePlaceholder": "Masalan, BW5-… yoki 6 xonali kod",
+      "joinButton": "Guruhga qo'shilish",
+      "loadFailed": "Vazifalarni yuklab bo'lmadi.",
+      "reload": "Qayta urinish"
     },
     "certificateModal": {
       "print": "Chop etish / PDF",
@@ -5359,7 +5369,17 @@
     "sendFailed": "Xabar yuborishda xatolik yuz berdi.",
     "failedToSend": "Yuborilmadi",
     "retrySend": "Qayta urinish",
-    "dismissFailed": "O‘chirish"
+    "dismissFailed": "O‘chirish",
+    "deleteMessage": "Xabarni o‘chirish",
+    "deleteConfirmTitle": "Ushbu xabarni o‘chirasizmi?",
+    "deleteConfirmHint": "Ushbu xabar suhbatdan butunlay olib tashlanadi.",
+    "deleteConfirmAction": "O‘chirish",
+    "deleting": "O‘chirilmoqda…",
+    "messageDeleted": "Xabar o‘chirildi.",
+    "deleteMessageFailed": "Xabarni o‘chirib bo‘lmadi.",
+    "today": "Bugun",
+    "yesterday": "Kecha",
+    "clearSearch": "Qidiruvni tozalash"
   },
   "commandPalette": {
     "openTrigger": "Tezkor qidiruv",

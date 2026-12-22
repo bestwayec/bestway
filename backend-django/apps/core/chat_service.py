@@ -390,9 +390,36 @@ def _sanitize_card_metadata(actor, kind: str, raw_meta) -> dict:
     return {}
 
 
-def serialize_message(msg: ChatMessage, *, actor_id: str | None = None, sender=None) -> dict:
+def can_delete_message(actor, msg: ChatMessage) -> bool:
+    """Return True when `actor` owns the message or moderates its group thread."""
+    if actor is None or getattr(actor, "role", None) not in CHAT_ROLES:
+        return False
+    if msg.deleted_at is not None:
+        return False
+    if msg.sender_id == actor.id:
+        return True
+    if actor.role in ADMIN_ROLES:
+        return True
+    if actor.role == "teacher" and msg.thread.type == "group" and msg.thread.group_id:
+        group = msg.thread.group or Group.objects.filter(id=msg.thread.group_id).first()
+        return bool(group and group.teacher_id == actor.id)
+    return False
+
+
+def serialize_message(
+    msg: ChatMessage,
+    *,
+    actor_id: str | None = None,
+    sender=None,
+    can_delete: bool | None = None,
+) -> dict:
     resolved_sender = sender if sender is not None else getattr(msg, "sender", None)
     meta = msg.metadata if isinstance(msg.metadata, dict) else {}
+    effective_can_delete = (
+        bool(can_delete)
+        if can_delete is not None
+        else bool(actor_id and msg.sender_id == actor_id and msg.deleted_at is None)
+    )
     return {
         "id": msg.id,
         "threadId": msg.thread_id,
@@ -400,6 +427,7 @@ def serialize_message(msg: ChatMessage, *, actor_id: str | None = None, sender=N
         "senderName": getattr(resolved_sender, "name", "") if resolved_sender else "",
         "senderRole": getattr(resolved_sender, "role", "") if resolved_sender else "",
         "isOwn": bool(actor_id and msg.sender_id == actor_id),
+        "canDelete": effective_can_delete,
         "kind": msg.kind,
         "body": "" if msg.deleted_at else (msg.body or ""),
         "audioUrl": msg.audio_url if (msg.kind == "voice" and not msg.deleted_at) else None,
@@ -726,9 +754,18 @@ def list_messages(
         next_cursor = rows[0].id if (has_more and rows) else None
 
     thread_payload = _serialize_threads(actor, [thread])[0]
+    can_moderate = (actor.role in ADMIN_ROLES) or (
+        thread.type == "group"
+        and actor.role == "teacher"
+        and thread.group is not None
+        and thread.group.teacher_id == actor.id
+    )
     return {
         "thread": thread_payload,
-        "messages": [serialize_message(m, actor_id=actor.id) for m in rows],
+        "messages": [
+            serialize_message(m, actor_id=actor.id, can_delete=(can_moderate or m.sender_id == actor.id))
+            for m in rows
+        ],
         "hasMore": has_more,
         "nextCursor": next_cursor,
         "latestMessageId": rows[-1].id if rows else None,
@@ -797,7 +834,51 @@ def send_message(
     ChatThread.objects.filter(pk=thread.pk).update(last_message_at=msg.created_at)
     participant.last_read_at = msg.created_at
     participant.save(update_fields=["last_read_at"])
-    return serialize_message(msg, actor_id=actor.id, sender=actor)
+    return serialize_message(msg, actor_id=actor.id, sender=actor, can_delete=True)
+
+
+def delete_message(actor, message_id: str) -> dict:
+    """Soft-delete a message (sender or group teacher/admin) and recompute thread last-message metadata."""
+    assert_chat_role(actor)
+    msg = (
+        ChatMessage.objects.select_related("thread", "thread__group")
+        .filter(id=message_id, deleted_at__isnull=True)
+        .first()
+    )
+    if msg is None:
+        fail("MESSAGE_NOT_FOUND", "Xabar topilmadi", 404)
+
+    # Verify caller belongs to (or oversees) this thread; strangers receive 403.
+    assert_thread_access(actor, msg.thread)
+
+    if not can_delete_message(actor, msg):
+        fail(
+            "FORBIDDEN",
+            "Faqat o'z xabaringizni yoki o'zingiz boshqaradigan guruh xabarini o'chira olasiz",
+            403,
+        )
+
+    now = timezone.now()
+    with transaction.atomic():
+        msg.deleted_at = now
+        msg.save(update_fields=["deleted_at"])
+        latest_remaining = (
+            ChatMessage.objects.select_related("sender")
+            .filter(thread_id=msg.thread_id, deleted_at__isnull=True)
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        new_last_at = latest_remaining.created_at if latest_remaining else None
+        ChatThread.objects.filter(pk=msg.thread_id).update(last_message_at=new_last_at)
+
+    return {
+        "deleted": True,
+        "messageId": msg.id,
+        "threadId": msg.thread_id,
+        "deletedAt": _iso(now),
+        "lastMessage": _last_message_preview(latest_remaining),
+        "lastMessageAt": _iso(new_last_at),
+    }
 
 
 def _validate_voice_upload(audio_file, duration_sec):

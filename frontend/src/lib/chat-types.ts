@@ -69,6 +69,8 @@ export interface ChatMessage {
   senderName: string;
   senderRole: string;
   isOwn: boolean;
+  /** Server-evaluated delete permission (sender or group teacher/admin). */
+  canDelete?: boolean;
   kind: ChatMessageKind;
   body: string;
   audioUrl: string | null;
@@ -81,6 +83,15 @@ export interface ChatMessage {
   deletedAt: string | null;
   /** Client-only optimistic delivery indicator (absent on server-confirmed messages). */
   deliveryStatus?: ChatDeliveryStatus;
+}
+
+export interface ChatDeleteMessageResponse {
+  deleted: boolean;
+  messageId: string;
+  threadId: string;
+  deletedAt: string | null;
+  lastMessage: ChatLastMessage | null;
+  lastMessageAt: string | null;
 }
 
 export interface ChatMessagesPage {
@@ -294,4 +305,82 @@ export function removeOptimisticMessage(
   tempId: string,
 ): ChatMessage[] {
   return messages.filter((m) => m.id !== tempId);
+}
+
+export function removeMessageById(
+  messages: ChatMessage[],
+  messageId: string,
+): ChatMessage[] {
+  return messages.filter((m) => m.id !== messageId);
+}
+
+export function applyMessageDeletedToThreads(
+  threads: ChatThread[],
+  threadId: string,
+  lastMessage: ChatLastMessage | null,
+  lastMessageAt: string | null,
+): ChatThread[] {
+  return threads
+    .map((item) =>
+      item.id === threadId
+        ? {
+            ...item,
+            lastMessage,
+            lastMessageAt,
+          }
+        : item,
+    )
+    .sort((a, b) =>
+      (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt),
+    );
+}
+
+export function isSameCalendarDay(aIso: string | null | undefined, bIso: string | null | undefined): boolean {
+  if (!aIso || !bIso) return false;
+  const a = new Date(aIso);
+  const b = new Date(bIso);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return false;
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+export function formatChatDayLabel(
+  iso: string | null | undefined,
+  locale: string,
+  todayLabel: string,
+  yesterdayLabel: string,
+  now: Date = new Date(),
+): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((todayStart - targetStart) / 86_400_000);
+  if (diffDays === 0) return todayLabel;
+  if (diffDays === 1) return yesterdayLabel;
+  return date.toLocaleDateString(locale === "uz" ? "uz-UZ" : "en-US", {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+}
+
+const GROUP_WINDOW_MS = 5 * 60 * 1000;
+
+export function shouldGroupWithPrevious(
+  prev: ChatMessage | undefined,
+  curr: ChatMessage,
+): boolean {
+  if (!prev) return false;
+  if (prev.kind === "system" || curr.kind === "system") return false;
+  if (prev.senderId !== curr.senderId) return false;
+  if (!isSameCalendarDay(prev.createdAt, curr.createdAt)) return false;
+  const tPrev = new Date(prev.createdAt).getTime();
+  const tCurr = new Date(curr.createdAt).getTime();
+  if (Number.isNaN(tPrev) || Number.isNaN(tCurr)) return false;
+  return Math.abs(tCurr - tPrev) <= GROUP_WINDOW_MS;
 }

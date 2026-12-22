@@ -1475,6 +1475,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
               size="sm"
               variant={satCalcOpen ? "primary" : "outline"}
               data-testid="header-sat-calculator-btn"
+              aria-label={tSat("calculator")}
               aria-pressed={satCalcOpen}
               onClick={() => setSatCalcOpen((open) => !open)}
               className="h-8 shrink-0 gap-1.5 px-2.5 text-xs font-semibold touch-manipulation"
