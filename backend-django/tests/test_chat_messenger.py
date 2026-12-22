@@ -672,3 +672,116 @@ class ChatMessengerTests(TestCase):
         )
         self.assertEqual(res_voice.status_code, 201, res_voice.content)
         self.assertEqual(res_voice.json()["data"]["senderName"], "Super Admin")
+
+    def test_delete_message_permissions_and_thread_preview_updates(self):
+        """Owner can delete own message, group teacher/admin can moderate, strangers & unauthorized users get 403."""
+        student_a2 = _make_user("student", "Student A2")
+        _enroll(self.group_a, student_a2)
+
+        client_t_a = _client_for(self.teacher_a)
+        client_t_b = _client_for(self.teacher_b)
+        client_s_a = _client_for(self.student_a)
+        client_s_a2 = _client_for(student_a2)
+        client_s_b = _client_for(self.student_b)
+        client_admin = _client_for(self.admin)
+        client_parent = _client_for(self.parent)
+
+        # Ensure group A thread exists
+        group_a_thread_id = client_t_a.get("/v1/chat/threads").json()["data"]["threads"][0]["id"]
+
+        # Seed three messages in Group A: m1 (teacher), m2 (student_a), m3 (student_a2)
+        m1 = client_t_a.post(
+            f"/v1/chat/threads/{group_a_thread_id}/messages",
+            {"kind": "text", "body": "Welcome to IELTS Band 8"},
+            format="json",
+        ).json()["data"]
+        m2 = client_s_a.post(
+            f"/v1/chat/threads/{group_a_thread_id}/messages",
+            {"kind": "text", "body": "My essay draft question"},
+            format="json",
+        ).json()["data"]
+        m3 = client_s_a2.post(
+            f"/v1/chat/threads/{group_a_thread_id}/messages",
+            {"kind": "text", "body": "Off-topic spam message"},
+            format="json",
+        ).json()["data"]
+
+        # Verify canDelete flags for student_a vs teacher_a
+        msgs_for_student = client_s_a.get(f"/v1/chat/threads/{group_a_thread_id}/messages").json()["data"]["messages"]
+        by_id_student = {m["id"]: m for m in msgs_for_student}
+        self.assertFalse(by_id_student[m1["id"]]["canDelete"])
+        self.assertTrue(by_id_student[m2["id"]]["canDelete"])
+        self.assertFalse(by_id_student[m3["id"]]["canDelete"])
+
+        msgs_for_teacher = client_t_a.get(f"/v1/chat/threads/{group_a_thread_id}/messages").json()["data"]["messages"]
+        self.assertTrue(all(m["canDelete"] for m in msgs_for_teacher))
+
+        # 1. Strangers and unauthorized actors receive 403
+        self.assertEqual(client_s_b.delete(f"/v1/chat/messages/{m2['id']}").status_code, 403)
+        self.assertEqual(client_t_b.delete(f"/v1/chat/messages/{m2['id']}").status_code, 403)
+        self.assertEqual(client_parent.delete(f"/v1/chat/messages/{m2['id']}").status_code, 403)
+        # Peer student in the same group cannot delete another student's or teacher's message
+        self.assertEqual(client_s_a.delete(f"/v1/chat/messages/{m3['id']}").status_code, 403)
+        self.assertEqual(client_s_a.delete(f"/v1/chat/messages/{m1['id']}").status_code, 403)
+
+        # 2. Group teacher moderates (deletes) student_a2's latest message -> preview falls back to m2
+        del_mod = client_t_a.delete(f"/v1/chat/messages/{m3['id']}")
+        self.assertEqual(del_mod.status_code, 200, del_mod.content)
+        mod_data = del_mod.json()["data"]
+        self.assertTrue(mod_data["deleted"])
+        self.assertEqual(mod_data["messageId"], m3["id"])
+        self.assertEqual(mod_data["lastMessage"]["id"], m2["id"])
+        self.assertEqual(mod_data["lastMessage"]["preview"], "My essay draft question")
+
+        # Double delete returns 404
+        self.assertEqual(client_t_a.delete(f"/v1/chat/messages/{m3['id']}").status_code, 404)
+
+        # 3. Owner (student_a) deletes own message via /v1/messages/<id> alias -> preview falls back to m1
+        del_own = client_s_a.delete(f"/v1/messages/{m2['id']}")
+        self.assertEqual(del_own.status_code, 200, del_own.content)
+        own_data = del_own.json()["data"]
+        self.assertTrue(own_data["deleted"])
+        self.assertEqual(own_data["lastMessage"]["id"], m1["id"])
+        self.assertEqual(own_data["lastMessage"]["preview"], "Welcome to IELTS Band 8")
+
+        # 4. Admin moderates remaining message -> thread preview & lastMessageAt cleanly reset to None
+        del_admin = client_admin.delete(f"/v1/chat/messages/{m1['id']}")
+        self.assertEqual(del_admin.status_code, 200, del_admin.content)
+        admin_data = del_admin.json()["data"]
+        self.assertIsNone(admin_data["lastMessage"])
+        self.assertIsNone(admin_data["lastMessageAt"])
+
+        # Thread list and messages render cleanly with 0 remaining messages
+        threads_after = client_t_a.get("/v1/chat/threads").json()["data"]["threads"]
+        self.assertIsNone(threads_after[0]["lastMessage"])
+        self.assertIsNone(threads_after[0]["lastMessageAt"])
+        msgs_after = client_t_a.get(f"/v1/chat/threads/{group_a_thread_id}/messages").json()["data"]["messages"]
+        self.assertEqual(msgs_after, [])
+
+    def test_delete_message_in_direct_thread_owner_only(self):
+        """In a DM thread, sender can delete own message; peer teacher cannot delete student's DM message."""
+        client_t_a = _client_for(self.teacher_a)
+        client_s_a = _client_for(self.student_a)
+        client_s_b = _client_for(self.student_b)
+
+        dm_id = client_t_a.post(
+            "/v1/chat/threads/direct",
+            {"targetUserId": self.student_a.id},
+            format="json",
+        ).json()["data"]["id"]
+
+        msg_s = client_s_a.post(
+            f"/v1/chat/threads/{dm_id}/messages",
+            {"kind": "text", "body": "Private student note"},
+            format="json",
+        ).json()["data"]
+
+        # Stranger gets 403
+        self.assertEqual(client_s_b.delete(f"/v1/chat/messages/{msg_s['id']}").status_code, 403)
+        # Teacher is not a group moderator in a 1-on-1 DM, so cannot delete student's message
+        self.assertEqual(client_t_a.delete(f"/v1/chat/messages/{msg_s['id']}").status_code, 403)
+        # Student (sender) deletes their own DM message cleanly
+        res = client_s_a.delete(f"/v1/chat/messages/{msg_s['id']}")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(res.json()["data"]["lastMessage"])
+

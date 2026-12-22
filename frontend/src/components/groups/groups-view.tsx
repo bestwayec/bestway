@@ -2,17 +2,22 @@
 
 import * as React from "react";
 import {
+  Archive,
   BookOpen,
   CalendarClock,
   Pencil,
   Plus,
+  Search,
   User,
   Users,
+  X,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, Skeleton } from "@/components/ui/feedback";
 import { PageHeader } from "@/components/app/page-header";
 import { GroupFormDialog } from "@/components/groups/group-form-dialog";
@@ -52,24 +57,55 @@ export function GroupsView() {
   }, [groups, selectedGroupId]);
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto max-w-5xl space-y-6">
       <PageHeader
         title={t("title")}
         actions={
           <Button size="sm" onClick={() => setDialog({ open: true, group: null })}>
-            <Plus />
+            <Plus aria-hidden />
             <span>{t("create")}</span>
           </Button>
         }
       />
 
-      <div className="my-3 flex flex-wrap items-center gap-3">
-        <label className="flex items-center gap-2">{tm("search")}
-          <input className="rounded-field border border-border bg-surface px-3 py-2" type="search" maxLength={100} value={search} onChange={event => setSearch(event.target.value)} />
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} />
-          {tm("archived")}
+      <div className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative flex-1 sm:max-w-sm">
+          <label htmlFor="groups-search-input" className="sr-only">
+            {tm("search")}
+          </label>
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-subtle"
+            aria-hidden
+          />
+          <Input
+            id="groups-search-input"
+            type="search"
+            maxLength={100}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={tm("search")}
+            className="pl-9 pr-8"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              aria-label={tc("close")}
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded-control p-1 text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              <X className="size-3.5" aria-hidden />
+            </button>
+          )}
+        </div>
+        <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-control border border-border bg-bg-subtle px-3 py-1.5 text-sm font-medium text-fg transition-colors hover:border-border-strong focus-within:ring-2 focus-within:ring-brand">
+          <input
+            type="checkbox"
+            checked={archived}
+            onChange={(event) => setArchived(event.target.checked)}
+            className="size-4 accent-brand"
+          />
+          <Archive className="size-3.5 text-fg-muted" aria-hidden />
+          <span>{tm("archived")}</span>
         </label>
       </div>
 
@@ -83,9 +119,9 @@ export function GroupsView() {
           }
         />
       ) : isLoading ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-32" />
+            <Skeleton key={i} className="h-40 rounded-card" />
           ))}
         </div>
       ) : groups.length === 0 ? (
@@ -95,7 +131,7 @@ export function GroupsView() {
           description={t("emptyHint")}
           action={
             <Button size="sm" onClick={() => setDialog({ open: true, group: null })}>
-              <Plus />
+              <Plus aria-hidden />
               <span>{t("create")}</span>
             </Button>
           }
@@ -103,54 +139,77 @@ export function GroupsView() {
       ) : (
         <>
           {selectedGroupId && (
-            <div className="mb-6 space-y-2">
-              <label className="flex w-fit items-center gap-2 text-sm">
-                {ta("selectGroup")}
-                <select value={selectedGroupId} onChange={(event) => setSelectedGroupId(event.target.value)}
-                  className="min-h-10 rounded-field border border-border bg-surface px-2">
-                  {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+            <div className="space-y-3">
+              <label className="flex w-fit items-center gap-2.5 text-sm font-medium text-fg">
+                <span className="text-fg-muted">{ta("selectGroup")}</span>
+                <select
+                  value={selectedGroupId}
+                  onChange={(event) => setSelectedGroupId(event.target.value)}
+                  className="min-h-10 rounded-field border border-input-border bg-surface px-3 text-sm text-fg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                >
+                  {groups.map((group) => (
+                    <option key={group.id} value={group.id}>
+                      {group.name}
+                    </option>
+                  ))}
                 </select>
               </label>
-              <GroupAnalyticsDashboard key={selectedGroupId} groupId={selectedGroupId}
-                groupName={groups.find((group) => group.id === selectedGroupId)?.name} />
+              <GroupAnalyticsDashboard
+                key={selectedGroupId}
+                groupId={selectedGroupId}
+                groupName={groups.find((group) => group.id === selectedGroupId)?.name}
+              />
             </div>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
             {groups.map((g) => (
-              <Card key={g.id} className="flex flex-col p-5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-base font-semibold text-fg">{g.name}</p>
-                    <p className="mt-1 flex items-center gap-1.5 text-sm text-fg-muted">
-                      <User className="size-3.5" />
-                      {g.teacherName ?? t("noTeacher")}
-                    </p>
+              <Card
+                key={g.id}
+                className="flex flex-col justify-between p-5 transition-colors hover:border-brand/40"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className="flex size-10 shrink-0 items-center justify-center rounded-control bg-brand-subtle text-brand">
+                        <Users className="size-5" aria-hidden />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-base font-semibold text-fg">{g.name}</p>
+                          {g.archived && <Badge variant="neutral">{tm("archived")}</Badge>}
+                        </div>
+                        <p className="mt-1 flex items-center gap-1.5 text-sm text-fg-muted">
+                          <User className="size-3.5 shrink-0" aria-hidden />
+                          <span className="truncate">{g.teacherName ?? t("noTeacher")}</span>
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t("edit")}
+                      onClick={() => setDialog({ open: true, group: g })}
+                    >
+                      <Pencil aria-hidden />
+                    </Button>
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("edit")}
-                    onClick={() => setDialog({ open: true, group: g })}
-                  >
-                    <Pencil />
-                  </Button>
+
+                  <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-fg-muted">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Users className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                      {t("studentsCount", { count: g.studentsCount })}
+                    </span>
+                    {scheduleSummary(g.schedule, tw) && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <CalendarClock className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                        {scheduleSummary(g.schedule, tw)}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                <div className="mt-3 space-y-1.5 text-sm text-fg-muted">
-                  <p className="flex items-center gap-1.5">
-                    <Users className="size-3.5" />
-                    {t("studentsCount", { count: g.studentsCount })}
-                  </p>
-                  {scheduleSummary(g.schedule, tw) && (
-                    <p className="flex items-center gap-1.5">
-                      <CalendarClock className="size-3.5" />
-                      {scheduleSummary(g.schedule, tw)}
-                    </p>
-                  )}
-                </div>
-
-                <div className="mt-4 flex gap-2 border-t border-border pt-3">
+                <div className="mt-4 flex items-center gap-2 border-t border-border pt-3.5">
                   <Button asChild variant="outline" size="sm" className="flex-1">
                     <Link href={`/groups/${g.id}`}>{t("students")}</Link>
                   </Button>

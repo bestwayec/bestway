@@ -10,30 +10,48 @@ import {
   Search,
   Send,
   Share2,
-  User,
+  Trash2,
   Users,
+  X,
 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
+import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { notifyChatUnreadRefresh } from "@/hooks/use-chat-unread";
 import { useMe } from "@/hooks/use-me";
 import { ApiError, api, isAbortError } from "@/lib/api-client";
 import {
+  applyMessageDeletedToThreads,
   createOptimisticTextMessage,
   filterChatThreads,
+  formatChatDayLabel,
   formatMessageTimestamp,
   formatUnreadBadge,
   isOptimisticMessageId,
+  isSameCalendarDay,
   markOptimisticMessageFailed,
   MAX_CHAT_MESSAGE_LENGTH,
   mergeUniqueMessages,
   OPTIMISTIC_MESSAGE_PREFIX,
   reconcileOptimisticMessage,
+  removeMessageById,
   removeOptimisticMessage,
+  shouldGroupWithPrevious,
+  type ChatDeleteMessageResponse,
+  type ChatLastMessage,
   type ChatMessage,
   type ChatMessagesPage,
   type ChatShareableAssignment,
@@ -75,6 +93,8 @@ export function MessengerView() {
   const [sending, setSending] = React.useState(false);
   const [recordingVoice, setRecordingVoice] = React.useState(false);
   const [forwardingId, setForwardingId] = React.useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = React.useState<ChatMessage | null>(null);
+  const [deletingId, setDeletingId] = React.useState<string | null>(null);
 
   const [newDmOpen, setNewDmOpen] = React.useState(false);
   const [shareOpen, setShareOpen] = React.useState(false);
@@ -563,6 +583,67 @@ export function MessengerView() {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    const target = pendingDelete;
+    if (!target || deletingId) return;
+
+    setPendingDelete(null);
+    setDeletingId(target.id);
+
+    const prevMessages = messages;
+    const prevThreads = threads;
+    const nextMessages = removeMessageById(prevMessages, target.id);
+    const optimisticLast = nextMessages[nextMessages.length - 1] ?? null;
+    const optimisticPreview: ChatLastMessage | null = optimisticLast
+      ? {
+          id: optimisticLast.id,
+          kind: optimisticLast.kind,
+          senderId: optimisticLast.senderId,
+          senderName: optimisticLast.senderName,
+          preview:
+            optimisticLast.kind === "voice"
+              ? t("voiceNoteLabel")
+              : optimisticLast.body ||
+                String((optimisticLast.metadata as { title?: string })?.title || ""),
+          createdAt: optimisticLast.createdAt,
+        }
+      : null;
+
+    setMessages(nextMessages);
+    setThreads((prev) =>
+      applyMessageDeletedToThreads(
+        prev,
+        target.threadId,
+        optimisticPreview,
+        optimisticLast ? optimisticLast.createdAt : null,
+      ),
+    );
+
+    try {
+      const res = await api.delete<ChatDeleteMessageResponse>(
+        `/chat/messages/${encodeURIComponent(target.id)}`,
+      );
+      setThreads((prev) =>
+        applyMessageDeletedToThreads(
+          prev,
+          res?.threadId || target.threadId,
+          res?.lastMessage ?? null,
+          res?.lastMessageAt ?? null,
+        ),
+      );
+      notifyChatUnreadRefresh();
+      toast.success(t("messageDeleted"));
+    } catch (err) {
+      if (activeThreadIdRef.current === target.threadId) {
+        setMessages(prevMessages);
+      }
+      setThreads(prevThreads);
+      toast.error(resolveErrorToast(err, t("deleteMessageFailed")));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const handleSelectThread = (thread: ChatThread) => {
     setActiveThreadId(thread.id);
     setMobileShowChat(true);
@@ -578,67 +659,135 @@ export function MessengerView() {
     setMobileShowChat(true);
   };
 
-  const filterTabs: Array<{ id: ChatThreadFilter; label: string }> = [
-    { id: "all", label: t("filterAll") },
-    { id: "group", label: t("filterGroups") },
-    { id: "direct", label: t("filterDirect") },
+  const unreadCounts = React.useMemo(() => {
+    let group = 0;
+    let direct = 0;
+    for (const item of threads) {
+      if (item.type === "group") group += item.unreadCount;
+      else direct += item.unreadCount;
+    }
+    return { all: group + direct, group, direct };
+  }, [threads]);
+
+  const filterTabs: Array<{ id: ChatThreadFilter; label: string; unread: number }> = [
+    { id: "all", label: t("filterAll"), unread: unreadCounts.all },
+    { id: "group", label: t("filterGroups"), unread: unreadCounts.group },
+    { id: "direct", label: t("filterDirect"), unread: unreadCounts.direct },
   ];
 
   const canForwardInActive = Boolean(
     isStaff && activeThread?.type === "group" && activeThread.telegramBound,
   );
 
+  const canModerateActive = Boolean(
+    activeThread &&
+      (userRole === "admin" ||
+        userRole === "super_admin" ||
+        (activeThread.type === "group" &&
+          userRole === "teacher" &&
+          activeThread.teacherId === me?.user?.id)),
+  );
+
+  const deletePreviewText = pendingDelete
+    ? pendingDelete.body ||
+      (pendingDelete.kind === "voice"
+        ? t("voiceNoteLabel")
+        : String((pendingDelete.metadata as { title?: string })?.title || ""))
+    : "";
+
   return (
     <div className="mx-auto flex h-[calc(100dvh-10.5rem)] w-full max-w-6xl min-w-0 flex-col lg:h-[calc(100dvh-7rem)]">
-      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 overflow-hidden rounded-card border border-border bg-surface lg:grid-cols-[320px_minmax(0,1fr)]">
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 overflow-hidden rounded-card border border-border bg-surface shadow-e1 lg:grid-cols-[340px_minmax(0,1fr)]">
         {/* LEFT PANE: Thread List */}
         <section
           aria-label={t("threadsHeading")}
           className={cn(
-            "flex min-h-0 min-w-0 flex-col border-border lg:border-r",
+            "flex min-h-0 min-w-0 flex-col border-border bg-surface lg:border-r",
             mobileShowChat ? "hidden lg:flex" : "flex",
           )}
         >
           <div className="space-y-3 border-b border-border p-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-fg">{t("title")}</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold tracking-tight text-fg">{t("title")}</h2>
+                {unreadCounts.all > 0 && (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-brand px-1.5 text-[11px] font-semibold text-brand-fg tabular-nums">
+                    {formatUnreadBadge(unreadCounts.all)}
+                  </span>
+                )}
+              </div>
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 onClick={() => setNewDmOpen(true)}
               >
-                <MessageSquarePlus className="size-4" />
+                <MessageSquarePlus className="size-4" aria-hidden />
                 <span>{t("newDm")}</span>
               </Button>
             </div>
 
-            <div className="flex gap-1 rounded-field border border-border bg-bg-subtle p-1">
-              {filterTabs.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setFilter(item.id)}
-                  className={cn(
-                    "flex-1 rounded-control px-2.5 py-1.5 text-xs font-semibold transition-colors",
-                    filter === item.id
-                      ? "bg-surface text-fg"
-                      : "text-fg-muted hover:text-fg",
-                  )}
-                >
-                  {item.label}
-                </button>
-              ))}
+            <div
+              role="tablist"
+              aria-label={t("threadsHeading")}
+              className="flex gap-1 rounded-field border border-border bg-bg-subtle p-1"
+            >
+              {filterTabs.map((item) => {
+                const badge = formatUnreadBadge(item.unread);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === item.id}
+                    onClick={() => setFilter(item.id)}
+                    className={cn(
+                      "flex flex-1 items-center justify-center gap-1.5 rounded-control px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                      filter === item.id
+                        ? "bg-surface text-fg shadow-e1"
+                        : "text-fg-muted hover:text-fg",
+                    )}
+                  >
+                    <span>{item.label}</span>
+                    {badge && (
+                      <span
+                        className={cn(
+                          "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums",
+                          filter === item.id
+                            ? "bg-brand text-brand-fg"
+                            : "bg-surface text-fg-muted",
+                        )}
+                      >
+                        {badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-subtle" />
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-subtle"
+                aria-hidden
+              />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t("searchThreads")}
-                className="pl-9"
+                aria-label={t("searchThreads")}
+                className="pl-9 pr-8"
               />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label={t("clearSearch")}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-control p-1 text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                >
+                  <X className="size-3.5" aria-hidden />
+                </button>
+              )}
             </div>
           </div>
 
@@ -659,19 +808,26 @@ export function MessengerView() {
                 ))}
               </div>
             ) : filteredThreads.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center">
-                <MessageCircle className="size-8 text-fg-subtle" />
-                <p className="text-sm font-medium text-fg">{t("noThreadsTitle")}</p>
-                <p className="text-xs text-fg-muted">{t("noThreadsHint")}</p>
+              <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center">
+                <span className="inline-flex size-11 items-center justify-center rounded-full bg-bg-subtle text-fg-subtle">
+                  <MessageCircle className="size-5" aria-hidden />
+                </span>
+                <p className="text-sm font-semibold text-fg">{t("noThreadsTitle")}</p>
+                <p className="max-w-[16rem] text-xs text-fg-muted">{t("noThreadsHint")}</p>
               </div>
             ) : (
               <div className="space-y-1">
                 {filteredThreads.map((thread) => {
                   const selected = thread.id === activeThreadId;
                   const unread = formatUnreadBadge(thread.unreadCount);
-                  const preview =
-                    thread.lastMessage?.preview ||
-                    (thread.type === "group" ? t("groupChatEmptyPreview") : t("directChatEmptyPreview"));
+                  const lastPreview = thread.lastMessage?.preview || "";
+                  const preview = lastPreview
+                    ? thread.type === "group" && thread.lastMessage?.senderName
+                      ? `${thread.lastMessage.senderName.split(" ")[0]}: ${lastPreview}`
+                      : lastPreview
+                    : thread.type === "group"
+                      ? t("groupChatEmptyPreview")
+                      : t("directChatEmptyPreview");
                   const time = formatMessageTimestamp(
                     thread.lastMessageAt || thread.createdAt,
                     locale,
@@ -682,26 +838,33 @@ export function MessengerView() {
                       type="button"
                       onClick={() => handleSelectThread(thread)}
                       className={cn(
-                        "flex w-full items-start gap-3 rounded-card px-3 py-2.5 text-left transition-colors",
+                        "flex w-full items-center gap-3 rounded-card px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
                         selected
                           ? "bg-brand-subtle text-brand-subtle-fg"
                           : "hover:bg-surface-hover",
                       )}
                     >
-                      <span
-                        className={cn(
-                          "mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-full",
-                          selected
-                            ? "bg-brand text-brand-fg"
-                            : "bg-bg-subtle text-fg-muted",
-                        )}
-                      >
-                        {thread.type === "group" ? (
-                          <Users className="size-4" />
-                        ) : (
-                          <User className="size-4" />
-                        )}
-                      </span>
+                      {thread.type === "group" ? (
+                        <span
+                          className={cn(
+                            "inline-flex size-10 shrink-0 items-center justify-center rounded-full",
+                            selected
+                              ? "bg-brand text-brand-fg"
+                              : "bg-brand-subtle text-brand",
+                          )}
+                        >
+                          <Users className="size-4" aria-hidden />
+                        </span>
+                      ) : (
+                        <Avatar
+                          name={thread.title}
+                          size="md"
+                          className={cn(
+                            "size-10",
+                            selected && "bg-brand text-brand-fg",
+                          )}
+                        />
+                      )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
                           <p className="truncate text-sm font-semibold text-fg">
@@ -714,7 +877,16 @@ export function MessengerView() {
                           )}
                         </div>
                         <div className="mt-0.5 flex items-center justify-between gap-2">
-                          <p className="truncate text-xs text-fg-muted">{preview}</p>
+                          <p
+                            className={cn(
+                              "truncate text-xs",
+                              thread.unreadCount > 0
+                                ? "font-medium text-fg"
+                                : "text-fg-muted",
+                            )}
+                          >
+                            {preview}
+                          </p>
                           {unread && (
                             <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 text-[11px] font-semibold text-brand-fg tabular-nums">
                               {unread}
@@ -723,7 +895,7 @@ export function MessengerView() {
                         </div>
                         {thread.type === "group" && thread.telegramBound && (
                           <div className="mt-1">
-                            <span className="inline-flex items-center rounded-full bg-bg-subtle px-2 py-0.5 text-[10px] font-medium text-fg-muted">
+                            <span className="inline-flex items-center rounded-full border border-border bg-bg-subtle px-2 py-0.5 text-[10px] font-medium text-fg-muted">
                               {t("telegramLinkedBadge")}
                             </span>
                           </div>
@@ -741,21 +913,21 @@ export function MessengerView() {
         <section
           aria-label={t("conversationHeading")}
           className={cn(
-            "flex min-h-0 min-w-0 flex-col bg-bg",
+            "flex min-h-0 min-w-0 flex-col bg-bg-subtle/40",
             mobileShowChat ? "flex" : "hidden lg:flex",
           )}
         >
           {!activeThread ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-              <span className="inline-flex size-12 items-center justify-center rounded-full bg-brand-subtle text-brand">
-                <MessageCircle className="size-6" />
+            <div className="flex flex-1 flex-col items-center justify-center gap-3.5 p-6 text-center">
+              <span className="inline-flex size-14 items-center justify-center rounded-full bg-brand-subtle text-brand">
+                <MessageCircle className="size-7" aria-hidden />
               </span>
               <div className="space-y-1">
                 <p className="text-base font-semibold text-fg">{t("selectThreadTitle")}</p>
                 <p className="max-w-xs text-sm text-fg-muted">{t("selectThreadHint")}</p>
               </div>
               <Button type="button" size="sm" onClick={() => setNewDmOpen(true)}>
-                <MessageSquarePlus className="size-4" />
+                <MessageSquarePlus className="size-4" aria-hidden />
                 <span>{t("newDm")}</span>
               </Button>
             </div>
@@ -768,17 +940,17 @@ export function MessengerView() {
                     type="button"
                     onClick={() => setMobileShowChat(false)}
                     aria-label={t("backToThreads")}
-                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-control text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg lg:hidden"
+                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-control text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand lg:hidden"
                   >
-                    <ArrowLeft className="size-5" />
+                    <ArrowLeft className="size-5" aria-hidden />
                   </button>
-                  <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-subtle text-brand">
-                    {activeThread.type === "group" ? (
-                      <Users className="size-4" />
-                    ) : (
-                      <User className="size-4" />
-                    )}
-                  </span>
+                  {activeThread.type === "group" ? (
+                    <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-brand-subtle text-brand">
+                      <Users className="size-4" aria-hidden />
+                    </span>
+                  ) : (
+                    <Avatar name={activeThread.title} size="md" className="size-10" />
+                  )}
                   <div className="min-w-0">
                     <h3 className="truncate text-sm font-semibold text-fg">
                       {activeThread.title}
@@ -801,9 +973,9 @@ export function MessengerView() {
               </header>
 
               {/* Messages Timeline */}
-              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
                 {hasMore && (
-                  <div className="flex justify-center">
+                  <div className="mb-3 flex justify-center">
                     <Button
                       type="button"
                       variant="outline"
@@ -832,24 +1004,59 @@ export function MessengerView() {
                     </div>
                   </div>
                 ) : messages.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-                    <MessageCircle className="size-8 text-fg-subtle" />
-                    <p className="text-sm font-medium text-fg">{t("noMessagesTitle")}</p>
-                    <p className="text-xs text-fg-muted">{t("noMessagesHint")}</p>
+                  <div className="flex flex-col items-center justify-center gap-2.5 py-16 text-center">
+                    <span className="inline-flex size-12 items-center justify-center rounded-full bg-surface text-fg-subtle shadow-e1">
+                      <MessageCircle className="size-6" aria-hidden />
+                    </span>
+                    <p className="text-sm font-semibold text-fg">{t("noMessagesTitle")}</p>
+                    <p className="max-w-xs text-xs text-fg-muted">{t("noMessagesHint")}</p>
                   </div>
                 ) : (
-                  messages.map((msg) => (
-                    <MessageBubble
-                      key={msg.id}
-                      message={msg}
-                      isGroupThread={activeThread.type === "group"}
-                      canForwardToTelegram={canForwardInActive}
-                      forwarding={forwardingId === msg.id}
-                      onForwardTelegram={(id) => void handleForwardTelegram(id)}
-                      onRetryMessage={handleRetryMessage}
-                      onDismissMessage={handleDismissFailedMessage}
-                    />
-                  ))
+                  <div>
+                    {messages.map((msg, idx) => {
+                      const prev = idx > 0 ? messages[idx - 1] : undefined;
+                      const showDayDivider =
+                        idx === 0 || !isSameCalendarDay(prev?.createdAt, msg.createdAt);
+                      const dayLabel = showDayDivider
+                        ? formatChatDayLabel(
+                            msg.createdAt,
+                            locale,
+                            t("today"),
+                            t("yesterday"),
+                          )
+                        : "";
+                      const grouped = !showDayDivider && shouldGroupWithPrevious(prev, msg);
+                      const canDeleteMsg =
+                        !isOptimisticMessageId(msg.id) &&
+                        msg.kind !== "system" &&
+                        (msg.canDelete ?? (msg.isOwn || canModerateActive));
+
+                      return (
+                        <React.Fragment key={msg.id}>
+                          {showDayDivider && dayLabel && (
+                            <div className="my-4 flex items-center justify-center first:mt-0">
+                              <span className="rounded-full border border-border bg-surface px-3 py-0.5 text-[11px] font-medium text-fg-muted shadow-e1">
+                                {dayLabel}
+                              </span>
+                            </div>
+                          )}
+                          <MessageBubble
+                            message={msg}
+                            isGroupThread={activeThread.type === "group"}
+                            groupedWithPrevious={grouped}
+                            canForwardToTelegram={canForwardInActive}
+                            canDelete={canDeleteMsg}
+                            forwarding={forwardingId === msg.id}
+                            deleting={deletingId === msg.id}
+                            onForwardTelegram={(id) => void handleForwardTelegram(id)}
+                            onRequestDelete={(m) => setPendingDelete(m)}
+                            onRetryMessage={handleRetryMessage}
+                            onDismissMessage={handleDismissFailedMessage}
+                          />
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
                 )}
                 <div ref={messagesEndRef} />
               </div>
@@ -873,7 +1080,7 @@ export function MessengerView() {
                       aria-label={t("shareCardButton")}
                       className="size-11 shrink-0 p-0 sm:size-10"
                     >
-                      <Share2 className="size-4" />
+                      <Share2 className="size-4" aria-hidden />
                     </Button>
 
                     <Button
@@ -885,7 +1092,7 @@ export function MessengerView() {
                       aria-label={t("recordVoiceButton")}
                       className="size-11 shrink-0 p-0 sm:size-10"
                     >
-                      <Mic className="size-4" />
+                      <Mic className="size-4" aria-hidden />
                     </Button>
 
                     <textarea
@@ -900,7 +1107,7 @@ export function MessengerView() {
                       rows={1}
                       placeholder={t("composerPlaceholder")}
                       aria-label={t("composerPlaceholder")}
-                      className="max-h-32 min-h-[44px] sm:min-h-[40px] min-w-0 flex-1 resize-none rounded-field border border-border bg-bg px-3 py-2.5 sm:py-2 text-sm text-fg placeholder:text-fg-subtle focus:border-brand focus:outline-none"
+                      className="max-h-32 min-h-[44px] sm:min-h-[40px] min-w-0 flex-1 resize-none rounded-field border border-input-border bg-bg px-3 py-2.5 sm:py-2 text-sm text-fg placeholder:text-fg-subtle transition-colors focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                     />
 
                     <Button
@@ -911,7 +1118,7 @@ export function MessengerView() {
                       aria-label={t("send")}
                       className="h-11 sm:h-10 shrink-0 px-3.5"
                     >
-                      <Send className="size-4" />
+                      <Send className="size-4" aria-hidden />
                       <span className="hidden sm:inline">{t("send")}</span>
                     </Button>
                   </div>
@@ -921,6 +1128,53 @@ export function MessengerView() {
           )}
         </section>
       </div>
+
+      <Dialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => {
+          if (!open && !deletingId) setPendingDelete(null);
+        }}
+      >
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-control bg-danger-bg text-danger">
+                <Trash2 className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <DialogTitle>{t("deleteConfirmTitle")}</DialogTitle>
+                <DialogDescription className="mt-0.5">{t("deleteConfirmHint")}</DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+          {deletePreviewText && (
+            <DialogBody>
+              <p className="line-clamp-3 rounded-control border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
+                {deletePreviewText}
+              </p>
+            </DialogBody>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              autoFocus
+              disabled={Boolean(deletingId)}
+              onClick={() => setPendingDelete(null)}
+            >
+              {t("cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={Boolean(deletingId)}
+              onClick={() => void handleConfirmDelete()}
+            >
+              {deletingId ? t("deleting") : t("deleteConfirmAction")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <NewDmDialog
         open={newDmOpen}

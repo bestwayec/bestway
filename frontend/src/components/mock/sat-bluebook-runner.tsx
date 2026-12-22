@@ -4,7 +4,6 @@ import * as React from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  Calculator,
   Check,
   ChevronUp,
   Flag,
@@ -396,26 +395,12 @@ export function SatBluebookRunner({
         </div>
 
         <div className="flex items-center gap-2">
-          {isMath && (
-            <Button
-              type="button"
-              size="sm"
-              variant={calculatorOpen ? "primary" : "outline"}
-              data-testid="sat-calculator-toggle"
-              aria-pressed={calculatorOpen}
-              onClick={() => setCalculatorOpen((open) => !open)}
-              className="h-8 gap-1.5 px-2.5 text-xs font-semibold"
-            >
-              <Calculator className="size-3.5 shrink-0" aria-hidden />
-              <span>{t("calculator")}</span>
-            </Button>
-          )}
           {isAnswered && !disabled && (
             <button
               type="button"
               data-testid="sat-clear-choice"
               onClick={() => onAnswer(q.id, "")}
-              className="inline-flex h-8 items-center gap-1 rounded-field px-2 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+              className="inline-flex h-8 items-center gap-1 rounded-field px-2 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
             >
               <RotateCcw className="size-3" aria-hidden />
               <span className="hidden sm:inline">{t("clearChoice")}</span>

@@ -668,7 +668,10 @@
     "preview": "Preview group",
     "confirm": "Confirm enrollment",
     "pendingStudent": "Your request to join {name} is awaiting approval.",
-    "rejectedStudent": "Your previous request to join {name} was declined."
+    "rejectedStudent": "Your previous request to join {name} was declined.",
+    "approvalNeeded": "Teacher approval is required before you join.",
+    "instantJoin": "You will be added to this group immediately.",
+    "confirmJoin": "Confirm & join"
   },
   "groups": {
     "title": "Groups",
@@ -2834,6 +2837,7 @@
   },
   "examBuilder": {
     "moveUnitTaskGroup": "Move {group} to another passage or part",
+    "partShort": "Part",
     "moveUnitTaskGroupShort": "Move to…",
     "moveUnitTaskGroupUp": "Move {group} up",
     "moveUnitTaskGroupDown": "Move {group} down",
@@ -4194,7 +4198,13 @@
       "noneYet": "No assignments yet",
       "noAssignmentsTitle": "No assignments from your teacher yet",
       "noAssignmentsHint": "You are in {group}. New homework, vocabulary and exams from your teacher will appear here.",
-      "deadline": "Deadline: {when}"
+      "deadline": "Deadline: {when}",
+      "joinGroup": "Join a study group",
+      "joinHint": "Enter the invite code your teacher gave you.",
+      "codePlaceholder": "e.g. BW5-… or 6-character code",
+      "joinButton": "Join group",
+      "loadFailed": "Could not load assignments.",
+      "reload": "Try again"
     },
     "certificateModal": {
       "print": "Print / PDF",
@@ -5359,7 +5369,17 @@
     "sendFailed": "Could not send message.",
     "failedToSend": "Not delivered",
     "retrySend": "Retry",
-    "dismissFailed": "Dismiss"
+    "dismissFailed": "Dismiss",
+    "deleteMessage": "Delete message",
+    "deleteConfirmTitle": "Delete this message?",
+    "deleteConfirmHint": "This message will be permanently removed from the conversation.",
+    "deleteConfirmAction": "Delete",
+    "deleting": "Deleting…",
+    "messageDeleted": "Message deleted.",
+    "deleteMessageFailed": "Could not delete message.",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "clearSearch": "Clear search"
   },
   "commandPalette": {
     "openTrigger": "Quick search",
