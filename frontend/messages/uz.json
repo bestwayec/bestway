@@ -2078,7 +2078,9 @@
       "unmute": "Ovozni yoqish",
       "volume": "Ovoz balandligi",
       "playbackSpeed": "Tezlik",
-      "contrastTheme": "Kontrast mavzusi"
+      "contrastTheme": "Kontrast mavzusi",
+      "audioLoadError": "Audio faylni yuklab bo‘lmadi.",
+      "audioRetry": "Qayta urinish"
     },
     "transition": {
       "completed": "{skill} bo‘limi yakunlandi",

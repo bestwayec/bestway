@@ -1072,6 +1072,11 @@ def detail(actor, attempt_id):
         section_groups = groups_by_section.get(section.id, [])
         sources = review_evidence.review_sources(section_groups, section.skill,
                                                  canonical_listening=attempt.exam.type != 'multilevel') if (show or practice_help) else {}
+        section_fallback_recording = (
+            next((g for g in section_groups if getattr(g, 'audio_key', None)), None)
+            if (show and section.skill == 'listening')
+            else None
+        )
         from .mock_media import media_url
         for gi, group in enumerate(section_groups):
             image_key = getattr(group, 'image_key', None)
@@ -1079,6 +1084,7 @@ def detail(actor, attempt_id):
                 passageText=None if section.skill == 'listening' and not show else group.passage_text,
                 contentHtml=group.content_html, contentLayout=group.content_layout,
                 optionsReusable=group.options_reusable, hasAudio=bool(group.audio_key),
+                audioDurationSec=getattr(group, 'audio_duration_sec', None),
                 hasImage=bool(image_key),
                 imageUrl=media_url(group.id, 'image') if image_key else None,
                 questions=[])
@@ -1100,6 +1106,8 @@ def detail(actor, attempt_id):
                     shaped_group['reviewAudioUrl'] = review_audio_url(attempt_id, review_recording.id)
                 elif show and group.audio_key:
                     shaped_group['reviewAudioUrl'] = review_audio_url(attempt_id, group.id)
+                elif show and section_fallback_recording is not None:
+                    shaped_group['reviewAudioUrl'] = review_audio_url(attempt_id, section_fallback_recording.id)
             for qi, q in enumerate(questions_by_group.get(group.id, [])):
                 a = answers.get(q.id)
                 item = dict(id=q.id, number=q.number, type=q.type, prompt=q.prompt, options=q.options,
@@ -1202,10 +1210,28 @@ def detail(actor, attempt_id):
     try:
         from .exam_import_service import get_listening_timestamps
         ts_cfg = get_listening_timestamps(attempt.exam_id)
-        if ts_cfg and ts_cfg.get("timestamps"):
-            result["listeningTimestamps"] = ts_cfg["timestamps"]
+        if ts_cfg:
+            if ts_cfg.get("timestamps"):
+                result["listeningTimestamps"] = ts_cfg["timestamps"]
+            if ts_cfg.get("durationSec"):
+                result["listeningAudioDurationSec"] = ts_cfg["durationSec"]
             if ts_cfg.get("audioUrl"):
                 result["listeningAudioUrl"] = ts_cfg["audioUrl"]
+            if show and (ts_cfg.get("audioUrl") or ts_cfg.get("audioKey")):
+                # Prefer an authenticated review stream URL on released attempts so students
+                # never hit the in_progress-only /mock/groups/<id>/audio endpoint in Review Mode.
+                listening_sec = next((s for s in result.get("sections", []) if s.get("skill") == "listening"), None)
+                first_l_group = (listening_sec or {}).get("groups", [None])[0] if listening_sec else None
+                review_url = next(
+                    (g.get("reviewAudioUrl") for g in (listening_sec or {}).get("groups", []) if g.get("reviewAudioUrl")),
+                    None,
+                )
+                if not review_url and first_l_group and first_l_group.get("id"):
+                    review_url = review_audio_url(attempt_id, first_l_group["id"])
+                    for grp_item in (listening_sec or {}).get("groups", []):
+                        grp_item.setdefault("reviewAudioUrl", review_url)
+                if review_url:
+                    result["listeningAudioUrl"] = review_url
         from .prediction_service import extract_attempt_dual_metrics
         dual = extract_attempt_dual_metrics(attempt)
         result["dualScale"] = dual

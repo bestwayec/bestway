@@ -24,7 +24,7 @@ vi.mock("next-intl", () => ({
   },
 }));
 
-import { CdReviewScreen } from "./CdReviewScreen";
+import { CdReviewScreen, resolveReviewAudioUrl } from "./CdReviewScreen";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -338,5 +338,195 @@ describe("Milestone 4: Interactive CD-IELTS Review Mode UI", () => {
     expect(host.querySelector('[data-testid="review-q-btn-1"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="review-q-btn-2"]')).toBeNull();
     expect(host.querySelector('[data-testid="review-q-btn-3"]')).not.toBeNull();
+  });
+
+  it("normalizes absolute/relative backend URLs and single-file group audio URLs into authenticated review proxy URLs", () => {
+    expect(
+      resolveReviewAudioUrl("http://localhost:3001/v1/mock/attempts/att-2/review/audio/grp-1", "att-2"),
+    ).toBe("/api/backend/mock/attempts/att-2/review/audio/grp-1");
+
+    expect(
+      resolveReviewAudioUrl("https://bestwayec.uz/v1/mock/attempts/att-2/review/audio/grp-1", "att-2"),
+    ).toBe("/api/backend/mock/attempts/att-2/review/audio/grp-1");
+
+    // Single-file full-mock listeningAudioUrl pointing at /mock/groups/<gid>/audio must rewrite to review audio
+    expect(
+      resolveReviewAudioUrl("http://localhost:3001/v1/mock/groups/grp-1/audio", "att-2"),
+    ).toBe("/api/backend/mock/attempts/att-2/review/audio/grp-1");
+
+    expect(resolveReviewAudioUrl("/v1/mock/groups/grp-1/audio", "att-2")).toBe(
+      "/api/backend/mock/attempts/att-2/review/audio/grp-1",
+    );
+
+    expect(resolveReviewAudioUrl(null, "att-2", "grp-fallback")).toBe(
+      "/api/backend/mock/attempts/att-2/review/audio/grp-fallback",
+    );
+  });
+
+  it("resolves valid proxied audio src, loads duration > 0, plays/seeks on Play, +/-10s, speed change, part switch, and pin click", async () => {
+    const singleFileAttempt: MockAttemptDetail = {
+      ...sampleAttempt,
+      id: "att-test2",
+      examTitle: "IELTS Academic Full Mock — Test 2",
+      listeningAudioUrl: "http://localhost:3001/v1/mock/groups/grp-p1/audio",
+      listeningAudioDurationSec: 1800,
+      listeningTimestamps: [
+        { partNumber: 1, groupId: "grp-p1", startSec: 0, endSec: 360 },
+        { partNumber: 2, groupId: "grp-p2", startSec: 360, endSec: 780 },
+      ],
+      sections: [
+        {
+          ...sampleAttempt.sections[0],
+          groups: [
+            {
+              ...sampleAttempt.sections[0].groups[0],
+              id: "grp-p1",
+              partNumber: 1,
+              reviewAudioUrl: "http://localhost:3001/v1/mock/attempts/att-test2/review/audio/grp-p1",
+              questions: [
+                {
+                  ...sampleAttempt.sections[0].groups[0].questions[0],
+                  id: "q-p1-1",
+                  number: 1,
+                  displayNumber: 1,
+                  audioStartSec: 125,
+                },
+              ],
+            },
+            {
+              ...sampleAttempt.sections[0].groups[0],
+              id: "grp-p2",
+              partNumber: 2,
+              title: "Part 2 Talk",
+              hasAudio: false,
+              reviewAudioUrl: undefined,
+              audioScript: "GUIDE: Welcome to the botanical gardens.",
+              questions: [
+                {
+                  ...sampleAttempt.sections[0].groups[0].questions[1],
+                  id: "q-p2-1",
+                  number: 11,
+                  displayNumber: 11,
+                  audioStartSec: 410,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const loadSpy = vi.fn();
+    const playSpy = vi.fn().mockImplementation(function (this: HTMLAudioElement) {
+      Object.defineProperty(this, "paused", { configurable: true, value: false });
+      return Promise.resolve();
+    });
+    const pauseSpy = vi.fn().mockImplementation(function (this: HTMLAudioElement) {
+      Object.defineProperty(this, "paused", { configurable: true, value: true });
+    });
+
+    const origLoad = HTMLMediaElement.prototype.load;
+    const origPlay = HTMLMediaElement.prototype.play;
+    const origPause = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.load = loadSpy;
+    HTMLMediaElement.prototype.play = playSpy;
+    HTMLMediaElement.prototype.pause = pauseSpy;
+
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(CdReviewScreen, {
+            attempt: singleFileAttempt,
+            onExitToResults: vi.fn(),
+          }),
+        );
+      });
+
+      const audio = host.querySelector<HTMLAudioElement>('[data-testid="review-audio-bar"] audio')!;
+      expect(audio).not.toBeNull();
+      // Proxied authenticated review stream (never raw http://localhost:3001 or /mock/groups/.../audio)
+      expect(audio.getAttribute("src")).toBe("/api/backend/mock/attempts/att-test2/review/audio/grp-p1");
+
+      // Simulate browser loading metadata / duration (30:00 = 1800s)
+      Object.defineProperty(audio, "duration", { configurable: true, value: 1800 });
+      Object.defineProperty(audio, "readyState", { configurable: true, value: 4 });
+      Object.defineProperty(audio, "paused", { configurable: true, value: true });
+      await act(async () => {
+        audio.dispatchEvent(new Event("loadedmetadata"));
+        audio.dispatchEvent(new Event("durationchange"));
+      });
+      expect(host.querySelector('[data-testid="review-audio-duration"]')?.textContent).toBe("30:00");
+
+      // Play button triggers audio.play()
+      const playBtn = host.querySelector<HTMLButtonElement>('[data-testid="review-audio-play"]')!;
+      await act(async () => {
+        playBtn.click();
+      });
+      expect(playSpy).toHaveBeenCalledTimes(1);
+
+      // +10s and -10s seek cleanly
+      const forwardBtn = host.querySelector<HTMLButtonElement>('[data-testid="review-audio-forward"]')!;
+      await act(async () => {
+        forwardBtn.click();
+      });
+      expect(audio.currentTime).toBe(10);
+      expect(host.querySelector('[data-testid="review-audio-current"]')?.textContent).toBe("00:10");
+
+      const rewindBtn = host.querySelector<HTMLButtonElement>('[data-testid="review-audio-rewind"]')!;
+      await act(async () => {
+        rewindBtn.click();
+      });
+      expect(audio.currentTime).toBe(0);
+
+      // Changing playback speed updates playbackRate WITHOUT resetting duration to 00:00
+      const speed125 = host.querySelector<HTMLButtonElement>('[data-testid="review-speed-1.25"]')!;
+      await act(async () => {
+        speed125.click();
+      });
+      expect(audio.playbackRate).toBe(1.25);
+      expect(host.querySelector('[data-testid="review-audio-duration"]')?.textContent).toBe("30:00");
+
+      // Clicking question timestamp pin seeks to audioStartSec (125s = 02:05) and plays
+      const locateQ1 = host.querySelector<HTMLButtonElement>('[data-testid="review-locate-q-p1-1"]')!;
+      await act(async () => {
+        locateQ1.click();
+      });
+      expect(audio.currentTime).toBe(125);
+      expect(host.querySelector('[data-testid="review-audio-current"]')?.textContent).toBe("02:05");
+      expect(playSpy).toHaveBeenCalledTimes(2);
+
+      // Re-clicking the same question pin triggers seek & play again (sequenced request)
+      audio.currentTime = 140;
+      await act(async () => {
+        locateQ1.click();
+      });
+      expect(audio.currentTime).toBe(125);
+      expect(playSpy).toHaveBeenCalledTimes(3);
+
+      // Switching to Part 2 on single-file audio keeps proxied URL and seeks to Part 2 startSec (360s = 06:00)
+      const part2Tab = host.querySelector<HTMLButtonElement>('[data-testid="review-transcript-part-2"]')!;
+      await act(async () => {
+        part2Tab.click();
+      });
+      expect(audio.getAttribute("src")).toBe("/api/backend/mock/attempts/att-test2/review/audio/grp-p1");
+      expect(audio.currentTime).toBe(360);
+      expect(host.querySelector('[data-testid="review-audio-current"]')?.textContent).toBe("06:00");
+
+      // Media error shows clear error alert with Retry button; Retry clears alert and reloads/plays
+      await act(async () => {
+        audio.dispatchEvent(new Event("error"));
+      });
+      expect(host.querySelector('[data-testid="review-audio-error"]')).not.toBeNull();
+      const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="review-audio-retry"]')!;
+      await act(async () => {
+        retryBtn.click();
+      });
+      expect(host.querySelector('[data-testid="review-audio-error"]')).toBeNull();
+      expect(playSpy.mock.calls.length).toBeGreaterThanOrEqual(4);
+    } finally {
+      HTMLMediaElement.prototype.load = origLoad;
+      HTMLMediaElement.prototype.play = origPlay;
+      HTMLMediaElement.prototype.pause = origPause;
+    }
   });
 });
