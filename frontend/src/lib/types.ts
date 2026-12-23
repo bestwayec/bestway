@@ -997,6 +997,7 @@ export interface MockAttemptGroup {
   optionsReusable?: boolean | null;
   inputMode?: "letter_select" | "word_input" | null;
   hasAudio: boolean;
+  audioDurationSec?: number | null;
   hasImage?: boolean;
   imageUrl?: string | null;
   questions: MockAttemptQuestion[];
@@ -1041,6 +1042,9 @@ export interface MockAttemptDetail extends MockAttemptSummary {
   canGrade?: boolean;
   annotations: unknown[];
   sections: MockAttemptSection[];
+  listeningAudioUrl?: string | null;
+  listeningAudioDurationSec?: number | null;
+  listeningTimestamps?: AudioTimestampItem[] | null;
   cheatEvents?: { event: string; date: string }[];
   diagnosticFeedback?: Record<string, DiagnosticFeedback>;
   classroomBenchmark?: { students: number; median: number };

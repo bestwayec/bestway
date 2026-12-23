@@ -7,6 +7,17 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 87-BLOK: Listening Review Mode Audio Playback, Proxy Resolution & Timestamp Seek Fix (branch `fix/review-mode-listening-audio`)
+- **Root Cause & Backend Review Audio Coverage (`mock_attempts.py`, `mock_media.py`)**:
+  - `CdReviewScreen` (`ReviewAudioBar`) avval backend qaytargan xom absolyut `reviewAudioUrl` / `listeningAudioUrl` (`http://localhost:3001/v1/mock/...` yoki `/v1/mock/groups/<id>/audio`) manzilini Next.js `/api/backend` proksisidan o‘tkazmasdan to‘g‘ridan-to‘g‘ri `<audio src>` ga berar edi (natijada prodda tarmoq xatosi / `401 Unauthorized` yoki yakunlangan urinishda `group_audio_view` dan `404` qaytib `00:00 / 00:00` bo‘lib qolar edi).
+  - `mock_attempts.py` endi barcha Listening guruhlari uchun `audioDurationSec` va yagona-faylli (`MockListeningConfig`) imtihonlarda barcha qismlar (`Part 1–4`) uchun autentifikatsiyalangan `reviewAudioUrl`, `listeningAudioUrl` va `listeningAudioDurationSec` ni qaytaradi; `mock_media.py` (`review_audio_view`) esa yagona audio `MockListeningConfig.audio_key` fallbackini xavfsiz (disclosure va active-attempt guard saqlangan holda) stream qiladi (**0 ta DB migratsiya**).
+- **Frontend Review Audio Player (`CdReviewScreen.tsx`, `types.ts`, `en.json`, `uz.json`)**:
+  - Yangi `resolveReviewAudioUrl` helperi barcha absolyut/nisbiy backend audio havolalarini va `/mock/groups/<id>/audio` havolalarini `/api/backend/mock/attempts/<attemptId>/review/audio/<groupId>` ko‘rinishiga normalizatsiya qiladi.
+  - `ReviewAudioBar` tuzatildi: `speed` o‘zgarganda `duration`/`currentTime` `00:00` ga tushib ketishi bartaraf etildi; `src` o‘zgarganda `load()` chaqiriladi; `onLoadedMetadata`, `onDurationChange`, `onLoadedData`, `onCanPlay`, `onPlay`, `onPause`, `onError` hamda xatolik holatida `Retry` banneri qo‘shildi; yagona-faylli imtihonlarda `Part 1–4` almashganda qism boshlanish vaqtiga (`startSec`) va savol pin bosilganda (hatto takror bosilganda ham) `audioStartSec` ga aniq sakrab ijro etadi.
+- **Testlar va Tekshiruvlar**:
+  - Backend: `manage.py makemigrations --check --dry-run --settings=config.settings.test` — `No changes detected` (0 ta DB migratsiya); `pytest tests/test_review_payload.py tests/test_listening_audio_scope.py tests/test_mock_attempts.py` — **35 passed** (jumladan yangi `test_single_file_listening_review_audio_payload_and_stream`).
+  - Frontend: `cd-review-mode.spec.ts` ga yangi URL normalizatsiya, playback, `+/-10s`, tezlik, part almashish, savol pin seek va error/retry testlari qo‘shildi; `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test -- --maxWorkers=2` — **199/199** test fayl, **1,323/1,323** test passed.
+
 ### 86-BLOK: Final Release Polish — Join Group i18n Fix, Groups UI Polish, Chat Delete Message & Premium Chat UI, SAT Single Calculator Header (branch `feat/final-polish-groups-chat-delete-and-ui`)
 - **Join Group Modal & Repo-Wide i18n Fix (`frontend/messages/en.json`, `uz.json`, `student-dashboard.tsx`, `groups-view.tsx`, `group-detail-view.tsx`, `design-system.spec.ts`)**:
   - `uiText.assignments.*` (`joinGroup`, `joinHint`, `codePlaceholder`, `joinButton`, `loadFailed`, `reload`), `classroomInvitation.*` (`approvalNeeded`, `instantJoin`, `confirmJoin`) va `examBuilder.partShort` kalitlari `en.json` va `uz.json` kataloglariga to‘liq qo‘shildi — ilova bo‘ylab xom `uiText.*` kalitlari 0 ta.

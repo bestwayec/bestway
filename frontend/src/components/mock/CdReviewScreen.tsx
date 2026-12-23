@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import {
+  AlertCircle,
   ArrowLeft,
   BookOpen,
   CheckCircle2,
@@ -38,6 +39,7 @@ import {
   type QuestionReviewState,
 } from "@/lib/cd-review";
 import type {
+  AudioTimestampItem,
   MockAttemptDetail,
   MockAttemptGroup,
   MockAttemptQuestion,
@@ -47,6 +49,7 @@ import type {
 import { QuestionGroupDispatcher } from "./groups/QuestionGroupDispatcher";
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5] as const;
+const GROUP_AUDIO_PATH_RE = /\/mock\/groups\/([^/?#]+)\/audio\b/;
 
 function formatAudioTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "00:00";
@@ -54,6 +57,69 @@ function formatAudioTime(sec: number): string {
   const mins = Math.floor(total / 60);
   const rem = total % 60;
   return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+/**
+ * Resolve any Listening audio URL emitted by the backend into a same-origin authenticated
+ * `/api/backend/...` proxy URL suitable for post-exam Review Mode.
+ *
+ * Why:
+ * 1. Backend `review_audio_url` / `media_url` emit absolute URLs (e.g. `http://localhost:3001/v1/mock/...`
+ *    or `https://bestwayec.uz/v1/mock/...`). Passing those directly to `<audio>` bypasses `/api/backend`,
+ *    so the HttpOnly JWT cookie is never attached as `Authorization: Bearer ...` → 401 or connection refused.
+ * 2. Single-file Listening exams store `/mock/groups/<groupId>/audio` in `listeningAudioUrl`, which
+ *    `group_audio_view` rejects for students on completed attempts (`404 Active attempt required`).
+ *    Rewriting `/mock/groups/<groupId>/audio` to `/api/backend/mock/attempts/<attemptId>/review/audio/<groupId>`
+ *    routes through the authorized `review_audio_view` endpoint instead.
+ */
+export function resolveReviewAudioUrl(
+  rawUrl: string | null | undefined,
+  attemptId?: string | null,
+  fallbackGroupId?: string | null,
+): string | null {
+  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
+  if (!trimmed) {
+    if (attemptId && fallbackGroupId) {
+      return `/api/backend/mock/attempts/${encodeURIComponent(attemptId)}/review/audio/${encodeURIComponent(fallbackGroupId)}`;
+    }
+    return null;
+  }
+
+  if (trimmed.startsWith("blob:") || trimmed.startsWith("data:")) {
+    return trimmed;
+  }
+
+  // On completed/review attempts, convert /mock/groups/<gid>/audio to the authenticated review stream.
+  const groupAudioMatch = trimmed.match(GROUP_AUDIO_PATH_RE);
+  if (groupAudioMatch && attemptId) {
+    return `/api/backend/mock/attempts/${encodeURIComponent(attemptId)}/review/audio/${encodeURIComponent(groupAudioMatch[1])}`;
+  }
+
+  // Already proxied through Next.js /api/backend
+  if (trimmed.startsWith("/api/backend/")) {
+    return trimmed;
+  }
+
+  // Any backend mock path (absolute http(s)://.../v1/mock/... or relative /v1/mock/... or /mock/...)
+  const mockAt = trimmed.indexOf("/mock/");
+  if (mockAt >= 0) {
+    return `/api/backend${trimmed.slice(mockAt)}`;
+  }
+
+  if (trimmed.startsWith("/api/v1/")) {
+    return `/api/backend/${trimmed.slice(8)}`;
+  }
+  if (trimmed.startsWith("/v1/")) {
+    return `/api/backend/${trimmed.slice(4)}`;
+  }
+  if (trimmed.startsWith("/api/")) {
+    return trimmed;
+  }
+  if (trimmed.startsWith("/")) {
+    return `/api/backend${trimmed}`;
+  }
+
+  return trimmed;
 }
 
 interface ReviewPartUnit {
@@ -65,20 +131,31 @@ interface ReviewPartUnit {
   passageText: string;
   audioScript: string;
   audioUrl: string | null;
+  startSec: number | null;
+  endSec: number | null;
+  durationSec: number | null;
 }
 
-function buildPartUnits(section: MockAttemptSection, fallbackAudioUrl?: string | null): ReviewPartUnit[] {
+function buildPartUnits(
+  section: MockAttemptSection,
+  options: {
+    attemptId: string;
+    fallbackAudioUrl?: string | null;
+    listeningTimestamps?: AudioTimestampItem[] | null;
+    fallbackDurationSec?: number | null;
+  },
+): ReviewPartUnit[] {
+  const { attemptId, fallbackAudioUrl, listeningTimestamps, fallbackDurationSec } = options;
+  const timestamps = Array.isArray(listeningTimestamps) ? listeningTimestamps : [];
   const units: ReviewPartUnit[] = [];
   const byKey = new Map<string, ReviewPartUnit>();
 
-  section.groups.forEach((group, idx) => {
-    const partNum =
-      group.partNumber != null && group.partNumber > 0
-        ? group.partNumber
-        : section.skill === "reading" && group.stimulusRef
-          ? units.findIndex((u) => u.key === `stim:${group.stimulusRef}`) + 1 || units.length + 1
-          : idx + 1;
+  const sectionFirstAudioGroup =
+    section.skill === "listening"
+      ? section.groups.find((g) => Boolean(g.reviewAudioUrl || g.hasAudio)) ?? null
+      : null;
 
+  section.groups.forEach((group) => {
     const unitKey =
       section.skill === "listening" && group.partNumber != null
         ? `part:${group.partNumber}`
@@ -101,6 +178,9 @@ function buildPartUnits(section: MockAttemptSection, fallbackAudioUrl?: string |
         passageText: "",
         audioScript: "",
         audioUrl: null,
+        startSec: null,
+        endSec: null,
+        durationSec: null,
       };
       byKey.set(unitKey, unit);
       units.push(unit);
@@ -116,14 +196,53 @@ function buildPartUnits(section: MockAttemptSection, fallbackAudioUrl?: string |
     if (script && !unit.audioScript) {
       unit.audioScript = script;
     }
-    if (group.reviewAudioUrl && !unit.audioUrl) {
-      unit.audioUrl = group.reviewAudioUrl;
+    if (section.skill === "listening" && !unit.audioUrl) {
+      const resolved = resolveReviewAudioUrl(
+        group.reviewAudioUrl,
+        attemptId,
+        group.hasAudio ? group.id : null,
+      );
+      if (resolved) {
+        unit.audioUrl = resolved;
+      }
+    }
+    if (group.audioDurationSec != null && group.audioDurationSec > 0) {
+      unit.durationSec = Math.max(unit.durationSec ?? 0, group.audioDurationSec);
     }
   });
 
-  if (section.skill === "listening" && fallbackAudioUrl) {
+  if (section.skill === "listening") {
+    const resolvedFallback = resolveReviewAudioUrl(
+      fallbackAudioUrl,
+      attemptId,
+      sectionFirstAudioGroup?.id ?? null,
+    );
+    const maxTsEnd = timestamps.reduce((max, item) => {
+      const candidate = item.endSec ?? item.audioEndSeconds ?? item.startSec ?? item.audioStartSeconds ?? 0;
+      return Number.isFinite(candidate) && candidate > max ? candidate : max;
+    }, 0);
+
     for (const u of units) {
-      if (!u.audioUrl) u.audioUrl = fallbackAudioUrl;
+      if (!u.audioUrl && resolvedFallback) {
+        u.audioUrl = resolvedFallback;
+      }
+      const matchedTs =
+        timestamps.find((ts) => u.groups.some((g) => ts.groupId != null && ts.groupId === g.id)) ??
+        timestamps.find((ts) => ts.partNumber === u.partNumber);
+      if (matchedTs) {
+        const start = matchedTs.startSec ?? matchedTs.audioStartSeconds ?? null;
+        const end = matchedTs.endSec ?? matchedTs.audioEndSeconds ?? null;
+        if (start != null && Number.isFinite(start)) u.startSec = Math.max(0, start);
+        if (end != null && Number.isFinite(end)) u.endSec = Math.max(0, end);
+      }
+      const bestDur = Math.max(
+        u.durationSec ?? 0,
+        fallbackDurationSec != null && fallbackDurationSec > 0 ? fallbackDurationSec : 0,
+        maxTsEnd,
+      );
+      if (bestDur > 0) {
+        u.durationSec = bestDur;
+      }
     }
   }
 
@@ -156,48 +275,231 @@ function HighlightedTextBlock({
   );
 }
 
+interface AudioSeekRequest {
+  sec: number;
+  seq: number;
+  autoplay?: boolean;
+}
+
 /** Unlocked compact Listening audio player for post-exam Review Mode. */
 function ReviewAudioBar({
   src,
+  partKey,
   partLabel,
-  seekToSec,
+  partStartSec,
+  knownDurationSec,
+  seekRequest,
 }: {
   src: string | null;
+  partKey: string;
   partLabel: string;
-  seekToSec: number | null;
+  partStartSec: number | null;
+  knownDurationSec: number | null;
+  seekRequest: AudioSeekRequest | null;
 }) {
   const t = useTranslations("mock.cdReview");
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const pendingSeekRef = React.useRef<number | null>(null);
+  const pendingPlayRef = React.useRef(false);
+  const prevSrcRef = React.useRef<string | null>(null);
+  const prevPartKeyRef = React.useRef<string>(partKey);
+  const lastHandledSeekSeqRef = React.useRef<number>(0);
+
   const [playing, setPlaying] = React.useState(false);
-  const [currentTime, setCurrentTime] = React.useState(0);
-  const [duration, setDuration] = React.useState(0);
+  const [currentTime, setCurrentTime] = React.useState(partStartSec ?? 0);
+  const [duration, setDuration] = React.useState(
+    knownDurationSec != null && knownDurationSec > 0 ? knownDurationSec : 0,
+  );
   const [volume, setVolume] = React.useState(1);
   const [muted, setMuted] = React.useState(false);
   const [speed, setSpeed] = React.useState<number>(1);
+  const [loadError, setLoadError] = React.useState(false);
 
+  const syncDurationFromElement = React.useCallback(
+    (el: HTMLAudioElement | null): number => {
+      const raw = el?.duration ?? 0;
+      if (Number.isFinite(raw) && raw > 0) {
+        setDuration(raw);
+        return raw;
+      }
+      return knownDurationSec != null && knownDurationSec > 0 ? knownDurationSec : 0;
+    },
+    [knownDurationSec],
+  );
+
+  const flushPendingSeekAndPlay = React.useCallback(
+    (el: HTMLAudioElement) => {
+      syncDurationFromElement(el);
+      el.playbackRate = speed;
+      el.volume = volume;
+      el.muted = muted;
+      if (pendingSeekRef.current != null) {
+        const target = Math.max(0, pendingSeekRef.current);
+        pendingSeekRef.current = null;
+        try {
+          el.currentTime = target;
+          setCurrentTime(target);
+        } catch {
+          pendingSeekRef.current = target;
+        }
+      }
+      if (pendingPlayRef.current) {
+        pendingPlayRef.current = false;
+        const playResult = el.play();
+        if (playResult && typeof playResult.then === "function") {
+          void playResult
+            .then(() => {
+              setPlaying(true);
+              setLoadError(false);
+            })
+            .catch(() => setPlaying(false));
+        } else {
+          setPlaying(true);
+          setLoadError(false);
+        }
+      }
+    },
+    [muted, speed, syncDurationFromElement, volume],
+  );
+
+  // Apply playback rate changes without resetting playback state or duration!
   React.useEffect(() => {
-    setPlaying(false);
-    setCurrentTime(0);
-    setDuration(0);
     if (audioRef.current) {
       audioRef.current.playbackRate = speed;
     }
-  }, [src, speed]);
+  }, [speed]);
 
+  // Reload media cleanly when `src` changes (e.g. switching between per-part audio files).
   React.useEffect(() => {
-    if (seekToSec == null || !audioRef.current) return;
-    audioRef.current.currentTime = Math.max(0, seekToSec);
-    setCurrentTime(Math.max(0, seekToSec));
-  }, [seekToSec]);
+    const prevSrc = prevSrcRef.current;
+    const srcChanged = prevSrc !== src;
+    prevSrcRef.current = src;
+    if (!srcChanged) return;
+
+    setPlaying(false);
+    setLoadError(false);
+    const initialPos = partStartSec != null && partStartSec > 0 ? partStartSec : 0;
+    setCurrentTime(initialPos);
+    setDuration(knownDurationSec != null && knownDurationSec > 0 ? knownDurationSec : 0);
+    pendingSeekRef.current = initialPos > 0 ? initialPos : null;
+
+    const el = audioRef.current;
+    if (!el || !src) return;
+    el.playbackRate = speed;
+    el.volume = volume;
+    el.muted = muted;
+    if (prevSrc !== null && typeof el.load === "function") {
+      try {
+        el.load();
+      } catch {
+        // jsdom does not implement HTMLMediaElement.prototype.load
+      }
+    }
+    if (el.readyState >= 1) {
+      flushPendingSeekAndPlay(el);
+    }
+  }, [src, partStartSec, knownDurationSec, speed, volume, muted, flushPendingSeekAndPlay]);
+
+  // When switching Part 1–4 on a single-file Listening recording (same `src`), seek to the new part's startSec.
+  React.useEffect(() => {
+    if (prevPartKeyRef.current === partKey) return;
+    prevPartKeyRef.current = partKey;
+
+    // If a question pin seek was just queued in the same interaction, let seekRequest win.
+    if (seekRequest && seekRequest.seq !== lastHandledSeekSeqRef.current) return;
+    if (partStartSec == null || !src) return;
+
+    const target = Math.max(0, partStartSec);
+    setCurrentTime(target);
+    const el = audioRef.current;
+    if (!el) return;
+    if (el.readyState >= 1) {
+      try {
+        el.currentTime = target;
+      } catch {
+        pendingSeekRef.current = target;
+      }
+    } else {
+      pendingSeekRef.current = target;
+    }
+  }, [partKey, partStartSec, seekRequest, src]);
+
+  // Sequenced question timestamp pin seek (supports re-clicking the same question pin repeatedly).
+  React.useEffect(() => {
+    if (!seekRequest || seekRequest.seq === lastHandledSeekSeqRef.current) return;
+    lastHandledSeekSeqRef.current = seekRequest.seq;
+
+    const target = Math.max(0, seekRequest.sec);
+    const shouldPlay = Boolean(seekRequest.autoplay);
+    setLoadError(false);
+    setCurrentTime(target);
+
+    const el = audioRef.current;
+    if (!el) return;
+
+    if (el.readyState >= 1) {
+      try {
+        el.currentTime = target;
+      } catch {
+        pendingSeekRef.current = target;
+      }
+      if (shouldPlay) {
+        el.playbackRate = speed;
+        const playResult = el.play();
+        if (playResult && typeof playResult.then === "function") {
+          void playResult
+            .then(() => {
+              setPlaying(true);
+              setLoadError(false);
+            })
+            .catch(() => setPlaying(false));
+        } else {
+          setPlaying(true);
+        }
+      }
+    } else {
+      pendingSeekRef.current = target;
+      pendingPlayRef.current = shouldPlay;
+      if (typeof el.load === "function") {
+        el.load();
+      }
+    }
+  }, [seekRequest, speed]);
 
   if (!src) return null;
+
+  const effectiveDuration =
+    duration > 0 ? duration : knownDurationSec != null && knownDurationSec > 0 ? knownDurationSec : 0;
 
   const togglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
     if (el.paused) {
-      void el.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+      setLoadError(false);
+      el.playbackRate = speed;
+      el.volume = volume;
+      el.muted = muted;
+      if (el.readyState === 0 && typeof el.load === "function") {
+        pendingPlayRef.current = true;
+        el.load();
+      }
+      const playResult = el.play();
+      if (playResult && typeof playResult.then === "function") {
+        void playResult
+          .then(() => {
+            pendingPlayRef.current = false;
+            setPlaying(true);
+            setLoadError(false);
+          })
+          .catch(() => {
+            setPlaying(false);
+          });
+      } else {
+        pendingPlayRef.current = false;
+        setPlaying(true);
+      }
     } else {
+      pendingPlayRef.current = false;
       el.pause();
       setPlaying(false);
     }
@@ -206,14 +508,46 @@ function ReviewAudioBar({
   const skip = (delta: number) => {
     const el = audioRef.current;
     if (!el) return;
-    const next = Math.max(0, Math.min(el.duration || duration || 0, el.currentTime + delta));
-    el.currentTime = next;
+    const known = syncDurationFromElement(el) || effectiveDuration;
+    const baseTime = Number.isFinite(el.currentTime) && el.currentTime > 0 ? el.currentTime : currentTime;
+    const rawNext = Math.max(0, baseTime + delta);
+    const next = known > 0 ? Math.min(known, rawNext) : rawNext;
+    try {
+      el.currentTime = next;
+    } catch {
+      pendingSeekRef.current = next;
+    }
     setCurrentTime(next);
+  };
+
+  const retryLoad = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    setLoadError(false);
+    pendingPlayRef.current = true;
+    if (typeof el.load === "function") {
+      el.load();
+    }
+    const playResult = el.play();
+    if (playResult && typeof playResult.then === "function") {
+      void playResult
+        .then(() => {
+          pendingPlayRef.current = false;
+          setPlaying(true);
+          setLoadError(false);
+        })
+        .catch(() => setPlaying(false));
+    }
   };
 
   const changeSpeed = (rate: number) => {
     setSpeed(rate);
     if (audioRef.current) audioRef.current.playbackRate = rate;
+  };
+
+  const handleMediaReady = (e: React.SyntheticEvent<HTMLAudioElement>) => {
+    setLoadError(false);
+    flushPendingSeekAndPlay(e.currentTarget);
   };
 
   return (
@@ -225,13 +559,31 @@ function ReviewAudioBar({
         ref={audioRef}
         src={src}
         preload="metadata"
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => {
-          setDuration(e.currentTarget.duration || 0);
-          e.currentTarget.playbackRate = speed;
+        onTimeUpdate={(e) => {
+          const el = e.currentTarget;
+          setCurrentTime(el.currentTime);
+          if (duration <= 0) syncDurationFromElement(el);
         }}
+        onLoadedMetadata={handleMediaReady}
+        onDurationChange={(e) => {
+          syncDurationFromElement(e.currentTarget);
+        }}
+        onLoadedData={handleMediaReady}
+        onCanPlay={handleMediaReady}
+        onPlay={() => {
+          setPlaying(true);
+          setLoadError(false);
+        }}
+        onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
-      />
+        onError={() => {
+          pendingPlayRef.current = false;
+          setPlaying(false);
+          setLoadError(true);
+        }}
+      >
+        <track kind="captions" />
+      </audio>
 
       <span className="inline-flex items-center gap-1 font-semibold text-brand">
         <Headphones className="size-3.5" aria-hidden />
@@ -248,7 +600,7 @@ function ReviewAudioBar({
           aria-label={t("rewind10s")}
           data-testid="review-audio-rewind"
         >
-          <RotateCcw className="size-3" />
+          <RotateCcw className="size-3" aria-hidden />
           -10s
         </Button>
         <Button
@@ -259,7 +611,7 @@ function ReviewAudioBar({
           aria-label={playing ? t("pauseAudio") : t("playAudio")}
           data-testid="review-audio-play"
         >
-          {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+          {playing ? <Pause className="size-3.5" aria-hidden /> : <Play className="size-3.5" aria-hidden />}
           {playing ? t("pauseAudio") : t("playAudio")}
         </Button>
         <Button
@@ -272,29 +624,39 @@ function ReviewAudioBar({
           data-testid="review-audio-forward"
         >
           +10s
-          <RotateCw className="size-3" />
+          <RotateCw className="size-3" aria-hidden />
         </Button>
       </div>
 
       {/* Scrubber */}
       <div className="flex min-w-[160px] flex-1 items-center gap-2">
-        <span className="tabular-nums text-fg-muted">{formatAudioTime(currentTime)}</span>
+        <span data-testid="review-audio-current" className="tabular-nums text-fg-muted">
+          {formatAudioTime(currentTime)}
+        </span>
         <input
           type="range"
           min={0}
-          max={duration || 100}
+          max={effectiveDuration > 0 ? effectiveDuration : 100}
           step={0.5}
-          value={Math.min(currentTime, duration || 100)}
+          value={effectiveDuration > 0 ? Math.min(currentTime, effectiveDuration) : 0}
           onChange={(e) => {
             const val = Number(e.target.value);
-            if (audioRef.current) audioRef.current.currentTime = val;
+            if (audioRef.current) {
+              try {
+                audioRef.current.currentTime = val;
+              } catch {
+                pendingSeekRef.current = val;
+              }
+            }
             setCurrentTime(val);
           }}
           aria-label={t("audioScrubber")}
           data-testid="review-audio-scrubber"
           className="h-1.5 flex-1 accent-brand cursor-pointer"
         />
-        <span className="tabular-nums text-fg-muted">{formatAudioTime(duration)}</span>
+        <span data-testid="review-audio-duration" className="tabular-nums text-fg-muted">
+          {formatAudioTime(effectiveDuration)}
+        </span>
       </div>
 
       {/* Volume */}
@@ -309,7 +671,7 @@ function ReviewAudioBar({
           aria-label={muted ? t("unmute") : t("mute")}
           className="rounded p-1 text-fg-muted hover:text-fg"
         >
-          {muted || volume === 0 ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+          {muted || volume === 0 ? <VolumeX className="size-3.5" aria-hidden /> : <Volume2 className="size-3.5" aria-hidden />}
         </button>
         <input
           type="range"
@@ -338,6 +700,7 @@ function ReviewAudioBar({
             key={rate}
             type="button"
             data-testid={`review-speed-${rate}`}
+            aria-pressed={speed === rate}
             onClick={() => changeSpeed(rate)}
             className={cn(
               "rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums transition-colors",
@@ -348,6 +711,29 @@ function ReviewAudioBar({
           </button>
         ))}
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          data-testid="review-audio-error"
+          className="flex w-full items-center justify-between gap-2 rounded-control border border-danger-border bg-danger-bg px-2.5 py-1.5 text-xs text-danger"
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+            {t("audioLoadError")}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-6 border-danger-border px-2 text-[11px] text-danger hover:bg-surface"
+            onClick={retryLoad}
+            data-testid="review-audio-retry"
+          >
+            {t("audioRetry")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -386,11 +772,21 @@ export function CdReviewScreen({
     [reviewSections, activeSkill],
   );
 
-  const fallbackListeningUrl = (attempt as { listeningAudioUrl?: string | null }).listeningAudioUrl ?? null;
+  const fallbackListeningUrl = attempt.listeningAudioUrl ?? null;
+  const listeningTimestamps = attempt.listeningTimestamps ?? null;
+  const fallbackListeningDurationSec = attempt.listeningAudioDurationSec ?? null;
 
   const partUnits = React.useMemo(
-    () => (activeSection ? buildPartUnits(activeSection, fallbackListeningUrl) : []),
-    [activeSection, fallbackListeningUrl],
+    () =>
+      activeSection
+        ? buildPartUnits(activeSection, {
+            attemptId: attempt.id,
+            fallbackAudioUrl: fallbackListeningUrl,
+            listeningTimestamps,
+            fallbackDurationSec: fallbackListeningDurationSec,
+          })
+        : [],
+    [activeSection, attempt.id, fallbackListeningUrl, listeningTimestamps, fallbackListeningDurationSec],
   );
 
   const [activePartIdx, setActivePartIdx] = React.useState(0);
@@ -399,7 +795,8 @@ export function CdReviewScreen({
   const [retryAnswers, setRetryAnswers] = React.useState<Record<string, string>>({});
   const [showTranscript, setShowTranscript] = React.useState(true);
   const [locatedQuestionId, setLocatedQuestionId] = React.useState<string | null>(null);
-  const [seekAudioSec, setSeekAudioSec] = React.useState<number | null>(null);
+  const [seekRequest, setSeekRequest] = React.useState<AudioSeekRequest | null>(null);
+  const seekSeqRef = React.useRef(0);
   const [examSettings, setExamSettings] = React.useState<ExamSettings>(() =>
     typeof window === "undefined" ? DEFAULT_EXAM_SETTINGS : loadExamSettings(),
   );
@@ -487,7 +884,12 @@ export function CdReviewScreen({
       if (activeSkill === "listening") {
         setShowTranscript(true);
         if (info?.question.audioStartSec != null) {
-          setSeekAudioSec(info.question.audioStartSec);
+          seekSeqRef.current += 1;
+          setSeekRequest({
+            sec: info.question.audioStartSec,
+            seq: seekSeqRef.current,
+            autoplay: true,
+          });
         }
       }
       // Smoothly scroll highlighted match into view after render
@@ -691,8 +1093,11 @@ export function CdReviewScreen({
       {activeSkill === "listening" && (
         <ReviewAudioBar
           src={activePart.audioUrl}
+          partKey={activePart.key}
           partLabel={activePart.label}
-          seekToSec={seekAudioSec}
+          partStartSec={activePart.startSec}
+          knownDurationSec={activePart.durationSec}
+          seekRequest={seekRequest}
         />
       )}
 

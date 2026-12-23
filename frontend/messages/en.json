@@ -2078,7 +2078,9 @@
       "unmute": "Unmute",
       "volume": "Volume",
       "playbackSpeed": "Playback speed",
-      "contrastTheme": "Contrast theme"
+      "contrastTheme": "Contrast theme",
+      "audioLoadError": "Audio could not be loaded.",
+      "audioRetry": "Retry"
     },
     "transition": {
       "completed": "{skill} section completed",

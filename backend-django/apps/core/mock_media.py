@@ -404,6 +404,9 @@ def review_audio_view(request, attempt_id, group_id):
         raise ContractAPIException('REVIEW_NOT_AVAILABLE', 'Correct answers and audio review open after the cohort finishes or the deadline passes', 403)
     from .mock_practice import scope
     practice = scope(attempt)
+    from .exam_import_service import get_listening_timestamps
+    ts_cfg = get_listening_timestamps(attempt.exam_id)
+    shared_audio_key = ts_cfg.get('audioKey') if isinstance(ts_cfg, dict) else None
     if practice is not None:
         from apps.legacy_schema.models import MockQuestion
         from .review_evidence import review_sources
@@ -411,9 +414,14 @@ def review_audio_view(request, attempt_id, group_id):
         siblings = list(MockQuestionGroup.objects.filter(section_id=group.section_id).order_by('sort_order', 'id'))
         sources = review_sources(siblings, 'listening', canonical_listening=attempt.exam.type != 'multilevel')
         eligible = [id for id, (_, recording) in sources.items() if recording and recording.id == group.id]
+        if not eligible and shared_audio_key and group.audio_key == shared_audio_key:
+            eligible = [g.id for g in siblings]
+        elif not eligible and shared_audio_key and not group.audio_key:
+            eligible = [g.id for g in siblings]
         if not MockQuestion.objects.filter(group_id__in=eligible, id__in=practice['questionIds']).exists():
             raise ContractAPIException('FILE_NOT_FOUND', 'Fayl topilmadi', 404)
-    if not group.audio_key or not resolve_key(group.audio_key).is_file():
+    effective_key = group.audio_key or shared_audio_key
+    if not effective_key or not resolve_key(effective_key).is_file():
         raise ContractAPIException('FILE_NOT_FOUND', 'Fayl topilmadi', 404)
-    return _stream_key(request, group.audio_key, 'audio')
+    return _stream_key(request, effective_key, 'audio')
 
