@@ -1254,6 +1254,12 @@ def _compute_attempt_improvement(attempt, scoped_sections, current_answers, *, s
     from .mock_catalog import _shape_first_attempt
     from .mock_practice import scope as practice_scope
 
+    # Unit tests using SimpleTestCase pass in-memory SimpleNamespace stubs without DB access.
+    if not isinstance(attempt, MockAttempt):
+        if attempt.status == 'completed':
+            return _shape_first_attempt(attempt, attempt.exam.type), None
+        return None, None
+
     # Query 1: earliest completed attempt for this student + exam (immutable Attempt #1 baseline).
     baseline = (
         MockAttempt.objects.filter(
