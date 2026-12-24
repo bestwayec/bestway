@@ -821,7 +821,8 @@
     "alt": "Alt matn",
     "altPlaceholder": "Rasm tavsifi",
     "sortOrder": "Tartib",
-    "isActive": "Faol (saytda ko'rinadi)"
+    "isActive": "Faol (saytda ko'rinadi)",
+    "linkInvalid": "Havola https:// yoki http:// bilan boshlanishi kerak"
   },
   "profile": {
     "title": "Profil",
@@ -1140,7 +1141,9 @@
     "deleted": "Video o'chirildi",
     "deleteConfirm": "Bu video o'chirilsinmi?",
     "created": "Video yuklandi",
-    "noPurchases": "Xaridlar yo'q"
+    "noPurchases": "Xaridlar yo'q",
+    "delete": "Videoni o‘chirish",
+    "purchased": "Sotib olingan"
   },
   "common": {
     "save": "Saqlash",
@@ -1577,6 +1580,9 @@
       "chooseMatchingOption": "Variantni tanlang",
       "responseProgress": "Javob berish jarayoni",
       "responseProgressHint": "Yozma javoblar qoralama sifatida sanaladi. Speaking yozuvi yuklangandan keyin hisoblanadi.",
+      "examProgressLabel": "Imtihon jarayoni: {total} tadan {answered} tasi javoblangan ({percent}%)",
+      "desmosSplitDivider": "Savol va kalkulyator kengligini sozlash",
+      "desmosSplitValue": "{question}% savol, {calculator}% kalkulyator",
       "wordCount": "{count} ta so‘z",
       "wordTarget": "Maqsad: {target} ta so‘z",
       "wordTargetProgress": "Writing so‘z maqsadi jarayoni",
@@ -1960,7 +1966,8 @@
       "sprInstructionsTitle": "Ochiq javob (Grid-in) ko‘rsatmalari",
       "sprInstructionsBody": "Sonli javobni butun son, o‘nlik kasr (.5 yoki 0.5), manfiy son yoki oddiy kasr (masalan: 3/4) ko‘rinishida kiriting.",
       "clearChoice": "Tanlovni tozalash",
-      "closeReview": "Yopish"
+      "closeReview": "Yopish",
+      "passageEmptyHint": "Savolni diqqat bilan o‘qing va eng to‘g‘ri javobni tanlang."
     },
     "status": {
       "in_progress": "Jarayonda",
@@ -2068,6 +2075,9 @@
       "filterQuestions": "Savollarni filtrlash",
       "filterAll": "Barchasi",
       "filterWrongOnly": "Faqat xatolar",
+      "filterFixed": "To‘g‘rilanganlar ({count})",
+      "fixedLabel": "To‘g‘rilangan",
+      "fixedBadge": "To‘g‘rilanganlar: +{count}",
       "backToResults": "Natijalar",
       "playAudio": "Tinglash",
       "pauseAudio": "Pauza",
@@ -2177,7 +2187,8 @@
       "disclosureLockedGroup": "To'g'ri javoblar, audio skriptlar va tahlillar guruh muddati tugagach yoki barcha o'quvchilar topshirgach ochiladi.",
       "mistakesSummary": "Listening va Reading’da {count} ta savol xato yoki javobsiz qoldi.",
       "reviewMistakes": "Xatolarimni ko‘rib chiqish",
-      "showAllAnswers": "Barcha javoblarni ko‘rsatish"
+      "showAllAnswers": "Barcha javoblarni ko‘rsatish",
+      "fixedBadge": "To‘g‘rilanganlar: +{count}"
     },
     "submitDialog": {
       "title": "Imtihonni topshirish",
@@ -2476,7 +2487,10 @@
       "whereFor": "{number}-savol javobi qayerda?",
       "revealed": "javob ko'rsatilgan",
       "filter_mistakes": "Xatolarim ({count})",
-      "empty_mistakes": "Bu yerda xato yo‘q — barcha javoblar to‘g‘ri."
+      "empty_mistakes": "Bu yerda xato yo‘q — barcha javoblar to‘g‘ri.",
+      "filter_fixed": "To‘g‘rilanganlar ({count})",
+      "empty_fixed": "Bu bo‘limda to‘g‘rilangan javoblar yo‘q.",
+      "fixedLabel": "To‘g‘rilangan"
     },
     "reviewExplain": {
       "passageLabel": "Javobi ajratilgan matn",
@@ -5648,6 +5662,47 @@
     "passageHeading": "O‘qish matni",
     "questionsHeading": "Matn bo‘yicha savollar",
     "correctionsListTitle": "Grammatika va qo‘llash izohlari",
-    "allCorrectMessage": "Ajoyib! Grammatik yoki uslubiy xatolar aniqlanmadi."
+    "allCorrectMessage": "Ajoyib! Grammatik yoki uslubiy xatolar aniqlanmadi.",
+    "tabProctoredExam": "Nazoratli imtihon (A1–C1)",
+    "examBadge": "General English imtihoni",
+    "proctoredBadge": "Nazoratli",
+    "examDuration": "{minutes} daqiqa",
+    "selectExamLabel": "General English imtihonini tanlang",
+    "partGrammar": "1-qism: Grammatika",
+    "partReading": "2-qism: Reading",
+    "partWriting": "3-qism: Writing (UZ ↔ EN)",
+    "partQuestionsCount": "{count} ta savol",
+    "examProctorNotice": "Qat’iy imtihon himoyasi faol: to‘liq ekran, oyna/tab almashtirish nazorati va nusxalashni bloklash yoqiladi.",
+    "startProctoredExam": "Nazoratli imtihonni boshlash",
+    "submitExam": "Imtihonni topshirish",
+    "nextPart": "Keyingi qism",
+    "prevPart": "Oldingi qism",
+    "violationsShort": "Ogohlantirish: {count}",
+    "violationsLogged": "Qayd etilgan nazorat ogohlantirishlari: {count}",
+    "verdictReadyForIelts": "IELTS’ga tayyor",
+    "verdictBuildFoundation": "General English poydevorini mustahkamlang",
+    "retakeExam": "Qayta topshirish",
+    "writingReviewHeading": "3-qism — EN ↔ UZ tarjima tahlili",
+    "yourTranslation": "Sizning tarjimangiz",
+    "modelTranslation": "Namuna tarjima",
+    "errorCorrectionPlaceholder": "To‘g‘rilangan gapni yozing...",
+    "translateUzToEn": "O‘zbekchadan inglizchaga tarjima qiling",
+    "translateEnToUz": "Inglizchadan o‘zbekchaga tarjima qiling",
+    "translationEnPlaceholder": "Inglizcha tarjimangizni yozing...",
+    "translationUzPlaceholder": "O‘zbekcha tarjimangizni yozing...",
+    "importButton": "General English import",
+    "importModalTitle": "General English imtihonini import qilish",
+    "importModalDesc": "3 qismli JSON shablonni (Grammatika, Reading, EN ↔ UZ tarjima) yuklang yoki yuklab oling, tekshiring va o‘quvchilar uchun nashr qiling.",
+    "loadSampleTemplate": "Namuna shablonni yuklash",
+    "downloadSampleTemplate": "Shablonni yuklab olish",
+    "uploadJsonFile": ".json yuklash",
+    "importTextareaPlaceholder": "General English JSON matnini shu yerga joylashtiring yoki «Namuna shablonni yuklash» tugmasini bosing...",
+    "importInvalidJson": "JSON sintaksisi noto‘g‘ri. Vergul, qo‘shtirnoq va qavslarni tekshiring.",
+    "importValidSummary": "Shablon to‘g‘ri: {grammar} Grammatika, {reading} Reading, {writing} Tarjima savollari.",
+    "importValidationErrors": "Import qilishdan oldin quyidagi xatolarni tuzating:",
+    "importCancel": "Bekor qilish",
+    "importAndPublish": "Import va nashr qilish",
+    "importSuccess": "«{title}» General English imtihoni import qilindi va nashr etildi!",
+    "importFailed": "General English imtihonini import qilib bo‘lmadi."
   }
 }

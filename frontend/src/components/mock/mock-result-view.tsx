@@ -233,6 +233,12 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
             />
           )}
           {partialPractice && <Badge variant="outline">{t("resultView.sectionPractice")}</Badge>}
+          {attempt.improvementSummary && attempt.improvementSummary.fixedCount > 0 && (
+            <Badge variant="success" data-testid="fixed-answers-badge">
+              <Check className="size-3" aria-hidden />
+              {t("resultView.fixedBadge", { count: attempt.improvementSummary.fixedCount })}
+            </Badge>
+          )}
           {!hasManualSkill ? null : teacherConfirmed ? (
             <Badge variant="brand"><Award aria-hidden /> {t("resultView.teacherReviewed")}</Badge>
           ) : (
@@ -509,7 +515,9 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
       {isIelts && (completed || partialPractice) && <IeltsResultBreakdown attempt={attempt} />}
 
       {role === "student" && attempt.canSharePractice && <PracticeResultSharing attemptId={attempt.id} />}
-      {attempt.status !== "in_progress" && <AssessmentPanel attemptId={attempt.id} isStaff={isStaff} />}
+      {attempt.status !== "in_progress" && !isSat && hasManualSkill && (
+        <AssessmentPanel attemptId={attempt.id} isStaff={isStaff} />
+      )}
 
       {/* Staff: what the exam window recorded, after the work to grade (also when no answer was given). */}
       {isStaff && Array.isArray(attempt.cheatEvents) && <div className="mt-6"><ExamLogPanel events={attempt.cheatEvents.filter((item) => !item.event.startsWith("telemetry:"))} /></div>}
@@ -566,6 +574,11 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
                 skill={s.skill}
                 groups={s.groups}
                 flaggedIds={flaggedIds}
+                fixedIds={
+                  attempt.improvementSummary?.fixedQuestionIds?.length
+                    ? new Set(attempt.improvementSummary.fixedQuestionIds)
+                    : undefined
+                }
                 canonicalListening={isIelts}
               />
             );

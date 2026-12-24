@@ -982,6 +982,8 @@ export interface MockAttemptQuestion {
   reviewExplanation?: string;
   /** Released review only, Listening: where the answer is heard. */
   audioStartSec?: number;
+  /** Attempt #2+: true when this question was wrong/unanswered on Attempt #1 and answered correctly here. */
+  fixedFromFirstAttempt?: boolean;
 }
 
 export interface MockAttemptGroup {
@@ -1037,6 +1039,16 @@ export interface DiagnosticFeedback {
   writingReport?: WritingReport | null;
 }
 
+export interface AttemptImprovementSummary {
+  firstAttemptId?: string;
+  firstAttemptScore: number;
+  currentScore: number;
+  delta: number;
+  fixedQuestionIds: string[];
+  fixedCount: number;
+  stillWrongCount: number;
+}
+
 export interface MockAttemptDetail extends MockAttemptSummary {
   canSharePractice?: boolean;
   canGrade?: boolean;
@@ -1055,6 +1067,8 @@ export interface MockAttemptDetail extends MockAttemptSummary {
     reason: string;
     discloseAt: string | null;
   };
+  firstAttemptResult?: FirstAttemptResult | null;
+  improvementSummary?: AttemptImprovementSummary | null;
   groupName?: string | null;
   sessionSignature?: string;
   proctorState?: {

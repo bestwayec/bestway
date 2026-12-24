@@ -38,33 +38,43 @@ function createSplitStore(storageKey: string, eventName: string, fallback: numbe
 /** The passage column's share (%) of the Reading split, remembered on this device. */
 export const useReadingSplit = createSplitStore(KEY, "bw-reading-split", READING_SPLIT_DEFAULT);
 
-/** Settings → Restore defaults: forget both remembered split shares on this device. */
+/** Settings → Restore defaults: forget remembered split shares on this device. */
 export function resetSplitPreferences() {
   try {
     window.localStorage.removeItem(KEY);
     window.localStorage.removeItem("bw_writing_split");
+    window.localStorage.removeItem("bw_desmos_split");
   } catch { /* storage unavailable */ }
   window.dispatchEvent(new Event("bw-reading-split"));
   window.dispatchEvent(new Event("bw-writing-split"));
+  window.dispatchEvent(new Event("bw-desmos-split"));
 }
 
 /** Writing: the task column's share (%). Smaller than Reading's half so the answer keeps most of the width. */
 export const WRITING_SPLIT_DEFAULT = 42;
 export const useWritingSplit = createSplitStore("bw_writing_split", "bw-writing-split", WRITING_SPLIT_DEFAULT);
 
+/** SAT Math + Desmos: question column share (%) when Desmos Graphing Calculator is open side-by-side. */
+export const DESMOS_SPLIT_DEFAULT = 55;
+export const useDesmosSplit = createSplitStore("bw_desmos_split", "bw-desmos-split", DESMOS_SPLIT_DEFAULT);
+
 /**
- * Draggable divider between the Reading passage and the questions (wide screens only; phones
- * use the Passage / Questions tabs). Pointer drag, or the keyboard: arrows move it by 5 %,
- * Home / End go to the limits, Enter puts it back in the middle.
+ * Draggable divider between two split panes (wide screens only; phones stack or use a drawer).
+ * Pointer drag, or the keyboard: arrows move it by 5 %, Home / End go to the limits, Enter resets.
  */
 export function ReadingSplitDivider({ value, onChange, containerRef, variant = "reading" }: {
   value: number;
   onChange: (value: number) => void;
   containerRef: React.RefObject<HTMLElement | null>;
-  /** "writing": task | answer (own labels and default share). */
-  variant?: "reading" | "writing";
+  /** "writing": task | answer; "desmos": question | Desmos calculator. */
+  variant?: "reading" | "writing" | "desmos";
 }) {
-  const home = variant === "writing" ? WRITING_SPLIT_DEFAULT : READING_SPLIT_DEFAULT;
+  const home =
+    variant === "writing"
+      ? WRITING_SPLIT_DEFAULT
+      : variant === "desmos"
+        ? DESMOS_SPLIT_DEFAULT
+        : READING_SPLIT_DEFAULT;
   const t = useTranslations("mock.runnerUx");
   const [dragging, setDragging] = React.useState(false);
   const fromPointer = (clientX: number) => {
@@ -72,17 +82,35 @@ export function ReadingSplitDivider({ value, onChange, containerRef, variant = "
     if (!box || box.width <= 0) return;
     onChange(((clientX - box.left) / box.width) * 100);
   };
+  const labelKey =
+    variant === "writing"
+      ? "writingSplitDivider"
+      : variant === "desmos"
+        ? "desmosSplitDivider"
+        : "splitDivider";
+  const valueText =
+    variant === "writing"
+      ? t("writingSplitValue", { task: value, answer: 100 - value })
+      : variant === "desmos"
+        ? t("desmosSplitValue", { question: value, calculator: 100 - value })
+        : t("splitValue", { passage: value, questions: 100 - value });
+  const testId =
+    variant === "writing"
+      ? "writing-split-divider"
+      : variant === "desmos"
+        ? "desmos-split-divider"
+        : "reading-split-divider";
   return (
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label={t(variant === "writing" ? "writingSplitDivider" : "splitDivider")}
+      aria-label={t(labelKey)}
       aria-valuemin={READING_SPLIT_MIN}
       aria-valuemax={READING_SPLIT_MAX}
       aria-valuenow={value}
-      aria-valuetext={variant === "writing" ? t("writingSplitValue", { task: value, answer: 100 - value }) : t("splitValue", { passage: value, questions: 100 - value })}
+      aria-valuetext={valueText}
       tabIndex={0}
-      data-testid={variant === "writing" ? "writing-split-divider" : "reading-split-divider"}
+      data-testid={testId}
       className={cn(
         // Stretches to match the bounded split workspace on desktop (never relies on hardcoded viewport offsets).
         "group relative hidden w-3 cursor-col-resize touch-none select-none items-stretch justify-center self-stretch lg:flex lg:h-full lg:min-h-0",

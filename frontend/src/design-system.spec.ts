@@ -66,6 +66,8 @@ const MIGRATED: Record<string, { neutralOnly?: boolean }> = {
   "src/components/mock/sat-bluebook-runner.tsx": {},
   "src/components/mock/desmos-calculator-drawer.tsx": {},
   "src/components/general-english/SentenceGapChecker.tsx": {},
+  "src/components/general-english/GeneralEnglishExamRunner.tsx": {},
+  "src/components/general-english/GeneralEnglishImportModal.tsx": {},
   // Exam Builder, vocabulary, teacher workspace
   "src/components/exam-builder/BulkQuestionImporterModal.tsx": {},
   "src/components/exam-builder/ExamBuilderList.tsx": {},

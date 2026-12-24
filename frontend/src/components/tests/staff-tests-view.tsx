@@ -46,6 +46,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState, ErrorState, Skeleton } from "@/components/ui/feedback";
 import { PageHeader } from "@/components/app/page-header";
 import { TestFormDialog } from "@/components/tests/test-form-dialog";
+import { GeneralEnglishImportModal } from "@/components/general-english/GeneralEnglishImportModal";
 import { useTests, useAttempts, useDeleteTest } from "@/hooks/use-tests";
 import { useMe } from "@/hooks/use-me";
 import type { TestListItem } from "@/lib/types";
@@ -64,6 +65,7 @@ const PAGE_SIZE = 8;
 
 export function StaffTestsView() {
   const t = useTranslations("tests");
+  const tGe = useTranslations("generalEnglish");
   const tc = useTranslations("common");
   const format = useFormatter();
   const { data: me } = useMe();
@@ -77,6 +79,7 @@ export function StaffTestsView() {
   const gradingQ = useAttempts("grading");
   const deleteTest = useDeleteTest();
   const [deleteTarget, setDeleteTarget] = React.useState<TestListItem | null>(null);
+  const [geImportOpen, setGeImportOpen] = React.useState(false);
   const [dialog, setDialog] = React.useState<{ open: boolean; test: TestListItem | null }>({
     open: false,
     test: null,
@@ -140,10 +143,21 @@ export function StaffTestsView() {
         title={tFallback(t, "title", "Tests")}
         actions={
           isOffice && tab === "manage" ? (
-            <Button size="sm" onClick={() => setDialog({ open: true, test: null })}>
-              <Plus />
-              {tFallback(t, "create", "Create test")}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setGeImportOpen(true)}
+                data-testid="open-ge-import-btn"
+              >
+                <Sparkles className="size-3.5" aria-hidden />
+                {tGe("importButton")}
+              </Button>
+              <Button size="sm" onClick={() => setDialog({ open: true, test: null })}>
+                <Plus />
+                {tFallback(t, "create", "Create test")}
+              </Button>
+            </div>
           ) : undefined
         }
       />
@@ -495,6 +509,14 @@ export function StaffTestsView() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <GeneralEnglishImportModal
+        open={geImportOpen}
+        onOpenChange={setGeImportOpen}
+        onImported={() => {
+          void testsQ.refetch();
+        }}
+      />
     </div>
   );
 }

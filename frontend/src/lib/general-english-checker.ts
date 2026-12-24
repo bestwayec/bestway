@@ -565,3 +565,567 @@ export const DEFAULT_SENTENCE_DRILLS: SentenceCorrectionDrill[] = [
     hint: "Use base verb after 'didn't' and omit 'about' after 'discuss'.",
   },
 ];
+
+// ---------------------------------------------------------------------------
+// Phase 3: 3-Part General English Proctored Exam (A1–C1 + IELTS Readiness)
+// ---------------------------------------------------------------------------
+
+export type GeGrammarKind = "mcq" | "gap_fill" | "error_correction";
+export type GeTranslationDirection = "uz_to_en" | "en_to_uz";
+export type GeCefrLevel = "A1" | "A2" | "B1" | "B2" | "C1";
+
+export interface GeGrammarItem {
+  id: string;
+  kind: GeGrammarKind;
+  prompt: string;
+  options?: string[] | null;
+  correctAnswers?: string[];
+  explanation?: string;
+}
+
+export interface GeReadingQuestionItem {
+  id: string;
+  kind: "mcq" | "short_answer";
+  prompt: string;
+  options?: string[] | null;
+  correctAnswers?: string[];
+  explanation?: string;
+}
+
+export interface GeTranslationItem {
+  id: string;
+  direction: GeTranslationDirection;
+  sourceText: string;
+  referenceAnswers?: string[];
+  hint?: string;
+  explanation?: string;
+}
+
+export interface GeneralEnglishExamSpec {
+  schemaVersion?: string;
+  title: string;
+  description?: string;
+  targetLevel?: string;
+  durationMinutes: number;
+  publish?: boolean;
+  parts: {
+    grammar: GeGrammarItem[];
+    reading: {
+      title: string;
+      level?: string;
+      passage: string;
+      questions: GeReadingQuestionItem[];
+    };
+    writing: GeTranslationItem[];
+  };
+}
+
+export interface GeStoredExam {
+  id: string;
+  title: string;
+  description: string;
+  targetLevel: string;
+  durationMinutes: number;
+  isPublished: boolean;
+  counts: {
+    grammar: number;
+    reading: number;
+    writing: number;
+    total: number;
+  };
+  examSpec: GeneralEnglishExamSpec;
+}
+
+export interface GeTranslationResult {
+  isCorrect: boolean;
+  score: number;
+  status: "correct" | "partial" | "incorrect";
+  direction: GeTranslationDirection;
+  sourceText: string;
+  userAnswer: string;
+  corrected: string;
+  referenceAnswers: string[];
+  explanation: string;
+  source: "reference_match" | "openrouter_ai" | "deterministic";
+}
+
+export interface GeExamEvaluationResult {
+  examTitle: string;
+  totalScore: number;
+  maxScore: number;
+  percentage: number;
+  cefrLevel: GeCefrLevel;
+  ieltsReadiness: {
+    ready: boolean;
+    verdictCode: "ready_for_ielts" | "build_foundation";
+    label: string;
+    weakestPart: "grammar" | "reading" | "writing";
+    summary: string;
+  };
+  violationsCount: number;
+  parts: {
+    grammar: {
+      score: number;
+      maxScore: number;
+      accuracy: number;
+      items: Array<{
+        id: string;
+        kind: string;
+        prompt: string;
+        userAnswer: string;
+        correctAnswer: string;
+        isCorrect: boolean;
+        score: number;
+        maxScore: number;
+        explanation: string;
+      }>;
+    };
+    reading: {
+      score: number;
+      maxScore: number;
+      accuracy: number;
+      items: Array<{
+        id: string;
+        kind: string;
+        prompt: string;
+        userAnswer: string;
+        correctAnswer: string;
+        isCorrect: boolean;
+        score: number;
+        maxScore: number;
+        explanation: string;
+      }>;
+    };
+    writing: {
+      score: number;
+      maxScore: number;
+      accuracy: number;
+      items: Array<{
+        id: string;
+        direction: GeTranslationDirection;
+        sourceText: string;
+        userAnswer: string;
+        correctAnswer: string;
+        isCorrect: boolean;
+        status: "correct" | "partial" | "incorrect";
+        score: number;
+        maxScore: number;
+        explanation: string;
+        source: string;
+      }>;
+    };
+  };
+}
+
+function normalizeTranslationText(text: string, direction: GeTranslationDirection): string {
+  let cleaned = (text || "")
+    .replace(/[‘’`´ʻʼ']/g, "'")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  if (direction === "uz_to_en") {
+    cleaned = cleaned
+      .split(" ")
+      .map((tok) => CONTRACTION_MAP[tok] ?? tok)
+      .join(" ");
+  } else {
+    cleaned = cleaned.replace(/o '/g, "o'").replace(/g '/g, "g'");
+  }
+  return cleaned.replace(PUNCT_EDGE_RE, "").trim();
+}
+
+function tokenSimilarity(a: string, b: string): number {
+  const toksA = a.match(/[a-z0-9']+/g) ?? [];
+  const toksB = b.match(/[a-z0-9']+/g) ?? [];
+  if (toksA.length === 0 || toksB.length === 0) return 0;
+  const setA = new Set(toksA);
+  const setB = new Set(toksB);
+  let overlap = 0;
+  for (const t of setA) {
+    if (setB.has(t)) overlap++;
+  }
+  if (overlap === 0) return 0;
+  const p = overlap / setA.size;
+  const r = overlap / setB.size;
+  return (2 * p * r) / (p + r);
+}
+
+export function checkTranslationLocal(
+  studentAnswer: string,
+  referenceAnswers: string[],
+  direction: GeTranslationDirection = "uz_to_en",
+  sourceText = "",
+): GeTranslationResult {
+  const trimmed = (studentAnswer || "").trim().replace(/\s+/g, " ");
+  const refs = referenceAnswers.map((r) => r.trim()).filter(Boolean);
+  const canonical = refs[0] ?? "";
+
+  if (!trimmed) {
+    return {
+      isCorrect: false,
+      score: 0,
+      status: "incorrect",
+      direction,
+      sourceText,
+      userAnswer: "",
+      corrected: canonical,
+      referenceAnswers: refs,
+      explanation: canonical ? `No translation entered. Model answer: '${canonical}'.` : "No translation entered.",
+      source: "deterministic",
+    };
+  }
+
+  const normStudent = normalizeTranslationText(trimmed, direction);
+  let bestSim = 0;
+  for (const ref of refs) {
+    const normRef = normalizeTranslationText(ref, direction);
+    if (normRef && normStudent === normRef) {
+      return {
+        isCorrect: true,
+        score: 1,
+        status: "correct",
+        direction,
+        sourceText,
+        userAnswer: trimmed,
+        corrected: ref,
+        referenceAnswers: refs,
+        explanation: "Accurate translation matching the reference sentence.",
+        source: "reference_match",
+      };
+    }
+    bestSim = Math.max(bestSim, tokenSimilarity(normStudent, normRef));
+  }
+
+  if (bestSim >= 0.85) {
+    return {
+      isCorrect: true,
+      score: 1,
+      status: "correct",
+      direction,
+      sourceText,
+      userAnswer: trimmed,
+      corrected: canonical,
+      referenceAnswers: refs,
+      explanation: "Accurate translation with equivalent meaning.",
+      source: "reference_match",
+    };
+  }
+
+  const partialScore = bestSim >= 0.5 ? Math.round(bestSim * 100) / 100 : 0;
+  return {
+    isCorrect: false,
+    score: partialScore,
+    status: partialScore >= 0.5 ? "partial" : "incorrect",
+    direction,
+    sourceText,
+    userAnswer: trimmed,
+    corrected: canonical,
+    referenceAnswers: refs,
+    explanation:
+      partialScore >= 0.5
+        ? `Close meaning, but check grammar and wording against: '${canonical}'.`
+        : `Model translation: '${canonical}'.`,
+    source: "deterministic",
+  };
+}
+
+export function computeCefrAndReadinessLocal(
+  grammarPct: number,
+  readingPct: number,
+  writingPct: number,
+  overallPct: number,
+): { cefrLevel: GeCefrLevel; ieltsReadiness: GeExamEvaluationResult["ieltsReadiness"] } {
+  const cefrLevel: GeCefrLevel =
+    overallPct >= 85 ? "C1" : overallPct >= 70 ? "B2" : overallPct >= 55 ? "B1" : overallPct >= 38 ? "A2" : "A1";
+  const entries: Array<["grammar" | "reading" | "writing", number]> = [
+    ["grammar", grammarPct],
+    ["reading", readingPct],
+    ["writing", writingPct],
+  ];
+  entries.sort((a, b) => a[1] - b[1]);
+  const weakestPart = entries[0][0];
+  const ready = overallPct >= 68 && entries[0][1] >= 50;
+
+  return {
+    cefrLevel,
+    ieltsReadiness: {
+      ready,
+      verdictCode: ready ? "ready_for_ielts" : "build_foundation",
+      label: ready ? "Ready for IELTS" : "Build General English Foundation",
+      weakestPart,
+      summary: ready
+        ? `Strong ${cefrLevel} General English foundation (${overallPct}%). You are ready to start IELTS exam preparation.`
+        : `Current level is ${cefrLevel} (${overallPct}%). Strengthen your ${weakestPart} foundation before moving to full IELTS prep.`,
+    },
+  };
+}
+
+export function evaluateGeneralEnglishExamLocal(
+  spec: GeneralEnglishExamSpec,
+  answers: Record<string, string>,
+  violationsCount = 0,
+): GeExamEvaluationResult {
+  const grammarItems = spec.parts.grammar.map((q) => {
+    const userAnswer = (answers[q.id] ?? "").trim();
+    const refs = q.correctAnswers ?? [];
+    const canonical = refs[0] ?? "";
+    let isCorrect = false;
+    let explanation = q.explanation ?? "";
+    if (q.kind === "error_correction") {
+      const res = checkSentenceLocal(userAnswer, refs);
+      isCorrect = res.isCorrect;
+      explanation = explanation || res.explanation;
+    } else {
+      const batch = checkGapFillLocal([
+        { id: q.id, prompt: q.prompt, userAnswer, correctAnswers: refs, explanation: q.explanation },
+      ]);
+      const first = batch.results[0];
+      isCorrect = Boolean(first?.isCorrect);
+      explanation = first?.explanation ?? explanation;
+    }
+    return {
+      id: q.id,
+      kind: q.kind,
+      prompt: q.prompt,
+      userAnswer,
+      correctAnswer: canonical,
+      isCorrect,
+      score: isCorrect ? 1 : 0,
+      maxScore: 1,
+      explanation,
+    };
+  });
+  const grammarScore = grammarItems.filter((i) => i.isCorrect).length;
+  const grammarMax = grammarItems.length;
+  const grammarPct = grammarMax ? Math.round((grammarScore / grammarMax) * 100) : 0;
+
+  const readingItems = spec.parts.reading.questions.map((q) => {
+    const userAnswer = (answers[q.id] ?? "").trim();
+    const refs = q.correctAnswers ?? [];
+    const batch = checkGapFillLocal([
+      { id: q.id, prompt: q.prompt, userAnswer, correctAnswers: refs, explanation: q.explanation },
+    ]);
+    const first = batch.results[0];
+    const isCorrect = Boolean(first?.isCorrect);
+    return {
+      id: q.id,
+      kind: q.kind,
+      prompt: q.prompt,
+      userAnswer,
+      correctAnswer: refs[0] ?? "",
+      isCorrect,
+      score: isCorrect ? 1 : 0,
+      maxScore: 1,
+      explanation: first?.explanation ?? q.explanation ?? "",
+    };
+  });
+  const readingScore = readingItems.filter((i) => i.isCorrect).length;
+  const readingMax = readingItems.length;
+  const readingPct = readingMax ? Math.round((readingScore / readingMax) * 100) : 0;
+
+  const writingItems = spec.parts.writing.map((q) => {
+    const tr = checkTranslationLocal(answers[q.id] ?? "", q.referenceAnswers ?? [], q.direction, q.sourceText);
+    return {
+      id: q.id,
+      direction: tr.direction,
+      sourceText: q.sourceText,
+      userAnswer: tr.userAnswer,
+      correctAnswer: tr.corrected,
+      isCorrect: tr.isCorrect,
+      status: tr.status,
+      score: tr.score,
+      maxScore: 1,
+      explanation: tr.explanation,
+      source: tr.source,
+    };
+  });
+  const writingScore = Math.round(writingItems.reduce((s, i) => s + i.score, 0) * 100) / 100;
+  const writingMax = writingItems.length;
+  const writingPct = writingMax ? Math.round((writingScore / writingMax) * 100) : 0;
+
+  const totalScore = Math.round((grammarScore + readingScore + writingScore) * 100) / 100;
+  const maxScore = grammarMax + readingMax + writingMax;
+  const percentage = maxScore ? Math.round((totalScore / maxScore) * 100) : 0;
+  const { cefrLevel, ieltsReadiness } = computeCefrAndReadinessLocal(grammarPct, readingPct, writingPct, percentage);
+
+  return {
+    examTitle: spec.title,
+    totalScore,
+    maxScore,
+    percentage,
+    cefrLevel,
+    ieltsReadiness,
+    violationsCount,
+    parts: {
+      grammar: { score: grammarScore, maxScore: grammarMax, accuracy: grammarPct, items: grammarItems },
+      reading: { score: readingScore, maxScore: readingMax, accuracy: readingPct, items: readingItems },
+      writing: { score: writingScore, maxScore: writingMax, accuracy: writingPct, items: writingItems },
+    },
+  };
+}
+
+export function validateGeneralEnglishImportPayload(
+  raw: unknown,
+): { valid: true; counts: { grammar: number; reading: number; writing: number; total: number } } | { valid: false; errors: string[] } {
+  const errors: string[] = [];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { valid: false, errors: ["Payload must be a JSON object."] };
+  }
+  const obj = raw as Record<string, unknown>;
+  const title = typeof obj.title === "string" ? obj.title.trim() : "";
+  if (title.length < 3 || title.length > 200) {
+    errors.push("title must be between 3 and 200 characters.");
+  }
+  const dur = Number(obj.durationMinutes ?? 45);
+  if (!Number.isInteger(dur) || dur < 5 || dur > 180) {
+    errors.push("durationMinutes must be an integer between 5 and 180.");
+  }
+  const parts = obj.parts as Record<string, unknown> | undefined;
+  if (!parts || typeof parts !== "object" || Array.isArray(parts)) {
+    errors.push("parts object with grammar, reading, and writing is required.");
+    return { valid: false, errors };
+  }
+  const grammar = Array.isArray(parts.grammar) ? parts.grammar : [];
+  if (grammar.length === 0) errors.push("parts.grammar must contain at least 1 question.");
+  grammar.forEach((item, idx) => {
+    const q = item as Record<string, unknown>;
+    const kind = String(q?.kind ?? "gap_fill").toLowerCase();
+    if (!["mcq", "gap_fill", "error_correction"].includes(kind)) {
+      errors.push(`parts.grammar[${idx}].kind must be mcq, gap_fill, or error_correction.`);
+    }
+    if (!String(q?.prompt ?? "").trim()) {
+      errors.push(`parts.grammar[${idx}].prompt is required.`);
+    }
+    const ans = q?.correctAnswers ?? q?.correctAnswer;
+    const hasAns = Array.isArray(ans) ? ans.length > 0 : Boolean(String(ans ?? "").trim());
+    if (!hasAns) errors.push(`parts.grammar[${idx}].correctAnswers is required.`);
+    if (kind === "mcq" && (!Array.isArray(q?.options) || q.options.length < 2)) {
+      errors.push(`parts.grammar[${idx}].options must have at least 2 choices.`);
+    }
+  });
+
+  const reading = parts.reading as Record<string, unknown> | undefined;
+  const readingQuestions = reading && Array.isArray(reading.questions) ? reading.questions : [];
+  if (!reading || typeof reading !== "object") {
+    errors.push("parts.reading object is required.");
+  } else {
+    if (String(reading.passage ?? "").trim().length < 20) {
+      errors.push("parts.reading.passage must be at least 20 characters.");
+    }
+    if (readingQuestions.length === 0) {
+      errors.push("parts.reading.questions must contain at least 1 question.");
+    }
+  }
+
+  const writing = Array.isArray(parts.writing) ? parts.writing : [];
+  if (writing.length === 0) errors.push("parts.writing must contain at least 1 translation item.");
+  writing.forEach((item, idx) => {
+    const w = item as Record<string, unknown>;
+    const dir = String(w?.direction ?? "").toLowerCase();
+    if (!["uz_to_en", "en_to_uz"].includes(dir)) {
+      errors.push(`parts.writing[${idx}].direction must be uz_to_en or en_to_uz.`);
+    }
+    if (!String(w?.sourceText ?? w?.prompt ?? "").trim()) {
+      errors.push(`parts.writing[${idx}].sourceText is required.`);
+    }
+    const refs = w?.referenceAnswers ?? w?.correctAnswers ?? w?.correctAnswer;
+    const hasRefs = Array.isArray(refs) ? refs.length > 0 : Boolean(String(refs ?? "").trim());
+    if (!hasRefs) errors.push(`parts.writing[${idx}].referenceAnswers is required.`);
+  });
+
+  if (errors.length > 0) return { valid: false, errors };
+  return {
+    valid: true,
+    counts: {
+      grammar: grammar.length,
+      reading: readingQuestions.length,
+      writing: writing.length,
+      total: grammar.length + readingQuestions.length + writing.length,
+    },
+  };
+}
+
+export const DEFAULT_GENERAL_ENGLISH_EXAM: GeneralEnglishExamSpec = {
+  schemaVersion: "general-english-1.0",
+  title: "General English Diagnostic Exam (A1–C1)",
+  description:
+    "3-part proctored General English assessment covering Grammar, Reading, and EN↔UZ Translation to determine CEFR level and IELTS readiness.",
+  targetLevel: "A1-C1",
+  durationMinutes: 45,
+  publish: true,
+  parts: {
+    grammar: [
+      {
+        id: "gr-1",
+        kind: "mcq",
+        prompt: "She _____ in Tashkent since 2021.",
+        options: ["lives", "has lived", "is living", "lived"],
+        correctAnswers: ["has lived"],
+        explanation: "Use the present perfect ('has lived') with 'since' for actions continuing up to the present.",
+      },
+      {
+        id: "gr-2",
+        kind: "gap_fill",
+        prompt: "If I _____ enough time tomorrow, I will review the reading passage again.",
+        correctAnswers: ["have"],
+        explanation: "First conditional uses present simple ('have') in the if-clause.",
+      },
+      {
+        id: "gr-3",
+        kind: "error_correction",
+        prompt: "Correct the sentence: He don't goes to school on Sunday.",
+        correctAnswers: ["He doesn't go to school on Sunday.", "He does not go to school on Sunday."],
+        explanation: "Third-person singular negative uses 'doesn't' followed by the base verb 'go'.",
+      },
+    ],
+    reading: {
+      title: "How Daily Reading Builds Fluency",
+      level: "B1–B2",
+      passage:
+        "Language learners who read for twenty minutes every day build vocabulary faster than those who only memorize isolated word lists. Seeing words in authentic stories and articles shows how grammar, collocations, and tone work together in real communication.\n\nTeachers recommend choosing texts where about 90 percent of the words are already familiar. This balance keeps motivation high while allowing readers to infer new meanings from context.",
+      questions: [
+        {
+          id: "rd-1",
+          kind: "mcq",
+          prompt: "Why is daily reading more effective than memorizing isolated word lists?",
+          options: [
+            "It eliminates the need for any grammar study.",
+            "It shows how vocabulary, grammar, and tone work in real context.",
+            "It takes less than five minutes a week.",
+            "It only works for native speakers.",
+          ],
+          correctAnswers: ["It shows how vocabulary, grammar, and tone work in real context."],
+          explanation: "Paragraph 1 explains that authentic texts show how grammar, collocations, and tone work together.",
+        },
+        {
+          id: "rd-2",
+          kind: "short_answer",
+          prompt: "Approximately what percentage of words in a text should already be familiar? (Write a number)",
+          correctAnswers: ["90", "90%", "ninety"],
+          explanation: "Paragraph 2 recommends texts where about 90 percent of the words are already familiar.",
+        },
+      ],
+    },
+    writing: [
+      {
+        id: "wr-1",
+        direction: "uz_to_en",
+        sourceText: "Men har kuni ingliz tilini o‘rganaman.",
+        referenceAnswers: ["I study English every day.", "I learn English every day."],
+        hint: "Use Present Simple for daily habits.",
+      },
+      {
+        id: "wr-2",
+        direction: "en_to_uz",
+        sourceText: "She has already finished her homework.",
+        referenceAnswers: [
+          "U uy vazifasini allaqachon tugatgan.",
+          "U uyga vazifasini allaqachon tugatdi.",
+          "U allaqachon uy vazifasini tugatdi.",
+        ],
+        hint: "Translate 'already finished' naturally into Uzbek.",
+      },
+    ],
+  },
+};
+

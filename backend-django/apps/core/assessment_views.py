@@ -103,6 +103,90 @@ def general_english_check_sentence_view(request):
     use_ai = bool(data.get('useAiFallback', True))
     return success(general_english_checker.check_sentence(sentence, expected, use_ai_fallback=use_ai))
 
+
+@api_view(['GET'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+def general_english_template_view(request):
+    """Return the sample 3-part General English JSON template (teacher/admin only)."""
+    from . import general_english_checker
+    return success(general_english_checker.general_english_template())
+
+
+@api_view(['POST'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+def general_english_import_view(request):
+    """Validate and import a 3-part General English exam (teacher/admin only)."""
+    from . import general_english_checker
+    return success(general_english_checker.import_general_english_exam(request.data, actor=request.user), 201)
+
+
+@api_view(['GET'])
+@permission_classes([Authenticated])
+def general_english_exams_view(request):
+    """List published General English exams (student-sanitized)."""
+    from . import general_english_checker
+    return success({"exams": general_english_checker.list_general_english_exams(request.user)})
+
+
+@api_view(['POST'])
+@permission_classes([Authenticated])
+def general_english_check_translation_view(request):
+    """Check an EN<->UZ sentence translation (deterministic first + OpenRouter free AI fallback)."""
+    from . import general_english_checker
+    data = request.data or {}
+    answer = data.get('answer') if data.get('answer') is not None else data.get('studentAnswer', '')
+    refs = data.get('referenceAnswers') or data.get('correctAnswers') or data.get('expected') or []
+    if not refs:
+        from .domain_contracts import invalid
+        invalid('referenceAnswers must be non-empty')
+    direction = str(data.get('direction') or 'uz_to_en')
+    source_text = str(data.get('sourceText') or '')
+    use_ai = bool(data.get('useAiFallback', True))
+    return success(
+        general_english_checker.check_translation(
+            str(answer),
+            refs,
+            direction=direction,
+            source_text=source_text,
+            use_ai_fallback=use_ai,
+        )
+    )
+
+
+@api_view(['POST'])
+@permission_classes([Authenticated])
+def general_english_evaluate_exam_view(request):
+    """Evaluate a 3-part General English exam and compute CEFR level (A1–C1) + IELTS Readiness."""
+    from . import general_english_checker
+    data = request.data or {}
+    exam_id = str(data.get('examId') or '').strip()
+    exam_spec = None
+    if exam_id:
+        exam_spec = general_english_checker.get_general_english_exam_spec(exam_id)
+    if exam_spec is None:
+        raw_spec = data.get('examSpec')
+        if isinstance(raw_spec, dict) and isinstance(raw_spec.get('parts'), dict):
+            exam_spec = raw_spec
+        elif not exam_id:
+            exam_spec = general_english_checker.general_english_template()
+        else:
+            assessment.fail("TEST_NOT_FOUND", "General English exam not found", 404)
+    answers = data.get('answers')
+    if not isinstance(answers, dict):
+        from .domain_contracts import invalid
+        invalid('answers must be an object')
+    violations = data.get('violations') if isinstance(data.get('violations'), list) else []
+    use_ai = bool(data.get('useAiFallback', True))
+    return success(
+        general_english_checker.evaluate_general_english_exam(
+            exam_spec,
+            answers,
+            violations=violations,
+            use_ai_fallback=use_ai,
+        )
+    )
+
+
 @api_view(['POST'])
 @permission_classes([roles('teacher', 'admin', 'super_admin')])
 @transaction.atomic

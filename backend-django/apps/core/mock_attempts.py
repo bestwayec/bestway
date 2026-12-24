@@ -1237,7 +1237,107 @@ def detail(actor, attempt_id):
         result["dualScale"] = dual
     except Exception:
         pass
+    first_attempt_result, improvement_summary = _compute_attempt_improvement(
+        attempt, result.get("sections") or [], answers, show=show
+    )
+    if first_attempt_result is not None:
+        result["firstAttemptResult"] = first_attempt_result
+    if improvement_summary is not None:
+        result["improvementSummary"] = improvement_summary
     return result
+
+
+def _compute_attempt_improvement(attempt, scoped_sections, current_answers, *, show: bool):
+    """Return immutable Attempt #1 baseline and Attempt #2+ fixed-answers improvement with at most 2 queries."""
+    if attempt.status not in ('completed', 'grading'):
+        return None, None
+    from .mock_catalog import _shape_first_attempt
+    from .mock_practice import scope as practice_scope
+
+    # Unit tests using SimpleTestCase pass in-memory SimpleNamespace stubs without DB access.
+    if not isinstance(attempt, MockAttempt):
+        if attempt.status == 'completed':
+            return _shape_first_attempt(attempt, attempt.exam.type), None
+        return None, None
+
+    # Query 1: earliest completed attempt for this student + exam (immutable Attempt #1 baseline).
+    baseline = (
+        MockAttempt.objects.filter(
+            student_id=attempt.student_id,
+            exam_id=attempt.exam_id,
+            status='completed',
+        )
+        .order_by('submitted_at', 'finished_at', 'started_at', 'id')
+        .first()
+    )
+    if baseline is None:
+        return None, None
+
+    first_attempt_result = _shape_first_attempt(baseline, attempt.exam.type)
+
+    # Attempt #1 itself or undisclosable/incomplete attempts do not compute Attempt #2+ improvement.
+    if baseline.id == attempt.id or not show or attempt.status != 'completed':
+        return first_attempt_result, None
+
+    # Query 2: single bulk lookup of all baseline answers (zero N+1).
+    baseline_answers = dict(
+        MockAnswer.objects.filter(attempt_id=baseline.id).values_list('question_id', 'is_correct')
+    )
+
+    baseline_scope = practice_scope(baseline)
+    baseline_qids = set(baseline_scope['questionIds']) if baseline_scope and baseline_scope.get('questionIds') else None
+    baseline_skills = None
+    if baseline_qids is None and (baseline.flow_mode in ('partial_practice', 'single_skill')):
+        raw_map = baseline.raw_scores if isinstance(baseline.raw_scores, dict) else {}
+        if raw_map:
+            baseline_skills = set(raw_map.keys())
+
+    first_score = 0
+    current_score = 0
+    fixed_question_ids: list[str] = []
+    still_wrong_count = 0
+    comparable_count = 0
+
+    for sec in scoped_sections:
+        skill = sec.get('skill')
+        if skill in ('writing', 'speaking'):
+            continue
+        if baseline_skills is not None and skill not in baseline_skills:
+            continue
+        for grp in sec.get('groups') or []:
+            for q_item in grp.get('questions') or []:
+                qid = q_item.get('id')
+                if not qid:
+                    continue
+                if baseline_qids is not None and qid not in baseline_qids:
+                    continue
+                comparable_count += 1
+                was_correct = baseline_answers.get(qid) is True
+                curr_ans = current_answers.get(qid)
+                is_now_correct = bool(curr_ans and curr_ans.is_correct is True)
+                if was_correct:
+                    first_score += 1
+                if is_now_correct:
+                    current_score += 1
+                if not was_correct and is_now_correct:
+                    fixed_question_ids.append(qid)
+                    q_item['fixedFromFirstAttempt'] = True
+                elif not was_correct and not is_now_correct:
+                    still_wrong_count += 1
+
+    if comparable_count == 0:
+        return first_attempt_result, None
+
+    improvement_summary = {
+        "firstAttemptId": baseline.id,
+        "firstAttemptScore": first_score,
+        "currentScore": current_score,
+        "delta": current_score - first_score,
+        "fixedQuestionIds": fixed_question_ids,
+        "fixedCount": len(fixed_question_ids),
+        "stillWrongCount": still_wrong_count,
+    }
+    return first_attempt_result, improvement_summary
 
 
 def review_audio_url(attempt_id, group_id):

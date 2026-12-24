@@ -16,7 +16,10 @@ vi.mock("@/hooks/use-mock", () => {
   const useMutation = () => ({ isPending: false, mutate: vi.fn() });
   return Object.fromEntries(["useGradeMock", "useDeleteMockAttempt", "useExtendMockDeadline", "useForceSubmitMock", "useReopenMock"].map((name) => [name, useMutation]));
 });
-vi.mock("./assessment-panel", () => ({ AssessmentPanel: () => null }));
+vi.mock("./assessment-panel", () => ({
+  AssessmentPanel: () =>
+    React.createElement("section", { "data-testid": "assessment-panel-stub" }, "Writing & Speaking feedback"),
+}));
 vi.mock("./type-accuracy-card", () => ({ TypeAccuracyCard: () => null, familyRows: () => [] }));
 vi.mock("./result-overview", async (importOriginal) => ({ ...(await importOriginal<typeof import("./result-overview")>()), NextSteps: () => null, BandTrend: () => null }));
 import { MockResultView, MultilevelResultBreakdown } from "./mock-result-view";
@@ -298,6 +301,91 @@ describe("attempt with no answers", () => {
       const ieltsOut = ielts(8.5, false, "C2", 8.5);
       expect(ieltsOut).toContain("8.5");
       expect(ieltsOut).not.toContain("CEFR");
+    });
+  });
+
+  describe("SAT results cleanup & Attempt #2+ Fixed badge", () => {
+    it("hides Writing & Speaking feedback on Digital SAT and objective-only attempts, while keeping it for Writing/Speaking", () => {
+      const satAttempt = attempt(false);
+      satAttempt.examType = "sat";
+      satAttempt.gradingSystem = "sat";
+      satAttempt.sections = [
+        {
+          id: "rw1",
+          skill: "rw_module_1",
+          title: "Reading & Writing — Module 1",
+          durationMinutes: 32,
+          instructions: null,
+          score: 24,
+          max: 27,
+          band: null,
+          standardScore: null,
+          groups: [
+            {
+              id: "g-sat",
+              title: null,
+              instructions: null,
+              passageText: "Passage",
+              hasAudio: false,
+              questions: [
+                {
+                  id: "q-sat-1",
+                  number: 1,
+                  type: "multiple_choice",
+                  prompt: "Prompt",
+                  options: ["A", "B"],
+                  points: 1,
+                  wordLimit: null,
+                  response: "A",
+                  hasAudio: false,
+                  audioUrl: null,
+                  score: 1,
+                  isCorrect: true,
+                  isGraded: true,
+                  feedback: null,
+                },
+              ],
+            },
+          ],
+        },
+      ];
+      const satHtml = renderToStaticMarkup(React.createElement(MockResultView, { attempt: satAttempt }));
+      expect(satHtml).not.toContain("assessment-panel-stub");
+      expect(satHtml).not.toContain("Writing &amp; Speaking feedback");
+
+      // Objective-only IELTS Reading attempt also hides Writing & Speaking feedback
+      const readingOnly = attempt(false);
+      readingOnly.examType = "ielts_academic";
+      readingOnly.sections = [
+        {
+          ...satAttempt.sections[0],
+          id: "rd1",
+          skill: "reading",
+        },
+      ];
+      const readingHtml = renderToStaticMarkup(React.createElement(MockResultView, { attempt: readingOnly }));
+      expect(readingHtml).not.toContain("assessment-panel-stub");
+
+      // Speaking attempt keeps Writing & Speaking feedback visible
+      const speakingHtml = renderToStaticMarkup(React.createElement(MockResultView, { attempt: attempt(false) }));
+      expect(speakingHtml).toContain("assessment-panel-stub");
+    });
+
+    it("renders Fixed: +X badge on Attempt #2+ results when fixedCount > 0", () => {
+      const retake = attempt(false);
+      retake.examType = "ielts_academic";
+      retake.improvementSummary = {
+        firstAttemptId: "att-0",
+        firstAttemptScore: 2,
+        currentScore: 5,
+        delta: 3,
+        fixedQuestionIds: ["q-0", "q-1", "q-2"],
+        fixedCount: 3,
+        stillWrongCount: 0,
+      };
+      const html = renderToStaticMarkup(React.createElement(MockResultView, { attempt: retake }));
+      expect(html).toContain('data-testid="fixed-answers-badge"');
+      expect(html).toContain("Fixed: +3");
     });
   });
 });

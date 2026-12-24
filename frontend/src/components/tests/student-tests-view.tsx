@@ -13,10 +13,12 @@ import { EmptyState, ErrorState, Skeleton } from "@/components/ui/feedback";
 import { PageHeader } from "@/components/app/page-header";
 import { useTests, useMyAttempts, useStartTest } from "@/hooks/use-tests";
 import { useStudentProgramScope } from "@/hooks/use-exam-programs";
-import { ApiError } from "@/lib/api-client";
+import { api, ApiError } from "@/lib/api-client";
 import { ExamTrackSelector } from '@/components/profile/exam-track-selector';
 import { ExamTrackRequired } from '@/components/exam-track/exam-track-required';
 import { SentenceGapChecker } from '@/components/general-english/SentenceGapChecker';
+import { GeneralEnglishExamRunner } from '@/components/general-english/GeneralEnglishExamRunner';
+import type { GeStoredExam } from '@/lib/general-english-checker';
 import type { AttemptStatus } from "@/lib/types";
 
 const STATUS_TONE: Record<AttemptStatus, "success" | "warning" | "info"> = {
@@ -31,7 +33,22 @@ export function StudentTestsView() {
   const tc = useTranslations("common");
   const format = useFormatter();
   const router = useRouter();
-  const [tab, setTab] = React.useState<"available" | "results" | "practice">("available");
+  const [tab, setTab] = React.useState<"available" | "results" | "practice" | "ge_exam">("available");
+  const [geExams, setGeExams] = React.useState<GeStoredExam[]>([]);
+
+  React.useEffect(() => {
+    if (tab !== "ge_exam") return;
+    let active = true;
+    api
+      .get<{ exams: GeStoredExam[] }>("/general-english/exams")
+      .then((res) => {
+        if (active && Array.isArray(res?.exams)) setGeExams(res.exams);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [tab]);
 
   const testsQ = useTests();
   const attemptsQ = useMyAttempts();
@@ -55,16 +72,19 @@ export function StudentTestsView() {
       <PageHeader title={t("title")} />
       <ExamTrackSelector />
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as "available" | "results" | "practice")} className="mb-4">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as "available" | "results" | "practice" | "ge_exam")} className="mb-4">
         <TabsList>
           <TabsTrigger value="available">{t("available")}</TabsTrigger>
           <TabsTrigger value="results">{t("myResults")}</TabsTrigger>
           <TabsTrigger value="practice">{tGe("tabPractice")}</TabsTrigger>
+          <TabsTrigger value="ge_exam" data-testid="tab-ge-exam">{tGe("tabProctoredExam")}</TabsTrigger>
         </TabsList>
       </Tabs>
 
       {tab === "practice" ? (
         <SentenceGapChecker />
+      ) : tab === "ge_exam" ? (
+        <GeneralEnglishExamRunner availableExams={geExams} />
       ) : tab === "available" ? (
         scope.needsProgramSelection ? (
           <ExamTrackRequired />
