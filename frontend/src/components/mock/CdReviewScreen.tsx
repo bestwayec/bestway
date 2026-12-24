@@ -790,7 +790,7 @@ export function CdReviewScreen({
   );
 
   const [activePartIdx, setActivePartIdx] = React.useState(0);
-  const [navFilter, setNavFilter] = React.useState<"all" | "wrong">("all");
+  const [navFilter, setNavFilter] = React.useState<"all" | "wrong" | "fixed">("all");
   const [retryMode, setRetryMode] = React.useState(false);
   const [retryAnswers, setRetryAnswers] = React.useState<Record<string, string>>({});
   const [showTranscript, setShowTranscript] = React.useState(true);
@@ -833,21 +833,45 @@ export function CdReviewScreen({
     return map;
   }, [allSectionQuestions]);
 
+  // Attempt #2+ server-computed fixed question IDs
+  const serverFixedIds = React.useMemo(() => {
+    const set = new Set<string>(attempt.improvementSummary?.fixedQuestionIds ?? []);
+    for (const q of allSectionQuestions) {
+      if (q.fixedFromFirstAttempt) set.add(q.id);
+    }
+    return set;
+  }, [attempt.improvementSummary?.fixedQuestionIds, allSectionQuestions]);
+
   // Compute local Retry Mistakes counter ("Fixed X of Y mistakes")
   const retryStats = React.useMemo(() => {
     let totalMistakes = 0;
     let fixedCount = 0;
+    const localFixed = new Set<string>();
     for (const [qid, info] of questionInfoMap.entries()) {
       if (info.status !== "correct") {
         totalMistakes++;
         const typed = retryAnswers[qid] ?? "";
         if (typed.trim() && checkLocalRetryAnswer(typed, info.acceptedAnswers, info.question.type)) {
           fixedCount++;
+          localFixed.add(qid);
         }
       }
     }
-    return { totalMistakes, fixedCount };
+    return { totalMistakes, fixedCount, localFixed };
   }, [questionInfoMap, retryAnswers]);
+
+  // Combined fixed IDs in the active section (Attempt #2+ baseline fixes + local retry fixes)
+  const sectionFixedIds = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const q of allSectionQuestions) {
+      if (serverFixedIds.has(q.id) || retryStats.localFixed.has(q.id)) {
+        set.add(q.id);
+      }
+    }
+    return set;
+  }, [allSectionQuestions, serverFixedIds, retryStats.localFixed]);
+
+  const totalFixedBadgeCount = attempt.improvementSummary?.fixedCount ?? serverFixedIds.size;
 
   const markedCount = React.useMemo(
     () => allSectionQuestions.filter((q) => Boolean((q.userAnswer ?? q.response ?? "").trim())).length,
@@ -922,6 +946,7 @@ export function CdReviewScreen({
         const showCorrectCheck = isOrigCorrect || retryCheck === "correct";
         // Hide green correct-answer pill while Retry mode is active on wrong/unanswered questions
         const showCorrectionPill = !isOrigCorrect && !retryMode;
+        const fixedFromFirstAttempt = serverFixedIds.has(qid) || retryCheck === "correct";
 
         return {
           status: info.status,
@@ -932,10 +957,12 @@ export function CdReviewScreen({
           retryCheck,
           showCorrectionPill,
           showCorrectCheck,
+          fixedFromFirstAttempt,
+          fixedLabel: t("fixedLabel"),
         };
       },
     }),
-    [retryMode, locatedQuestionId, handleLocateQuestion, questionInfoMap, retryAnswers],
+    [retryMode, locatedQuestionId, handleLocateQuestion, questionInfoMap, retryAnswers, serverFixedIds, t],
   );
 
   // Locate match inside active Part's Transcript (Listening) or Passage (Reading)
@@ -1025,8 +1052,17 @@ export function CdReviewScreen({
           </div>
         )}
 
-        {/* Right Controls: Retry Mistakes Toggle, Fixed Counter, Contrast, Transcript Toggle */}
+        {/* Right Controls: Fixed Badge, Retry Mistakes Toggle, Fixed Counter, Contrast, Transcript Toggle */}
         <div className="flex flex-wrap items-center gap-2">
+          {totalFixedBadgeCount > 0 && !retryMode && (
+            <span
+              data-testid="review-fixed-badge"
+              className="inline-flex items-center gap-1 rounded-full border border-success-border bg-success-bg px-2.5 py-1 text-xs font-bold text-success tabular-nums"
+            >
+              <CheckCircle2 className="size-3.5" aria-hidden />
+              {t("fixedBadge", { count: totalFixedBadgeCount })}
+            </span>
+          )}
           <Button
             type="button"
             size="sm"
@@ -1108,7 +1144,7 @@ export function CdReviewScreen({
           <section
             ref={sourcePaneRef}
             data-testid="review-reading-passage-pane"
-            className="max-h-[calc(100dvh-13rem)] overflow-y-auto bg-surface p-4 sm:p-6 lg:col-span-6"
+            className="min-h-0 max-h-[calc(100dvh-13rem)] overflow-y-auto bg-surface p-4 pb-8 sm:p-6 sm:pb-10 lg:col-span-6 scrollbar-thin"
           >
             <div className="mb-3 flex items-center justify-between border-b border-border pb-2">
               <h2 className="flex items-center gap-1.5 text-sm font-bold text-fg">
@@ -1137,7 +1173,7 @@ export function CdReviewScreen({
         <section
           data-testid="review-questions-pane"
           className={cn(
-            "max-h-[calc(100dvh-13rem)] overflow-y-auto p-4 sm:p-5 space-y-5",
+            "min-h-0 max-h-[calc(100dvh-13rem)] overflow-y-auto p-4 pb-8 sm:p-5 sm:pb-10 space-y-5 scrollbar-thin",
             activeSkill === "reading"
               ? "lg:col-span-6"
               : showTranscript
@@ -1168,14 +1204,16 @@ export function CdReviewScreen({
             const filteredQuestions =
               navFilter === "wrong"
                 ? grp.questions.filter((q) => questionInfoMap.get(q.id)?.status !== "correct")
-                : grp.questions;
+                : navFilter === "fixed"
+                  ? grp.questions.filter((q) => sectionFixedIds.has(q.id))
+                  : grp.questions;
 
-            if (navFilter === "wrong" && filteredQuestions.length === 0) {
+            if (navFilter !== "all" && filteredQuestions.length === 0) {
               return null;
             }
 
             const dispatcherGroup = toDispatcherGroup(
-              navFilter === "wrong" ? { ...grp, questions: filteredQuestions } : grp,
+              navFilter !== "all" ? { ...grp, questions: filteredQuestions } : grp,
             );
 
             return (
@@ -1294,7 +1332,7 @@ export function CdReviewScreen({
         className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-3 py-2.5 sm:px-5"
       >
         <div className="flex flex-wrap items-center gap-2">
-          {/* Quick Filter: All / Wrong only */}
+          {/* Quick Filter: All / Wrong only / Fixed */}
           <div className="inline-flex rounded-control border border-border bg-bg-subtle p-0.5" role="group" aria-label={t("filterQuestions")}>
             <button
               type="button"
@@ -1318,6 +1356,21 @@ export function CdReviewScreen({
             >
               {t("filterWrongOnly")}
             </button>
+            {sectionFixedIds.size > 0 && (
+              <button
+                type="button"
+                data-testid="review-filter-fixed"
+                onClick={() => setNavFilter("fixed")}
+                className={cn(
+                  "rounded-chip px-2.5 py-1 text-xs font-semibold tabular-nums transition-colors",
+                  navFilter === "fixed"
+                    ? "bg-success text-white shadow-2xs"
+                    : "text-success hover:bg-success-bg/60",
+                )}
+              >
+                {t("filterFixed", { count: sectionFixedIds.size })}
+              </button>
+            )}
           </div>
 
           {/* Per-Part Score Tabs */}
@@ -1350,10 +1403,15 @@ export function CdReviewScreen({
         {/* Color-Coded Question Buttons for Active Part */}
         <div className="flex flex-1 flex-wrap items-center gap-1" data-testid="review-question-buttons">
           {activePart.questions
-            .filter((q) => navFilter === "all" || questionInfoMap.get(q.id)?.status !== "correct")
+            .filter((q) => {
+              if (navFilter === "wrong") return questionInfoMap.get(q.id)?.status !== "correct";
+              if (navFilter === "fixed") return sectionFixedIds.has(q.id);
+              return true;
+            })
             .map((q) => {
               const qState = reviewContext.getQuestionState(q.id);
               const isGreen = Boolean(qState?.showCorrectCheck);
+              const isFixed = sectionFixedIds.has(q.id);
               const num = q.displayNumber ?? q.number;
               return (
                 <button
@@ -1361,6 +1419,7 @@ export function CdReviewScreen({
                   type="button"
                   data-testid={`review-q-btn-${num}`}
                   data-review-status={isGreen ? "correct" : "wrong"}
+                  data-review-fixed={isFixed ? "true" : undefined}
                   onClick={() => jumpToQuestion(activePartIdx, q.id)}
                   className={cn(
                     "grid size-7 place-items-center rounded-md border text-xs font-bold tabular-nums transition-transform hover:scale-105",

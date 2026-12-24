@@ -14,15 +14,21 @@ import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { formatMathText, isSatMathSkill, parseSatSprPreview } from "@/lib/sat";
+import {
+  extractSatRwPassageAndStem,
+  formatMathText,
+  isSatMathSkill,
+  parseSatSprPreview,
+} from "@/lib/sat";
 import { objectiveOptions } from "@/lib/objective-question";
 import type { MockGroup, MockQuestion, MockSection, MockSkill } from "@/lib/types";
 import { CbtAnnotatedText } from "./cbt-annotated-text";
 import { EXAM_JUMP_EVENT } from "./cbt-section-stepper";
 import { DesmosCalculatorDrawer } from "./desmos-calculator-drawer";
+import { ExamProgressBar } from "./exam-response-progress";
 import { GroupImage } from "./group-image";
 import { parseMcqOptionBadge } from "./groups/group-adapter";
-import { ReadingSplitDivider, useReadingSplit } from "./reading-split-divider";
+import { ReadingSplitDivider, useDesmosSplit, useReadingSplit } from "./reading-split-divider";
 import { useRunnerShortcuts } from "./runner-shortcuts";
 import { VOCAB_TEXT_ATTRIBUTE } from "./vocab-lookup";
 
@@ -45,6 +51,8 @@ export interface SatBluebookRunnerProps {
   /** Optional externally controlled calculator drawer state (e.g., toggled from MockRunner header). */
   calculatorOpen?: boolean;
   onCalculatorOpenChange?: (open: boolean) => void;
+  /** Hide built-in top progress bar when the parent MockRunner already renders one under the header. */
+  hideTopProgressBar?: boolean;
 }
 
 interface SatQuestionItem {
@@ -120,6 +128,7 @@ export function SatBluebookRunner({
   disabled = false,
   calculatorOpen: externalCalcOpen,
   onCalculatorOpenChange,
+  hideTopProgressBar = false,
 }: SatBluebookRunnerProps) {
   const t = useTranslations("mock.satRunner");
   const tr = useTranslations("mock.runnerUx");
@@ -193,7 +202,9 @@ export function SatBluebookRunner({
   );
 
   const [splitRatio, setSplitRatio] = useReadingSplit();
+  const [desmosSplitRatio, setDesmosSplitRatio] = useDesmosSplit();
   const splitContainerRef = React.useRef<HTMLDivElement>(null);
+  const desmosSplitContainerRef = React.useRef<HTMLDivElement>(null);
   const stripRef = React.useRef<HTMLDivElement>(null);
 
   // Clamp activeIndex if items change
@@ -306,10 +317,15 @@ export function SatBluebookRunner({
   const eliminatedForCurrent = new Set(eliminatedMap[q.id] ?? []);
   const sprPreview = isMathSpr ? parseSatSprPreview(rawValue) : null;
 
-  const hasPassage = Boolean(group.passageText?.trim() || group.imageUrl);
-  const useSplitPane = hasPassage;
+  const rwSplit = !isMath ? extractSatRwPassageAndStem(q, group) : null;
+  const resolvedPassage = isMath ? (group.passageText?.trim() ?? "") : (rwSplit?.passage ?? "");
+  const resolvedStem = isMath ? (q.prompt ?? q.text ?? "") : (rwSplit?.stem ?? "");
+  const hasExplicitPassage = Boolean(resolvedPassage || group.imageUrl);
+  // Every SAT Reading & Writing question uses the Bluebook 50/50 split-pane layout.
+  const useSplitPane = !isMath || hasExplicitPassage;
+  const showMathDesmosSplit = isMath && calculatorOpen;
 
-  const formattedPrompt = q.prompt ? formatMathText(q.prompt) : "";
+  const formattedPrompt = resolvedStem ? formatMathText(resolvedStem) : "";
   const questionLoc = `${sectionTitle ? `${sectionTitle} · ` : ""}Q${current.displayNumber}`;
 
   const renderQuestionNumberButton = (item: SatQuestionItem, inPopover = false) => {
@@ -573,13 +589,71 @@ export function SatBluebookRunner({
       data-sat-domain={isMath ? "math" : "rw"}
       className="flex min-h-[calc(100dvh-4rem)] flex-1 flex-col lg:h-full lg:min-h-0 lg:overflow-hidden"
     >
+      {!hideTopProgressBar && (
+        <ExamProgressBar answered={answeredCount} total={totalCount} className="lg:mx-0" />
+      )}
+
       {/* Main 1-Question-at-a-Time Workspace */}
       <div className="flex min-h-0 flex-1 flex-col py-2 lg:overflow-hidden">
-        {useSplitPane ? (
+        {showMathDesmosSplit ? (
+          /* SAT Math + Desmos Side-by-Side Resizable Split on Desktop; Drawer on Mobile */
+          <div
+            ref={desmosSplitContainerRef}
+            data-testid="sat-math-desmos-split"
+            className="flex min-h-0 flex-1 flex-col gap-3 lg:grid lg:h-full lg:grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(320px,var(--math-question))_auto_minmax(340px,var(--math-desmos))] lg:items-stretch lg:gap-2 lg:overflow-hidden"
+            style={
+              {
+                "--math-question": `${desmosSplitRatio}fr`,
+                "--math-desmos": `${100 - desmosSplitRatio}fr`,
+              } as React.CSSProperties
+            }
+          >
+            {/* Left Pane: Math Question + Choices (never covered by Desmos on desktop) */}
+            <div
+              data-testid="sat-math-question-pane"
+              role="region"
+              aria-label={t("questionLabel")}
+              className="min-h-0 flex-1 space-y-4 rounded-card border border-border bg-surface p-4 pb-8 sm:p-5 sm:pb-10 lg:h-full lg:overflow-y-auto lg:overscroll-contain scrollbar-thin"
+            >
+              {group.imageUrl && (
+                <GroupImage
+                  groupId={group.id}
+                  alt={group.title ?? t("passageLabel")}
+                />
+              )}
+              {resolvedPassage && (
+                <div className="whitespace-pre-line text-sm leading-relaxed text-fg sm:text-[15.5px]">
+                  {formatMathText(resolvedPassage)}
+                </div>
+              )}
+              {questionCard}
+            </div>
+
+            {/* Resizable Divider on Desktop */}
+            <ReadingSplitDivider
+              value={desmosSplitRatio}
+              onChange={setDesmosSplitRatio}
+              containerRef={desmosSplitContainerRef}
+              variant="desmos"
+            />
+
+            {/* Right Pane: Desmos Graphing Calculator (inline split on desktop, drawer on mobile) */}
+            <div
+              data-testid="sat-math-desmos-pane"
+              className="min-h-0 lg:h-full lg:overflow-hidden"
+            >
+              <DesmosCalculatorDrawer
+                open={calculatorOpen}
+                onClose={() => setCalculatorOpen(false)}
+                layout="split"
+              />
+            </div>
+          </div>
+        ) : useSplitPane ? (
           <div
             ref={splitContainerRef}
             data-testid="sat-split-pane"
-            className="flex min-h-0 flex-1 flex-col gap-3 rounded-card border border-border bg-surface p-3 sm:p-5 lg:grid lg:h-full lg:grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(280px,var(--reading-passage))_auto_minmax(320px,var(--reading-questions))] lg:items-stretch lg:gap-2 lg:overflow-hidden"
+            className="flex min-h-0 flex-1 flex-col gap-3 rounded-card border border-border bg-surface p-3 sm:p-4 lg:grid lg:h-full lg:grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(280px,var(--reading-passage))_auto_minmax(320px,var(--reading-questions))] lg:items-stretch lg:gap-2 lg:overflow-hidden lg:p-5"
             style={
               {
                 "--reading-passage": `${splitRatio}fr`,
@@ -592,7 +666,7 @@ export function SatBluebookRunner({
               data-testid="sat-passage-pane"
               role="region"
               aria-label={t("passageLabel")}
-              className="min-h-0 space-y-3 border-b border-border pb-4 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:border-b-0 lg:pb-6 lg:pr-4 scrollbar-thin"
+              className="min-h-0 space-y-3 border-b border-border pb-4 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:border-b-0 lg:pb-10 lg:pr-4 scrollbar-thin"
               {...{ [VOCAB_TEXT_ATTRIBUTE]: "" }}
             >
               {group.instructions?.trim() && (
@@ -604,16 +678,18 @@ export function SatBluebookRunner({
                   alt={group.title ?? t("passageLabel")}
                 />
               )}
-              {group.passageText?.trim() && (
+              {resolvedPassage ? (
                 <div className="max-w-[66ch] whitespace-pre-line text-base leading-[1.75] text-fg sm:text-[16.5px]">
                   <CbtAnnotatedText
-                    text={formatMathText(group.passageText)}
-                    storageKey={`${attemptId}.${group.id}.passage`}
+                    text={formatMathText(resolvedPassage)}
+                    storageKey={`${attemptId}.${q.id}.passage`}
                     skill={skill}
                     locationLabel={questionLoc}
                   />
                 </div>
-              )}
+              ) : !group.imageUrl && !group.instructions?.trim() ? (
+                <p className="text-sm text-fg-muted">{t("passageEmptyHint")}</p>
+              ) : null}
             </div>
 
             {/* Resizable Divider on Desktop */}
@@ -628,18 +704,18 @@ export function SatBluebookRunner({
               data-testid="sat-question-pane"
               role="region"
               aria-label={t("questionLabel")}
-              className="min-h-0 pt-1 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pl-3 lg:pr-1 lg:pb-8 scrollbar-thin"
+              className="min-h-0 pt-1 pb-6 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pl-3 lg:pr-1 lg:pb-10 scrollbar-thin"
             >
               {questionCard}
             </div>
           </div>
         ) : (
-          /* Centered Layout (typically Math without separate passage) */
+          /* Centered Layout (Math without separate passage and calculator closed) */
           <div
             data-testid="sat-centered-pane"
-            className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto lg:overscroll-contain scrollbar-thin"
+            className="flex min-h-0 flex-1 flex-col pb-4 lg:overflow-y-auto lg:overscroll-contain lg:pb-8 scrollbar-thin"
           >
-            <div className="mx-auto my-auto w-full max-w-3xl rounded-card border border-border bg-surface p-4 sm:p-6">
+            <div className="mx-auto my-auto w-full max-w-3xl rounded-card border border-border bg-surface p-4 pb-6 sm:p-6 sm:pb-8">
               {questionCard}
             </div>
           </div>
@@ -809,14 +885,6 @@ export function SatBluebookRunner({
             </div>
           </div>
         </div>
-      )}
-
-      {/* Non-blocking Desmos Graphing Calculator Drawer (SAT Math only) */}
-      {isMath && (
-        <DesmosCalculatorDrawer
-          open={calculatorOpen}
-          onClose={() => setCalculatorOpen(false)}
-        />
       )}
     </div>
   );

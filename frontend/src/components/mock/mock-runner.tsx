@@ -67,7 +67,7 @@ import { MultilevelSectionProgress, MultilevelTaskProgress, multilevelTaskLabels
 import { MultilevelSubmitReview } from './multilevel-submit-review';
 import { multilevelMissingWork } from '@/lib/multilevel-completeness';
 import { isPartialPractice, practiceExam } from '@/lib/mock-practice';
-import { ResponseProgress } from './exam-response-progress';
+import { ExamProgressBar, ResponseProgress } from './exam-response-progress';
 import { multilevelQuestionAnswered } from '@/lib/multilevel-completeness';
 import { canSelectSpeakingPart, nextSpeakingTarget, requestSpeakingAutoStart } from '@/lib/speaking-sequence';
 import { ExamIntegrityBanner, ExamLocker } from "./exam-locker";
@@ -1518,6 +1518,19 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           </Button>
         </header>
 
+        {/* Live slim exam progress bar directly under the header */}
+        {(() => {
+          const activeSectionQuestions = sectionGroupsOf(section).flatMap((g) => g?.questions || []);
+          const barTotal = activeSectionQuestions.length > 0 ? activeSectionQuestions.length : total;
+          const barAnswered =
+            activeSectionQuestions.length > 0
+              ? activeSectionQuestions.filter(
+                  (q) => (answers[q.id] ?? "").trim().length > 0 || audioSet.has(q.id),
+                ).length
+              : answered;
+          return <ExamProgressBar answered={barAnswered} total={barTotal} />;
+        })()}
+
         {/* Dedicated non-overlapping in-flow warning slot directly below the header */}
         <ExamIntegrityBanner />
 
@@ -1663,6 +1676,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
               disabled={timeUp && attempt.status === "in_progress"}
               calculatorOpen={satCalcOpen}
               onCalculatorOpenChange={setSatCalcOpen}
+              hideTopProgressBar
             /> : <CbtSectionStepper
               // A new section starts on its first part (its own part and question state).
               key={section.id}

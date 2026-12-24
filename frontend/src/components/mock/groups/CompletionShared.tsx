@@ -75,13 +75,23 @@ export function ReviewInlinePill({
   return (
     <span className="ml-1.5 inline-flex flex-wrap items-center gap-1 align-middle">
       {state.showCorrectCheck ? (
-        <span
-          data-testid={`review-badge-correct-${questionId}`}
-          className="inline-flex items-center gap-0.5 rounded-full border border-success-border bg-success-bg px-2 py-0.5 text-xs font-bold text-success"
-          aria-label="Correct"
-        >
-          <Check className="size-3.5 stroke-[2.75]" aria-hidden />
-        </span>
+        <>
+          <span
+            data-testid={`review-badge-correct-${questionId}`}
+            className="inline-flex items-center gap-0.5 rounded-full border border-success-border bg-success-bg px-2 py-0.5 text-xs font-bold text-success"
+            aria-label="Correct"
+          >
+            <Check className="size-3.5 stroke-[2.75]" aria-hidden />
+          </span>
+          {state.fixedFromFirstAttempt && (
+            <span
+              data-testid={`review-badge-fixed-${questionId}`}
+              className="inline-flex items-center gap-0.5 rounded-full border border-success-border bg-success-bg px-2 py-0.5 text-[11px] font-bold text-success"
+            >
+              {state.fixedLabel ?? "Fixed"}
+            </span>
+          )}
+        </>
       ) : state.showCorrectionPill ? (
         <span
           data-testid={`review-pill-correction-${questionId}`}

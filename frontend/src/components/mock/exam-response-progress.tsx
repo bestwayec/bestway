@@ -21,6 +21,55 @@ export function ResponseProgress({ answered, total }: { answered: number; total:
   </div>;
 }
 
+/** Slim live exam progress bar shown directly below the runner header (answered / total %). */
+export function ExamProgressBar({
+  answered,
+  total,
+  className,
+}: {
+  answered: number;
+  total: number;
+  className?: string;
+}) {
+  const t = useTranslations("mock.runnerUx");
+  if (total <= 0) return null;
+  const completed = Math.max(0, Math.min(answered, total));
+  const percent = Math.round((completed / total) * 100);
+  return (
+    <div
+      data-testid="exam-progress-bar"
+      data-answered={completed}
+      data-total={total}
+      data-percent={percent}
+      className={cn(
+        "flex shrink-0 items-center gap-2.5 border-b border-border/70 bg-surface/90 px-3 py-1 sm:px-4 lg:-mx-5 lg:px-5",
+        className,
+      )}
+    >
+      <div
+        role="progressbar"
+        aria-label={t("examProgressLabel", { answered: completed, total, percent })}
+        aria-valuenow={completed}
+        aria-valuemin={0}
+        aria-valuemax={total}
+        className="h-1.5 flex-1 overflow-hidden rounded-full bg-border"
+      >
+        <div
+          data-testid="exam-progress-fill"
+          className="h-full rounded-full bg-brand transition-[width] duration-200 ease-out"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+      <span
+        data-testid="exam-progress-count"
+        className="shrink-0 text-[11px] font-semibold tabular-nums text-fg-muted"
+      >
+        {completed}/{total} · {percent}%
+      </span>
+    </div>
+  );
+}
+
 /**
  * Time spent on one writing task in this browser: counted only while the task is on screen and the
  * page is visible, kept across reloads (sessionStorage). It is the student's own pace, not the exam clock.

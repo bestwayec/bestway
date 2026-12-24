@@ -390,4 +390,108 @@ describe("SatBluebookRunner — Digital SAT Bluebook 1-by-1 Exam UI", () => {
     expect(host.querySelector('[data-testid="sat-calculator-toggle"]')).toBeNull();
     expect(host.querySelector('[data-testid="desmos-calculator-drawer"]')).toBeNull();
   });
+
+  it("splits SAT R&W into 50/50 passage/question panes with draggable divider even when passage is embedded inside question.prompt", async () => {
+    const embeddedRwGroups: MockGroup[] = [
+      {
+        id: "sat-rw-embedded-g1",
+        sortOrder: 0,
+        title: "R&W Embedded",
+        instructions: null,
+        passageText: null,
+        contentHtml: null,
+        contentLayout: "document",
+        hasAudio: false,
+        audioUrl: null,
+        imageUrl: null,
+        partNumber: 1,
+        audioDurationSec: null,
+        audioPlayLimit: 0,
+        questions: [
+          {
+            id: "sat-rw-emb-q1",
+            number: 1,
+            displayNumber: 1,
+            sortOrder: 0,
+            type: "multiple_choice",
+            prompt:
+              "Marine biologists discovered that coral reefs near deep channels recovered twice as fast after heatwaves. Which choice best states the main finding of the passage?",
+            options: [
+              "A. Reefs near deep channels recovered faster after heatwaves.",
+              "B. Deep channels caused coral bleaching.",
+              "C. Heatwaves ended permanently.",
+              "D. Biologists relocated coral colonies.",
+            ],
+            points: 1,
+            wordLimit: null,
+          },
+        ],
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        React.createElement(StatefulRunner, {
+          attemptId: "sat-att-rw-emb",
+          skill: "rw_module_1",
+          sectionTitle: "Reading & Writing — Module 1",
+          groups: embeddedRwGroups,
+        }),
+      );
+    });
+
+    expect(host.querySelector('[data-testid="sat-split-pane"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="reading-split-divider"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="sat-passage-pane"]')?.textContent).toContain("coral reefs near deep channels");
+    expect(host.querySelector('[data-testid="sat-question-pane"]')?.textContent).toContain("Which choice best states");
+    expect(host.querySelector('[data-testid="sat-question-pane"]')?.textContent).not.toContain("Marine biologists discovered");
+  });
+
+  it("renders live top exam progress bar and transitions SAT Math into side-by-side resizable Desmos split when Calculator opens", async () => {
+    const groups = makeSatMathGroups(22);
+    function MathWithHeaderCalc() {
+      const [calcOpen, setCalcOpen] = React.useState(false);
+      return React.createElement(
+        "div",
+        null,
+        React.createElement(
+          "button",
+          {
+            type: "button",
+            "data-testid": "header-sat-calculator-btn",
+            onClick: () => setCalcOpen((open) => !open),
+          },
+          "Calculator",
+        ),
+        React.createElement(StatefulRunner, {
+          attemptId: "sat-att-math-split",
+          skill: "math_module_1",
+          sectionTitle: "Math — Module 1",
+          groups,
+          calculatorOpen: calcOpen,
+          onCalculatorOpenChange: setCalcOpen,
+        }),
+      );
+    }
+
+    await act(async () => {
+      root.render(React.createElement(MathWithHeaderCalc));
+    });
+
+    // Top progress bar starts at 0/22 · 0%
+    expect(host.querySelector('[data-testid="exam-progress-count"]')?.textContent).toContain("0/22");
+
+    // Answer Q1 and Q2 -> progress bar updates live to 2/22 · 9%
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="sat-choice-sat-math-q1-D"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="sat-next-btn"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="sat-choice-sat-math-q2-A"]')!.click());
+    expect(host.querySelector('[data-testid="exam-progress-count"]')?.textContent).toContain("2/22");
+
+    // Open Desmos -> transitions smoothly into side-by-side resizable split layout
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="header-sat-calculator-btn"]')!.click());
+    expect(host.querySelector('[data-testid="sat-math-desmos-split"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="sat-math-question-pane"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="desmos-split-divider"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="desmos-calculator-drawer"]')?.getAttribute("data-layout")).toBe("split");
+  });
 });

@@ -22,6 +22,10 @@ export interface QuestionReviewState {
   showCorrectionPill: boolean;
   /** True when green checkmark badge should be shown (originally correct OR fixed in retry) */
   showCorrectCheck: boolean;
+  /** True when this question was wrong/unanswered on Attempt #1 and fixed on Attempt #2+ (or fixed in local retry) */
+  fixedFromFirstAttempt?: boolean;
+  /** Localized label for the per-question fixed badge */
+  fixedLabel?: string;
 }
 
 export interface GroupReviewContext {

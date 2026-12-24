@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import type { MockAttemptGroup, MockAttemptQuestion, MockSkill } from "@/lib/types";
 import { ReviewExplain } from "./review-explain";
 
-export type ReviewFilter = "all" | "mistakes" | "wrong" | "unanswered" | "correct" | "pending" | "flagged";
+export type ReviewFilter = "all" | "mistakes" | "wrong" | "unanswered" | "correct" | "pending" | "flagged" | "fixed";
 
 const answeredOf = (q: MockAttemptQuestion) =>
   Boolean((q.response ?? "").trim()) || Boolean(q.hasAudio);
@@ -36,9 +36,11 @@ export function filterReviewRows(
   questions: MockAttemptQuestion[],
   filter: ReviewFilter,
   flaggedIds?: Set<string>,
+  fixedIds?: Set<string>,
 ): MockAttemptQuestion[] {
   if (filter === "all") return questions;
   if (filter === "flagged") return questions.filter((q) => flaggedIds?.has(q.id));
+  if (filter === "fixed") return questions.filter((q) => fixedIds?.has(q.id) || q.fixedFromFirstAttempt === true);
   // Personal mistake review: what was marked wrong plus what was left unanswered (never pending marks).
   if (filter === "mistakes") return questions.filter((q) => ["wrong", "unanswered"].includes(reviewState(q)));
   return questions.filter((q) => reviewState(q) === filter);
@@ -46,7 +48,7 @@ export function filterReviewRows(
 
 /**
  * Auto-marked questions (Listening, Reading) as one compact table: number, question, the student's
- * answer, the key (only when the server sends it) and the mark. Filters: all, wrong, unanswered, correct, flagged.
+ * answer, the key (only when the server sends it) and the mark. Filters: all, wrong, unanswered, correct, flagged, fixed.
  * Groups by Passage (Reading) or Section (Listening) when multiple groups exist.
  */
 export function ResultReviewTable({
@@ -54,6 +56,7 @@ export function ResultReviewTable({
   skill,
   groups,
   flaggedIds,
+  fixedIds,
   canonicalListening = true,
   initialFilter = "all",
 }: {
@@ -61,6 +64,7 @@ export function ResultReviewTable({
   skill: MockSkill;
   groups: MockAttemptGroup[];
   flaggedIds?: Set<string>;
+  fixedIds?: Set<string>;
   canonicalListening?: boolean;
   initialFilter?: ReviewFilter;
 }) {
@@ -76,11 +80,23 @@ export function ResultReviewTable({
     .filter((q) => !questionType || q.type === questionType);
   const [open, setOpen] = React.useState<string | null>(null);
   const tableId = React.useId();
-  const filterKeys: ReviewFilter[] = ["all", "mistakes", "correct", "wrong", "unanswered", "pending",
-    ...(flaggedIds?.size ? (["flagged"] as const) : [])];
-  const count = (key: ReviewFilter) => filterReviewRows(questions, key, flaggedIds)
+  const hasFixed = Boolean(
+    (fixedIds && fixedIds.size > 0 && allQuestions.some((q) => fixedIds.has(q.id))) ||
+      allQuestions.some((q) => q.fixedFromFirstAttempt),
+  );
+  const filterKeys: ReviewFilter[] = [
+    "all",
+    "mistakes",
+    ...(hasFixed ? (["fixed"] as const) : []),
+    "correct",
+    "wrong",
+    "unanswered",
+    "pending",
+    ...(flaggedIds?.size ? (["flagged"] as const) : []),
+  ];
+  const count = (key: ReviewFilter) => filterReviewRows(questions, key, flaggedIds, fixedIds)
     .reduce((total, question) => total + positions(question), 0);
-  const rows = filterReviewRows(questions, filter, flaggedIds);
+  const rows = filterReviewRows(questions, filter, flaggedIds, fixedIds);
   const correct = count("correct");
 
   const renderTableRows = (qs: MockAttemptQuestion[]) => {
@@ -93,12 +109,14 @@ export function ResultReviewTable({
       const number = q.displayNumber ?? q.number;
 
       const isFlagged = flaggedIds?.has(q.id);
+      const isFixed = Boolean(fixedIds?.has(q.id) || q.fixedFromFirstAttempt);
 
       return (
         <React.Fragment key={q.id}>
           <tr
             id={`review-${q.id}`}
             data-review-state={state}
+            data-review-fixed={isFixed ? "true" : undefined}
             className={cn(
               "border-b border-border/60 last:border-0 align-top transition-colors",
               canExplain && "cursor-pointer hover:bg-surface-hover",
@@ -129,6 +147,14 @@ export function ResultReviewTable({
                 q.response
               ) : (
                 <span className="font-normal italic text-fg-muted">{t("noAnswer")}</span>
+              )}
+              {isFixed && (
+                <span
+                  data-testid={`review-table-fixed-badge-${q.id}`}
+                  className="ml-1.5 inline-block rounded-full border border-success-border bg-success-bg px-1.5 text-[11px] font-semibold text-success"
+                >
+                  {t("fixedLabel")}
+                </span>
               )}
               {(q as { revealed?: boolean }).revealed && (
                 <span className="ml-1.5 inline-block rounded-full border border-warning-border bg-warning-bg px-1.5 text-[11px] font-medium text-warning">
@@ -219,13 +245,16 @@ export function ResultReviewTable({
             <button
               key={key}
               type="button"
+              data-testid={`review-table-filter-${key}`}
               aria-pressed={filter === key}
               aria-controls={tableId}
               onClick={() => setFilter(key)}
               className={cn(
                 "min-h-[36px] rounded-md px-2.5 text-xs font-semibold tabular-nums transition-colors touch-manipulation",
                 filter === key
-                  ? "bg-surface text-fg shadow-xs"
+                  ? key === "fixed"
+                    ? "bg-success-bg text-success shadow-xs"
+                    : "bg-surface text-fg shadow-xs"
                   : "text-fg-muted hover:text-fg",
               )}
             >

@@ -226,3 +226,137 @@ export function satScorePercent(score: number, min: number, max: number): number
   if (max <= min) return 0;
   return Math.max(0, Math.min(100, Math.round(((score - min) / (max - min)) * 100)));
 }
+
+const SAT_RW_STEM_START_RE =
+  /^(?:Which choice|Which of the following|Which quotation|Which finding|Based on the text|According to the text|As used in the text|What is the main|What is the primary|What is the function|What is the overall|What does the|How does the|Why does the|It can most reasonably|The student wants to|Select the|Choose the)/i;
+
+const SAT_RW_INLINE_SPLIT_RE =
+  /([.!?]["”’)\]]*)\s+((?:Which choice|Which of the following|Which quotation|Which finding|Based on the text|According to the text|As used in the text|What is the main|What is the primary|What is the function|What is the overall|What does the|How does the|Why does the|It can most reasonably|The student wants to)[\s\S]+)$/i;
+
+export interface SatRwSplitContent {
+  passage: string;
+  stem: string;
+}
+
+/**
+ * Resolve a Digital SAT Reading & Writing question into Left Pane (passage/stimulus)
+ * and Right Pane (question stem), even when the passage is embedded inside `question.prompt`
+ * or `question.payload.stem` rather than `group.passageText`.
+ */
+export function extractSatRwPassageAndStem(
+  question: {
+    prompt?: string | null;
+    text?: string | null;
+    payload?: Record<string, unknown> | null;
+    passageText?: string | null;
+    passage?: string | null;
+    stem?: string | null;
+  },
+  group?: { passageText?: string | null } | null,
+): SatRwSplitContent {
+  const payload = (question.payload && typeof question.payload === "object" ? question.payload : null) as Record<
+    string,
+    unknown
+  > | null;
+  const pickStr = (val: unknown): string => (typeof val === "string" ? val.trim() : "");
+
+  const explicitQuestionPassage =
+    pickStr(question.passageText) ||
+    pickStr(question.passage) ||
+    pickStr(payload?.passageText) ||
+    pickStr(payload?.passage) ||
+    pickStr(payload?.stimulus);
+  const explicitGroupPassage = pickStr(group?.passageText);
+  const explicitStem = pickStr(question.stem) || pickStr(payload?.stem);
+  const rawPrompt = pickStr(question.prompt) || pickStr(question.text);
+
+  // 1. Explicit passage field exists (question-level takes precedence over group-level)
+  const explicitPassage = explicitQuestionPassage || explicitGroupPassage;
+  if (explicitPassage) {
+    return {
+      passage: explicitPassage,
+      stem: explicitStem || rawPrompt,
+    };
+  }
+
+  // 2. Explicit stem field alongside a distinct prompt acting as the passage
+  if (explicitStem && rawPrompt && rawPrompt !== explicitStem) {
+    return { passage: rawPrompt, stem: explicitStem };
+  }
+
+  const combined = rawPrompt || explicitStem;
+  if (!combined) {
+    return { passage: "", stem: "" };
+  }
+
+  // 3. Multi-paragraph text separated by blank lines
+  const paragraphs = combined
+    .split(/\n\s*\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (paragraphs.length >= 2) {
+    // Rhetorical Synthesis: keep "The student wants to..." + "Which choice..." together as stem if 3+ paragraphs
+    if (
+      paragraphs.length >= 3 &&
+      /^The student wants to\b/i.test(paragraphs[paragraphs.length - 2]) &&
+      (SAT_RW_STEM_START_RE.test(paragraphs[paragraphs.length - 1]) ||
+        paragraphs[paragraphs.length - 1].endsWith("?"))
+    ) {
+      return {
+        passage: paragraphs.slice(0, -2).join("\n\n"),
+        stem: paragraphs.slice(-2).join("\n\n"),
+      };
+    }
+    return {
+      passage: paragraphs.slice(0, -1).join("\n\n"),
+      stem: paragraphs[paragraphs.length - 1],
+    };
+  }
+
+  // 4. Single-newline separated passage + question line
+  const lines = combined
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length >= 2) {
+    const lastLine = lines[lines.length - 1];
+    if (lastLine.endsWith("?") || SAT_RW_STEM_START_RE.test(lastLine)) {
+      return {
+        passage: lines.slice(0, -1).join("\n"),
+        stem: lastLine,
+      };
+    }
+  }
+
+  // 5. Single paragraph with embedded SAT question lead-in after sentence punctuation
+  const inlineMatch = SAT_RW_INLINE_SPLIT_RE.exec(combined);
+  if (inlineMatch && inlineMatch.index != null) {
+    const endOfPassage = inlineMatch.index + inlineMatch[1].length;
+    const passagePart = combined.slice(0, endOfPassage).trim();
+    const stemPart = inlineMatch[2].trim();
+    if (passagePart.length >= 16 && stemPart.length >= 10) {
+      return { passage: passagePart, stem: stemPart };
+    }
+  }
+
+  // 6. Single paragraph with >= 2 sentences where the final sentence is a question
+  if (combined.endsWith("?")) {
+    const boundaryMatches = [...combined.matchAll(/[.!]["”’)\]]*\s+(?=[A-Z“"'])/g)];
+    if (boundaryMatches.length > 0) {
+      const lastBoundary = boundaryMatches[boundaryMatches.length - 1];
+      const splitAt = (lastBoundary.index ?? 0) + lastBoundary[0].length;
+      const passagePart = combined.slice(0, splitAt).trim();
+      const stemPart = combined.slice(splitAt).trim();
+      if (passagePart.length >= 16 && stemPart.length >= 10) {
+        return { passage: passagePart, stem: stemPart };
+      }
+    }
+  }
+
+  // 7. Fallback: blank-completion or statement acts as passage; standalone question stays stem
+  if (/_{3,}/.test(combined) || (!combined.endsWith("?") && combined.length >= 40)) {
+    return { passage: combined, stem: "" };
+  }
+  return { passage: "", stem: combined };
+}
+

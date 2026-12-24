@@ -529,4 +529,42 @@ describe("Milestone 4: Interactive CD-IELTS Review Mode UI", () => {
       HTMLMediaElement.prototype.pause = origPause;
     }
   });
+
+  it("shows Fixed (+X) badge, Fixed filter pill, and per-question green Fixed badge on Attempt #2+", async () => {
+    const attempt2: MockAttemptDetail = {
+      ...sampleAttempt,
+      improvementSummary: {
+        firstAttemptId: "att-first",
+        firstAttemptScore: 0,
+        currentScore: 1,
+        delta: 1,
+        fixedQuestionIds: ["q-l2"],
+        fixedCount: 1,
+        stillWrongCount: 2,
+      },
+    };
+
+    await act(async () => {
+      root.render(
+        React.createElement(CdReviewScreen, {
+          attempt: attempt2,
+          initialSkill: "listening",
+          onExitToResults: vi.fn(),
+        }),
+      );
+    });
+
+    // Header badge shows Fixed: +1
+    expect(host.querySelector('[data-testid="review-fixed-badge"]')?.textContent).toContain("Fixed: +1");
+    // Per-question green Fixed badge on q-l2 (correct & fixed), absent on q-l1 (wrong)
+    expect(host.querySelector('[data-testid="review-badge-fixed-q-l2"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="review-badge-fixed-q-l1"]')).toBeNull();
+
+    // Fixed filter pill filters to only fixed question q-l2 (displayNumber 2)
+    const fixedPill = host.querySelector<HTMLButtonElement>('[data-testid="review-filter-fixed"]')!;
+    expect(fixedPill).not.toBeNull();
+    await act(async () => fixedPill.click());
+    expect(host.querySelector('[data-testid="review-q-btn-2"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="review-q-btn-1"]')).toBeNull();
+  });
 });

@@ -821,7 +821,8 @@
     "alt": "Alt text",
     "altPlaceholder": "Image description for accessibility",
     "sortOrder": "Sort order",
-    "isActive": "Active (visible on site)"
+    "isActive": "Active (visible on site)",
+    "linkInvalid": "Link must start with https:// or http://"
   },
   "profile": {
     "title": "Profile",
@@ -1140,7 +1141,9 @@
     "deleted": "Video deleted",
     "deleteConfirm": "Delete this video?",
     "created": "Video uploaded",
-    "noPurchases": "No purchases"
+    "noPurchases": "No purchases",
+    "delete": "Delete video",
+    "purchased": "Purchased"
   },
   "common": {
     "save": "Save",
@@ -1577,6 +1580,9 @@
       "chooseMatchingOption": "Choose an option",
       "responseProgress": "Your response progress",
       "responseProgressHint": "Written answers count as drafts. Speaking counts after the recording uploads.",
+      "examProgressLabel": "Exam progress: {answered} of {total} answered ({percent}%)",
+      "desmosSplitDivider": "Resize question and calculator",
+      "desmosSplitValue": "{question}% question, {calculator}% calculator",
       "wordCount": "{count, plural, one {# word} other {# words}}",
       "wordTarget": "Target: {target} words",
       "wordTargetProgress": "Writing word target progress",
@@ -1960,7 +1966,8 @@
       "sprInstructionsTitle": "Student-Produced Response Directions",
       "sprInstructionsBody": "Enter your numeric answer as an integer, decimal (.5 or 0.5), negative number, or fraction (e.g. 3/4).",
       "clearChoice": "Clear selection",
-      "closeReview": "Close review"
+      "closeReview": "Close review",
+      "passageEmptyHint": "Read the question carefully and choose the best answer."
     },
     "status": {
       "in_progress": "In progress",
@@ -2068,6 +2075,9 @@
       "filterQuestions": "Filter questions",
       "filterAll": "All",
       "filterWrongOnly": "Wrong only",
+      "filterFixed": "Fixed ({count})",
+      "fixedLabel": "Fixed",
+      "fixedBadge": "Fixed: +{count}",
       "backToResults": "Results",
       "playAudio": "Play",
       "pauseAudio": "Pause",
@@ -2177,7 +2187,8 @@
       "disclosureLockedGroup": "Correct answers, audio scripts, and model explanations unlock after the group deadline or once all classmates submit.",
       "mistakesSummary": "{count, plural, one {# question was} other {# questions were}} wrong or left unanswered in Listening and Reading.",
       "reviewMistakes": "Review my mistakes",
-      "showAllAnswers": "Show all answers"
+      "showAllAnswers": "Show all answers",
+      "fixedBadge": "Fixed: +{count}"
     },
     "submitDialog": {
       "title": "Finish the exam",
@@ -2476,7 +2487,10 @@
       "whereFor": "Where is the answer to question {number}?",
       "revealed": "answer shown",
       "filter_mistakes": "My mistakes ({count})",
-      "empty_mistakes": "No mistakes here — every answer was correct."
+      "empty_mistakes": "No mistakes here — every answer was correct.",
+      "filter_fixed": "Fixed ({count})",
+      "empty_fixed": "No fixed answers in this section.",
+      "fixedLabel": "Fixed"
     },
     "reviewExplain": {
       "passageLabel": "Passage with the answer highlighted",
@@ -5648,6 +5662,47 @@
     "passageHeading": "Reading Passage",
     "questionsHeading": "Comprehension Questions",
     "correctionsListTitle": "Grammar & Usage Notes",
-    "allCorrectMessage": "Excellent! No grammar or usage errors detected."
+    "allCorrectMessage": "Excellent! No grammar or usage errors detected.",
+    "tabProctoredExam": "Proctored Exam (A1–C1)",
+    "examBadge": "General English Exam",
+    "proctoredBadge": "Proctored",
+    "examDuration": "{minutes} min",
+    "selectExamLabel": "Choose a General English exam",
+    "partGrammar": "Part 1: Grammar",
+    "partReading": "Part 2: Reading",
+    "partWriting": "Part 3: Writing (UZ ↔ EN)",
+    "partQuestionsCount": "{count} questions",
+    "examProctorNotice": "Strict Exam Lock is active: fullscreen, tab-switch & blur detection, and copy/paste blocking are enforced during this exam.",
+    "startProctoredExam": "Start Proctored Exam",
+    "submitExam": "Submit Exam",
+    "nextPart": "Next part",
+    "prevPart": "Previous part",
+    "violationsShort": "Alerts: {count}",
+    "violationsLogged": "Proctoring alerts recorded: {count}",
+    "verdictReadyForIelts": "Ready for IELTS",
+    "verdictBuildFoundation": "Build General English Foundation",
+    "retakeExam": "Take Again",
+    "writingReviewHeading": "Part 3 — EN ↔ UZ Translation Review",
+    "yourTranslation": "Your translation",
+    "modelTranslation": "Model translation",
+    "errorCorrectionPlaceholder": "Write the corrected sentence...",
+    "translateUzToEn": "Translate from Uzbek to English",
+    "translateEnToUz": "Translate from English to Uzbek",
+    "translationEnPlaceholder": "Write your English translation...",
+    "translationUzPlaceholder": "Write your Uzbek translation...",
+    "importButton": "General English Import",
+    "importModalTitle": "Import General English Exam",
+    "importModalDesc": "Load or download the 3-part JSON template (Grammar, Reading, EN ↔ UZ Translation), validate it, and publish directly for students.",
+    "loadSampleTemplate": "Load Sample Template",
+    "downloadSampleTemplate": "Download Sample Template",
+    "uploadJsonFile": "Upload .json",
+    "importTextareaPlaceholder": "Paste General English exam JSON here or click 'Load Sample Template'...",
+    "importInvalidJson": "Invalid JSON syntax. Please check commas, quotes, and brackets.",
+    "importValidSummary": "Valid template: {grammar} Grammar, {reading} Reading, {writing} Translation items.",
+    "importValidationErrors": "Please fix the following issues before importing:",
+    "importCancel": "Cancel",
+    "importAndPublish": "Import & Publish",
+    "importSuccess": "General English exam \"{title}\" imported and published!",
+    "importFailed": "Failed to import General English exam."
   }
 }
