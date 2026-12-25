@@ -37,10 +37,21 @@ export interface WritingCriterionRow {
   justification: string;
 }
 
+export type WritingCorrectionCategory = "grammar" | "lexical" | "coherence" | "task";
+
 export interface WritingCorrection {
   original: string;
   corrected: string;
   reason: string;
+  category?: WritingCorrectionCategory;
+}
+
+export interface WritingVocabularyUpgrade {
+  original: string;
+  upgraded?: string;
+  alternative?: string;
+  reason?: string;
+  explanation?: string;
 }
 
 export interface WritingTaskReport {
@@ -53,10 +64,15 @@ export interface WritingTaskReport {
   max?: number | null;
   maxScore?: number | null;
   criteria: Record<string, WritingCriterionDetail>;
+  criteriaFeedback?: Record<string, WritingCriterionDetail>;
   criteria_rows?: WritingCriterionRow[];
   strengths: string[];
   improvements: string[];
   corrections: WritingCorrection[];
+  sentenceCorrections?: WritingCorrection[];
+  upgradedVocabulary?: WritingVocabularyUpgrade[];
+  wordCount?: number | null;
+  minWordCount?: number | null;
   summary: string;
 }
 
@@ -77,6 +93,8 @@ export interface WritingReport {
   strengths: string[];
   improvements: string[];
   corrections: WritingCorrection[];
+  sentenceCorrections?: WritingCorrection[];
+  upgradedVocabulary?: WritingVocabularyUpgrade[];
   summary: string;
 }
 

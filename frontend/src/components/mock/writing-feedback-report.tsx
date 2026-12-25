@@ -2,12 +2,37 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
-import { AlertCircle, ArrowRight, CheckCircle2, Lightbulb, PenLine, Sparkles } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Lightbulb,
+  PenLine,
+  Sparkles,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { ieltsOverallWritingBand, ieltsTaskBand, multilevelTaskMax, multilevelTaskScore, multilevelWritingOverall } from "@/lib/writing-grading";
-import type { AssessmentResult, WritingCriterionRow, WritingReport, WritingTaskReport } from "@/lib/assessment-types";
+import {
+  ieltsOverallWritingBand,
+  ieltsTaskBand,
+  multilevelTaskMax,
+  multilevelTaskScore,
+  multilevelWritingOverall,
+} from "@/lib/writing-grading";
+import type {
+  AssessmentResult,
+  WritingCorrection,
+  WritingCorrectionCategory,
+  WritingCriterionRow,
+  WritingReport,
+  WritingTaskReport,
+  WritingVocabularyUpgrade,
+} from "@/lib/assessment-types";
 
 type Translate = ReturnType<typeof useTranslations>;
 
@@ -22,7 +47,8 @@ function formatScore(value: number | null | undefined): string {
 
 function criteriaRows(task: WritingTaskReport, t: Translate, multilevel: boolean): WritingCriterionRow[] {
   if (task.criteria_rows?.length) return task.criteria_rows;
-  return Object.entries(task.criteria ?? {}).map(([key, detail]) => ({
+  const source = task.criteriaFeedback ?? task.criteria ?? {};
+  return Object.entries(source).map(([key, detail]) => ({
     key,
     criterion: t.has(`criteria.${key}`) ? t(`criteria.${key}`) : key,
     score: detail.score,
@@ -31,15 +57,41 @@ function criteriaRows(task: WritingTaskReport, t: Translate, multilevel: boolean
   }));
 }
 
+function categoryBadgeVariant(category: WritingCorrectionCategory | undefined): "danger" | "info" | "warning" | "brand" {
+  switch (category) {
+    case "lexical":
+      return "info";
+    case "coherence":
+      return "warning";
+    case "task":
+      return "brand";
+    default:
+      return "danger";
+  }
+}
+
 export function deriveWritingReportFromAssessment(
   job: { program: "IELTS_ACADEMIC" | "IELTS_GENERAL" | "MULTILEVEL"; practiceMode?: "PARTIAL" },
   result: AssessmentResult | null | undefined,
 ): WritingReport | null {
   if (!result?.parts?.length) return null;
   const multilevel = job.program === "MULTILEVEL";
-  const corrections = (result.grammarCorrections ?? [])
+  const corrections: WritingCorrection[] = (result.grammarCorrections ?? [])
     .filter((item) => item.original && item.corrected)
-    .map((item) => ({ original: item.original, corrected: item.corrected, reason: item.reason ?? item.explanation ?? "" }));
+    .map((item) => ({
+      original: item.original,
+      corrected: item.corrected,
+      reason: item.reason ?? item.explanation ?? "",
+    }));
+  const upgradedVocabulary: WritingVocabularyUpgrade[] = (result.vocabularyUpgrades ?? [])
+    .filter((item) => item.original && item.alternative)
+    .map((item) => ({
+      original: item.original,
+      upgraded: item.alternative,
+      alternative: item.alternative,
+      reason: item.explanation ?? "",
+      explanation: item.explanation ?? "",
+    }));
   const tasks: WritingTaskReport[] = result.parts.map((part) => {
     const maximum = multilevel ? multilevelTaskMax(part.id) : 9;
     const criteria = Object.fromEntries(
@@ -60,9 +112,12 @@ export function deriveWritingReportFromAssessment(
       band: taskScore,
       maxScore: maximum,
       criteria,
+      criteriaFeedback: criteria,
       strengths: feedback?.strengths ?? [],
       improvements: feedback?.issues ?? [],
       corrections,
+      sentenceCorrections: corrections,
+      upgradedVocabulary,
       summary: feedback?.taskCoverage ?? "",
     };
   });
@@ -103,6 +158,8 @@ export function deriveWritingReportFromAssessment(
     strengths: result.overallStrengths ?? [],
     improvements: result.priorityImprovements ?? [],
     corrections,
+    sentenceCorrections: corrections,
+    upgradedVocabulary,
     summary: result.summary ?? "",
   };
 }
@@ -119,13 +176,40 @@ export function WritingFeedbackReport({
   const overallBand = report.overallBand ?? report.overall_band ?? null;
   const overallScore = report.overallScore ?? report.overall_score ?? null;
   const cefrLevel = report.cefrLevel ?? report.cefr_level ?? null;
-  const corrections = report.corrections?.length
-    ? report.corrections
-    : report.tasks.flatMap((task) => task.corrections ?? []);
+
+  const sentenceCorrections: WritingCorrection[] = React.useMemo(() => {
+    const direct = report.sentenceCorrections?.length
+      ? report.sentenceCorrections
+      : report.corrections?.length
+        ? report.corrections
+        : report.tasks.flatMap((task) => task.sentenceCorrections ?? task.corrections ?? []);
+    return direct.filter((item) => item?.original && item?.corrected);
+  }, [report]);
+
+  const upgradedVocabulary: WritingVocabularyUpgrade[] = React.useMemo(() => {
+    const raw = report.upgradedVocabulary?.length
+      ? report.upgradedVocabulary
+      : report.tasks.flatMap((task) => task.upgradedVocabulary ?? []);
+    const seen = new Set<string>();
+    const unique: WritingVocabularyUpgrade[] = [];
+    for (const item of raw) {
+      const upgraded = item.upgraded ?? item.alternative ?? "";
+      if (!item.original || !upgraded) continue;
+      const key = `${item.original.toLowerCase()}::${upgraded.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(item);
+    }
+    return unique;
+  }, [report]);
+
   const strengths = report.strengths?.length ? report.strengths : report.tasks.flatMap((task) => task.strengths ?? []);
-  const improvements = report.improvements?.length ? report.improvements : report.tasks.flatMap((task) => task.improvements ?? []);
+  const improvements = report.improvements?.length
+    ? report.improvements
+    : report.tasks.flatMap((task) => task.improvements ?? []);
   const summary = report.summary || report.tasks.find((task) => task.summary)?.summary || "";
   const partial = multilevel && overallScore == null && report.rawTotal != null;
+  const [correctionsExpanded, setCorrectionsExpanded] = React.useState(true);
 
   return (
     <section
@@ -181,7 +265,17 @@ export function WritingFeedbackReport({
             return (
               <Card key={`${task.partId}-${index}`} className="space-y-3 p-4" data-testid="writing-task-card">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-sm font-semibold text-fg">{task.part || task.title || task.partId}</h4>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-sm font-semibold text-fg">{task.part || task.title || task.partId}</h4>
+                    {typeof task.wordCount === "number" && task.wordCount > 0 && (
+                      <Badge variant="outline" size="sm" className="tabular-nums">
+                        {t("writingReport.wordCountBadge", {
+                          count: task.wordCount,
+                          min: task.minWordCount ?? (task.partId.includes("task1") ? 150 : 250),
+                        })}
+                      </Badge>
+                    )}
+                  </div>
                   {taskScore != null && (
                     <Badge variant="brand">
                       {multilevel
@@ -199,7 +293,7 @@ export function WritingFeedbackReport({
                         const max = row.maxScore ?? maximum;
                         const pct = row.score != null && max > 0 ? Math.min(100, Math.max(0, (row.score / max) * 100)) : 0;
                         return (
-                          <div key={row.key} className="rounded-field border border-border bg-bg-subtle p-3">
+                          <div key={row.key} className="rounded-field border border-border bg-bg-subtle p-3" data-testid={`writing-criterion-${row.key}`}>
                             <div className="flex items-center justify-between gap-2 text-xs">
                               <span className="font-semibold text-fg">{t.has(`criteria.${row.key}`) ? t(`criteria.${row.key}`) : row.criterion}</span>
                               <span className="font-mono font-bold text-brand">{row.score == null ? "—" : `${formatScore(row.score)} / ${max}`}</span>
@@ -236,7 +330,7 @@ export function WritingFeedbackReport({
                         <Lightbulb className="size-3.5" aria-hidden /> {t("writingReport.improvements")}
                       </p>
                       <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs leading-relaxed text-fg">
-                        {taskImprovements.slice(0, 3).map((item, itemIndex) => <li key={itemIndex}>{item}</li>)}
+                        {taskImprovements.slice(0, 4).map((item, itemIndex) => <li key={itemIndex}>{item}</li>)}
                       </ul>
                     </div>
                   )}
@@ -247,37 +341,136 @@ export function WritingFeedbackReport({
         </div>
       )}
 
-      <div className="space-y-2">
-        <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-fg-subtle">
-          <AlertCircle className="size-3.5 text-danger" aria-hidden /> {t("writingReport.corrections")}
-        </h4>
-        {corrections.length === 0 ? (
+      {/* Expandable Sentence-by-Sentence Original -> Corrected Table */}
+      <div className="space-y-2" data-testid="writing-sentence-corrections-section">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-fg-subtle">
+            <AlertCircle className="size-3.5 text-danger" aria-hidden />
+            {t("writingReport.corrections")}
+            {sentenceCorrections.length > 0 && (
+              <Badge variant="neutral" size="sm" className="tabular-nums">
+                {sentenceCorrections.length}
+              </Badge>
+            )}
+          </h4>
+          {sentenceCorrections.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid="toggle-corrections-table"
+              aria-expanded={correctionsExpanded}
+              onClick={() => setCorrectionsExpanded((prev) => !prev)}
+              className="h-7 gap-1 px-2 text-xs text-fg-muted"
+            >
+              {correctionsExpanded ? (
+                <>
+                  <ChevronUp className="size-3.5" aria-hidden />
+                  {t("writingReport.collapseCorrections")}
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="size-3.5" aria-hidden />
+                  {t("writingReport.expandCorrections")}
+                </>
+              )}
+            </Button>
+          )}
+        </div>
+        {sentenceCorrections.length === 0 ? (
           <p className="rounded-field border border-border bg-bg-subtle p-3 text-xs text-fg-muted">{t("writingReport.noCorrections")}</p>
-        ) : (
-          <ul className="space-y-2">
-            {corrections.map((item, index) => (
-              <li key={index} className="space-y-1.5 rounded-field border border-border bg-bg-subtle p-3 text-xs" data-testid="writing-correction-card">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-chip border border-danger-border bg-danger-bg px-2 py-0.5 font-mono text-danger line-through">{item.original}</span>
-                  <ArrowRight className="size-3.5 text-fg-subtle" aria-hidden />
-                  <span className="rounded-chip border border-success-border bg-success-bg px-2 py-0.5 font-mono font-semibold text-success">{item.corrected}</span>
-                </div>
-                {item.reason && (
-                  <p className="leading-relaxed text-fg-muted">
-                    <span className="font-semibold text-fg">{t("writingReport.reason")}: </span>{item.reason}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
+        ) : correctionsExpanded ? (
+          <div className="overflow-x-auto rounded-field border border-border">
+            <table className="w-full min-w-[540px] border-collapse bg-surface text-left text-xs" data-testid="writing-corrections-table">
+              <thead>
+                <tr className="border-b border-border bg-bg-subtle text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
+                  <th scope="col" className="px-3 py-2">{t("writingReport.colOriginal")}</th>
+                  <th scope="col" className="px-3 py-2">{t("writingReport.colCorrected")}</th>
+                  <th scope="col" className="px-3 py-2">{t("writingReport.colCategory")}</th>
+                  <th scope="col" className="px-3 py-2">{t("writingReport.reason")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sentenceCorrections.map((item, index) => (
+                  <tr
+                    key={index}
+                    data-testid="writing-correction-card"
+                    className="border-b border-border/60 align-top last:border-0"
+                  >
+                    <td className="px-3 py-2.5">
+                      <span className="inline-block rounded-chip border border-danger-border bg-danger-bg px-2 py-0.5 font-mono text-danger line-through">
+                        {item.original}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ArrowRight className="size-3 shrink-0 text-fg-subtle" aria-hidden />
+                        <span className="rounded-chip border border-success-border bg-success-bg px-2 py-0.5 font-mono font-semibold text-success">
+                          {item.corrected}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5">
+                      {item.category ? (
+                        <Badge variant={categoryBadgeVariant(item.category)} size="sm">
+                          {t.has(`writingReport.category.${item.category}`)
+                            ? t(`writingReport.category.${item.category}`)
+                            : item.category}
+                        </Badge>
+                      ) : (
+                        <span className="text-fg-subtle">—</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 leading-relaxed text-fg-muted">{item.reason || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </div>
+
+      {/* Band 7-8+ Upgraded Vocabulary Suggestions */}
+      {upgradedVocabulary.length > 0 && (
+        <div className="space-y-2 border-t border-border pt-3" data-testid="writing-upgraded-vocabulary">
+          <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-fg-subtle">
+            <BookOpen className="size-3.5 text-brand" aria-hidden />
+            {t("writingReport.upgradedVocabulary")}
+          </h4>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {upgradedVocabulary.map((item, index) => {
+              const upgraded = item.upgraded ?? item.alternative ?? "";
+              const note = item.reason ?? item.explanation ?? "";
+              return (
+                <div
+                  key={index}
+                  data-testid="writing-vocab-upgrade-card"
+                  className="rounded-field border border-border bg-bg-subtle p-2.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-chip border border-border bg-surface px-2 py-0.5 text-fg-muted">
+                      {item.original}
+                    </span>
+                    <ArrowRight className="size-3 text-fg-subtle" aria-hidden />
+                    <span className="rounded-chip border border-brand/30 bg-brand-subtle px-2 py-0.5 font-semibold text-brand">
+                      {upgraded}
+                    </span>
+                  </div>
+                  {note && <p className="mt-1 leading-relaxed text-fg-muted">{note}</p>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {(strengths.length > 0 || improvements.length > 0) && (
         <div className="grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
           {strengths.length > 0 && (
             <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold text-success"><Sparkles className="size-3.5" aria-hidden /> {t("writingReport.strengths")}</p>
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-success">
+                <Sparkles className="size-3.5" aria-hidden /> {t("writingReport.strengths")}
+              </p>
               <ul className="mt-1 list-disc space-y-1 pl-5 text-xs text-fg-muted">
                 {strengths.slice(0, 3).map((item, index) => <li key={index}>{item}</li>)}
               </ul>
@@ -285,9 +478,11 @@ export function WritingFeedbackReport({
           )}
           {improvements.length > 0 && (
             <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold text-warning"><Lightbulb className="size-3.5" aria-hidden /> {t("writingReport.improvements")}</p>
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-warning">
+                <Lightbulb className="size-3.5" aria-hidden /> {t("writingReport.improvements")}
+              </p>
               <ul className="mt-1 list-disc space-y-1 pl-5 text-xs text-fg-muted">
-                {improvements.slice(0, 3).map((item, index) => <li key={index}>{item}</li>)}
+                {improvements.slice(0, 4).map((item, index) => <li key={index}>{item}</li>)}
               </ul>
             </div>
           )}

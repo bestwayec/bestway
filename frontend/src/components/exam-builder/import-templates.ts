@@ -5,6 +5,7 @@ import {
   createMultilevelTemplate,
 } from "./template-packages";
 import { DEFAULT_GENERAL_ENGLISH_EXAM } from "@/lib/general-english-checker";
+import { DEFAULT_ENTRY_EXAM_TEMPLATE } from "@/lib/entry-exam";
 
 export type ExamImportTemplateId =
   | "ielts-academic-full"
@@ -31,6 +32,7 @@ export type ExamImportTemplateId =
   | "sat-math-module-1"
   | "sat-math-module-2"
   | "general-english-full"
+  | "general-english-entry-exam"
   | "general-english-grammar"
   | "general-english-reading"
   | "general-english-writing";
@@ -279,6 +281,16 @@ export const EXAM_IMPORT_TEMPLATES: readonly ExamImportTemplateOption[] = [
     description:
       "Complete 3-part proctored General English assessment (Grammar MCQ/Gap-Fill/Error Correction, Reading Passage, and EN↔UZ Translation) with CEFR A1–C1 & IELTS readiness scoring.",
     fileName: "general-english-full-template.json",
+  },
+  {
+    id: "general-english-entry-exam",
+    family: "general_english",
+    skill: "full",
+    examType: "general_english",
+    label: "IELTS Entry Exam (Fundamental → IELTS) · 4 Parts / 105 Marks",
+    description:
+      "Ready-made 4-part IELTS Entry Exam: Part A Task 1 Translation (15×2=30), Part B Task 2 Translation (15×2=30), Part C Grammar across 8 sub-sections (40), and Part D Reading TFNG (5). Configurable passing score (default 70%) + strict anti-cheat.",
+    fileName: "ielts-entry-exam-fundamental-template.json",
   },
   {
     id: "general-english-grammar",
@@ -1109,6 +1121,9 @@ function createSatTemplate(id: ExamImportTemplateId, now: Date): Record<string, 
 }
 
 function createGeneralEnglishTemplate(id: ExamImportTemplateId): Record<string, unknown> {
+  if (id === "general-english-entry-exam") {
+    return JSON.parse(JSON.stringify(DEFAULT_ENTRY_EXAM_TEMPLATE)) as Record<string, unknown>;
+  }
   const base = JSON.parse(JSON.stringify(DEFAULT_GENERAL_ENGLISH_EXAM)) as Record<string, unknown> & {
     parts: {
       grammar: Array<Record<string, unknown>>;

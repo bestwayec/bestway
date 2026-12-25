@@ -131,7 +131,7 @@ describe("exam import templates", () => {
   });
 
   it("exposes every template and serializes valid JSON", () => {
-    expect(EXAM_IMPORT_TEMPLATES).toHaveLength(27);
+    expect(EXAM_IMPORT_TEMPLATES).toHaveLength(28);
     const count = (family: string, skill: string) =>
       EXAM_IMPORT_TEMPLATES.filter((template) => template.family === family && template.skill === skill).length;
     expect(count("ielts", "full")).toBe(1);
@@ -144,11 +144,11 @@ describe("exam import templates", () => {
     expect(count("sat", "full")).toBe(1);
     expect(count("sat", "reading")).toBe(2);
     expect(count("sat", "math")).toBe(2);
-    expect(count("general_english", "full")).toBe(1);
+    expect(count("general_english", "full")).toBe(2);
     expect(count("general_english", "grammar")).toBe(1);
     expect(count("general_english", "reading")).toBe(1);
     expect(count("general_english", "writing")).toBe(1);
-    expect(new Set(EXAM_IMPORT_TEMPLATES.map((template) => template.fileName)).size).toBe(27);
+    expect(new Set(EXAM_IMPORT_TEMPLATES.map((template) => template.fileName)).size).toBe(28);
     for (const template of EXAM_IMPORT_TEMPLATES) {
       expect(() => JSON.parse(serializeExamImportTemplate(template.id))).not.toThrow();
     }
