@@ -183,7 +183,8 @@
     "continueTest": "Continue",
     "playRunner": "Play Subway Vocab Runner",
     "activityRunnerHint": "Your teacher assigned this set as a Subway Vocab Runner challenge (target: {percent}% accuracy).",
-    "runnerBest": "Your best Runner score: {score} pts ({accuracy}% accuracy, {streak} streak)"
+    "runnerBest": "Your best Runner score: {score} pts ({accuracy}% accuracy, {streak} streak)",
+    "violationsBadge": "{count} violations"
   },
   "classroomAssignments": {
     "exam": "Published exam",
@@ -3448,7 +3449,23 @@
     "autoFixTimingSummary": "Set {skill} duration to {minutes} min",
     "autoFixOptionsSummary": "Cleaned {count} empty or padded option/answer label(s) in {group}",
     "autoFixRenumberSummary": "Renumbered {skill} sequentially (1–{total}, updated {count})",
-    "autoFixGapsSummary": "Synced {count} gap placeholder(s) in {group}"
+    "autoFixGapsSummary": "Synced {count} gap placeholder(s) in {group}",
+    "templateGeFull": "Full Test",
+    "templateGeWriting": "Writing / Translation",
+    "templateGrammar": "Grammar",
+    "geImportOptionsTitle": "General English publishing",
+    "gePublishImmediately": "Publish immediately to students",
+    "gePublishImmediatelyHint": "Uncheck to save as a draft in Exam Builder and publish later.",
+    "geImportAndPublishBtn": "Import & publish",
+    "geImportPublished": "General English exam imported and published.",
+    "geImportDraft": "General English exam imported as a draft.",
+    "geImportedPublishedTitle": "General English published",
+    "geImportedDraftTitle": "General English draft created",
+    "geImportedPublishedHint": "Your General English exam is now live in Exam Builder and visible to students.",
+    "geImportedDraftHint": "Your General English exam is saved as a draft in Exam Builder. Publish it whenever you are ready.",
+    "gePublishedToast": "General English exam published — now visible to students.",
+    "geUnpublishedToast": "General English exam unpublished — moved to Drafts.",
+    "done": "Done"
   },
   "teacherAiRanking": {
     "title": "Writing and Speaking AI ranking",
@@ -3620,7 +3637,13 @@
     "shortcutsTypingHint": "Enter to submit",
     "correctLabel": "Correct!",
     "incorrectLabel": "Incorrect",
-    "correctWas": "Answer:"
+    "correctWas": "Answer:",
+    "antiCheatActive": "Anti-cheat active — do not switch tabs or copy/paste.",
+    "antiCheatWarning": "Warning: {count} violation(s) recorded and sent to your teacher.",
+    "antiCheatViolationCounter": "{count} violations",
+    "antiCheatClean": "0 violations · Clean",
+    "antiCheatResultViolations": "{count} violation(s) recorded",
+    "enterFullscreen": "Fullscreen"
   },
   "trackDashboard": {
     "officialStandard": "Official section order",
@@ -4710,7 +4733,10 @@
       "runnerBestScore": "Runner best",
       "runnerStreak": "Streak",
       "runnerRuns": "Runs",
-      "mostMissedWords": "Most missed words in this assignment"
+      "mostMissedWords": "Most missed words in this assignment",
+      "antiCheat": "Anti-Cheat",
+      "zeroViolations": "0 violations",
+      "violationsCount": "{count} violations"
     },
     "my": {
       "title": "My homework",

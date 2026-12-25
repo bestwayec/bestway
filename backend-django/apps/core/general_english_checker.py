@@ -1420,3 +1420,155 @@ def get_general_english_exam_spec(exam_id: str) -> dict[str, Any] | None:
     spec = test.section_question_counts.get("examSpec")
     return spec if isinstance(spec, dict) else None
 
+
+def validate_general_english_report(payload: Any) -> dict[str, Any]:
+    """Dry-run validate a General English JSON payload and return an Import JSON report."""
+    import hashlib
+    from common.api.exceptions import ContractAPIException
+
+    issues: list[dict[str, Any]] = []
+    spec: dict[str, Any] | None = None
+    try:
+        spec = validate_general_english_payload(payload)
+    except ContractAPIException as exc:
+        issues.append(
+            {
+                "code": getattr(exc, "error_code", None) or getattr(exc, "code", None) or "VALIDATION_ERROR",
+                "path": "/parts",
+                "message": getattr(exc, "message", None) or str(exc),
+                "blocks": ["import"],
+            }
+        )
+
+    if spec is not None:
+        g_count = len(spec["parts"]["grammar"])
+        r_count = len(spec["parts"]["reading"]["questions"])
+        w_count = len(spec["parts"]["writing"])
+        total = g_count + r_count + w_count
+        canonical = json.dumps(spec, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        checksum = hashlib.sha256(canonical).hexdigest()[:16]
+        return {
+            "checksum": checksum,
+            "issues": [],
+            "counts": {
+                "sections": 3,
+                "skills": 3,
+                "groups": 3,
+                "questions": total,
+                "media": 0,
+                "grammar": g_count,
+                "reading": r_count,
+                "writing": w_count,
+            },
+            "canImport": True,
+            "canPublish": True,
+            "sanitizerNotes": [],
+            "truncated": False,
+            "totalIssues": 0,
+        }
+
+    return {
+        "checksum": "",
+        "issues": issues,
+        "counts": {
+            "sections": 0,
+            "skills": 0,
+            "groups": 0,
+            "questions": 0,
+            "media": 0,
+            "grammar": 0,
+            "reading": 0,
+            "writing": 0,
+        },
+        "canImport": False,
+        "canPublish": False,
+        "sanitizerNotes": [],
+        "truncated": False,
+        "totalIssues": len(issues),
+    }
+
+
+def update_general_english_exam(exam_id: str, data: dict[str, Any], actor: Any = None) -> dict[str, Any]:
+    """Toggle publish status or update metadata for an imported General English exam."""
+    from apps.legacy_schema.models import Test
+    from common.api.exceptions import ContractAPIException
+
+    test = Test.objects.filter(id=exam_id).first()
+    if (
+        test is None
+        or not isinstance(test.section_question_counts, dict)
+        or test.section_question_counts.get("format") != GE_EXAM_FORMAT_TAG
+    ):
+        raise ContractAPIException("TEST_NOT_FOUND", "General English exam not found", 404)
+
+    meta = dict(test.section_question_counts)
+    spec = dict(meta.get("examSpec") or {})
+    update_fields: list[str] = []
+
+    if "isPublished" in data:
+        is_pub = bool(data["isPublished"])
+        test.is_active = is_pub
+        spec["publish"] = is_pub
+        update_fields.append("is_active")
+
+    if "title" in data and isinstance(data["title"], str):
+        title = data["title"].strip()
+        if len(title) < 3 or len(title) > 200:
+            raise ContractAPIException("VALIDATION_ERROR", "title must be between 3 and 200 characters.", 400)
+        test.title = title
+        spec["title"] = title
+        update_fields.append("title")
+
+    if "durationMinutes" in data:
+        try:
+            dur = int(data["durationMinutes"])
+        except (TypeError, ValueError):
+            raise ContractAPIException("VALIDATION_ERROR", "durationMinutes must be an integer between 5 and 180.", 400)
+        if dur < 5 or dur > 180:
+            raise ContractAPIException("VALIDATION_ERROR", "durationMinutes must be between 5 and 180.", 400)
+        test.duration_minutes = dur
+        spec["durationMinutes"] = dur
+        update_fields.append("duration_minutes")
+
+    meta["examSpec"] = spec
+    test.section_question_counts = meta
+    update_fields.append("section_question_counts")
+    test.save(update_fields=list(dict.fromkeys(update_fields)))
+
+    return {
+        "id": test.id,
+        "title": test.title,
+        "description": spec.get("description", ""),
+        "targetLevel": test.level or spec.get("targetLevel", "A1-C1"),
+        "durationMinutes": test.duration_minutes or spec.get("durationMinutes", 45),
+        "isPublished": test.is_active,
+        "counts": {
+            "grammar": meta.get("grammar", 0),
+            "reading": meta.get("reading", 0),
+            "writing": meta.get("writing", 0),
+            "total": meta.get("grammar", 0) + meta.get("reading", 0) + meta.get("writing", 0),
+        },
+    }
+
+
+def delete_general_english_exam(exam_id: str, actor: Any = None) -> dict[str, Any]:
+    """Permanently delete a General English exam and its questions."""
+    from django.db import transaction
+    from apps.legacy_schema.models import Question, Test
+    from common.api.exceptions import ContractAPIException
+
+    test = Test.objects.filter(id=exam_id).first()
+    if (
+        test is None
+        or not isinstance(test.section_question_counts, dict)
+        or test.section_question_counts.get("format") != GE_EXAM_FORMAT_TAG
+    ):
+        raise ContractAPIException("TEST_NOT_FOUND", "General English exam not found", 404)
+
+    with transaction.atomic():
+        Question.objects.filter(test_id=test.id).delete()
+        test.delete()
+
+    return {"deleted": True, "id": exam_id}
+
+

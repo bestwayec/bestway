@@ -133,6 +133,9 @@ export interface ResultRow {
   attemptId?: string | null;
   submissionId?: string | null;
   runnerStats?: RunnerStudentStats | null;
+  violationCount?: number;
+  integrityStatus?: "CLEAN" | "REVIEW" | "FLAGGED" | "LOCKED" | "INVALIDATED";
+  violationBreakdown?: Record<string, number>;
   canGrade: boolean;
 }
 

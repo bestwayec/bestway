@@ -346,13 +346,23 @@ def record_event(
             group_name = Group.objects.filter(id=group_id).values_list("name", flat=True).first() if group_id else ""
             exam_title = attempt.exam.title if getattr(attempt, "exam", None) else "Mock Imtihon"
 
-            Notification.objects.create(
-                id=str(uuid4()),
-                user_id=supervisor_id,
-                type="announcement",
-                text="Imtihon nazoratida yangi kuzatuv qayd etildi.",
-                read=False,
-                created_at=now,
+            from .anticheat_notifications import notify_teacher_anticheat_violation
+
+            total_count = max(
+                int(attempt.anti_cheat_count or 0),
+                int(incident.occurrence_count or 1),
+            )
+            notify_teacher_anticheat_violation(
+                student_id=attempt.student_id,
+                teacher_id=supervisor_id,
+                group_id=group_id,
+                title=exam_title,
+                violation_type=event_type,
+                total_count=total_count,
+                source="exam",
+                context_id=attempt.id,
+                now=now,
+                skip_telegram=True,
             )
 
             try:
@@ -361,6 +371,32 @@ def record_event(
                 pass
 
             transaction.on_commit(lambda: _bump_guard_seq(supervisor_id))
+        elif event_type in ALERT_WORTHY_EVENTS and not supervisor_id and created and attempt.mode == "timed":
+            # Main strict timed exam not linked to a LiveExamRoom/HomeworkAssignment:
+            # still notify the student's active group teacher (in-app + non-blocking Telegram)
+            # without mutating ExamIntegrityIncident.supervisor_id privacy boundaries.
+            try:
+                from .anticheat_notifications import (
+                    notify_teacher_anticheat_violation,
+                    resolve_teacher_for_student,
+                )
+
+                fb_group_id, fb_teacher_id = resolve_teacher_for_student(attempt.student_id)
+                if fb_teacher_id:
+                    exam_title = attempt.exam.title if getattr(attempt, "exam", None) else "Mock Exam"
+                    notify_teacher_anticheat_violation(
+                        student_id=attempt.student_id,
+                        teacher_id=fb_teacher_id,
+                        group_id=fb_group_id,
+                        title=exam_title,
+                        violation_type=event_type,
+                        total_count=max(int(attempt.anti_cheat_count or 0), int(incident.occurrence_count or 1)),
+                        source="exam",
+                        context_id=attempt.id,
+                        now=now,
+                    )
+            except Exception:
+                pass
 
     return _event_response(incident, created=created, notified=bool(is_alert and created), now=now)
 

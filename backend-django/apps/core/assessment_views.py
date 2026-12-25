@@ -114,6 +114,16 @@ def general_english_template_view(request):
 
 @api_view(['POST'])
 @permission_classes([roles('teacher', 'admin', 'super_admin')])
+def general_english_validate_view(request):
+    """Dry-run validate a 3-part General English JSON package for Exam Builder."""
+    from . import general_english_checker
+    data = request.data
+    pkg = data.get('package') if isinstance(data, dict) and 'package' in data else data
+    return success(general_english_checker.validate_general_english_report(pkg))
+
+
+@api_view(['POST'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
 def general_english_import_view(request):
     """Validate and import a 3-part General English exam (teacher/admin only)."""
     from . import general_english_checker
@@ -126,6 +136,16 @@ def general_english_exams_view(request):
     """List published General English exams (student-sanitized)."""
     from . import general_english_checker
     return success({"exams": general_english_checker.list_general_english_exams(request.user)})
+
+
+@api_view(['PATCH', 'DELETE'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+def general_english_exam_detail_view(request, exam_id: str):
+    """Update (publish/unpublish) or delete a General English exam from Exam Builder."""
+    from . import general_english_checker
+    if request.method == 'DELETE':
+        return success(general_english_checker.delete_general_english_exam(exam_id, actor=request.user))
+    return success(general_english_checker.update_general_english_exam(exam_id, request.data or {}, actor=request.user))
 
 
 @api_view(['POST'])
@@ -184,6 +204,61 @@ def general_english_evaluate_exam_view(request):
             violations=violations,
             use_ai_fallback=use_ai,
         )
+    )
+
+
+@api_view(['POST'])
+@permission_classes([Authenticated])
+def general_english_violation_view(request):
+    """Record an anti-cheat violation during a proctored General English exam and notify the teacher."""
+    from .anticheat_notifications import (
+        humanize_violation_type,
+        notify_teacher_anticheat_violation,
+        resolve_teacher_for_student,
+    )
+    from . import general_english_checker
+
+    data = request.data or {}
+    raw_event = str(data.get('event') or data.get('eventType') or '').strip()
+    if not raw_event:
+        from .domain_contracts import invalid
+        invalid('event should not be empty')
+
+    exam_id = str(data.get('examId') or '').strip()
+    exam_title = str(data.get('examTitle') or '').strip()
+    if not exam_title and exam_id:
+        spec = general_english_checker.get_general_english_exam_spec(exam_id)
+        if spec:
+            exam_title = str(spec.get('title') or '').strip()
+    if not exam_title:
+        exam_title = "General English Exam"
+
+    try:
+        total_count = max(1, int(data.get('count') or data.get('totalCount') or 1))
+    except (TypeError, ValueError):
+        total_count = 1
+
+    group_id, teacher_id = resolve_teacher_for_student(request.user.id)
+    notif = notify_teacher_anticheat_violation(
+        student_id=request.user.id,
+        teacher_id=teacher_id,
+        group_id=group_id,
+        title=exam_title,
+        violation_type=raw_event,
+        total_count=total_count,
+        source="general_english",
+        context_id=exam_id or exam_title,
+    )
+    return success(
+        {
+            "recorded": True,
+            "event": raw_event,
+            "label": humanize_violation_type(raw_event),
+            "count": total_count,
+            "teacherNotified": notif["notified"],
+            "throttled": notif["throttled"],
+        },
+        201,
     )
 
 

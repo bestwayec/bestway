@@ -34,7 +34,9 @@ import {
   useUpdateMockExamAny,
 } from "@/hooks/use-mock";
 import { useMe } from "@/hooks/use-me";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
+import type { GeStoredExam } from "@/lib/general-english-checker";
 import { BulkQuestionImporterModal } from "./BulkQuestionImporterModal";
 import type { ParsedQuestionItem } from "./bulk-question-parser";
 import type { MockExamListItem, MockExamType } from "@/lib/types";
@@ -42,6 +44,7 @@ import { formatMoney } from "@/lib/utils";
 import { EXAM_TYPE_LABEL, EXAM_TYPES, tx } from "./types";
 
 type StatusTab = LifecycleTab;
+type BuilderTypeFilter = "all" | MockExamType | "general_english";
 
 function err(e: unknown, fallback: string): string {
   return e instanceof ApiError ? `${e.message} (${e.code})` : fallback;
@@ -54,21 +57,22 @@ function needsContent(e: MockExamListItem): boolean {
 
 /**
  * Single admin exam-management surface: dense table over the real
- * GET /mock/exams payload (no pagination on the endpoint — the whole
- * staff-visible set is fetched once and filtered locally). No archive state
- * exists in the backend, so Draft/Published are the only statuses; delete is
- * permanent and confirmed as such.
+ * GET /mock/exams payload plus imported General English exams
+ * (GET /general-english/exams), filtered locally.
  */
 export function ExamBuilderList() {
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [tab, setTab] = React.useState<StatusTab>("all");
-  const [typeFilter, setTypeFilter] = React.useState<"all" | MockExamType>("all");
+  const [typeFilter, setTypeFilter] = React.useState<BuilderTypeFilter>("all");
   const [levelFilter, setLevelFilter] = React.useState<string>("all");
   const [search, setSearch] = React.useState("");
   const [previewId, setPreviewId] = React.useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<MockExamListItem | null>(null);
+  const [deleteGeTarget, setDeleteGeTarget] = React.useState<GeStoredExam | null>(null);
+  const [geBusyId, setGeBusyId] = React.useState<string | null>(null);
   const [importOpen, setImportOpen] = React.useState(false);
   const [quickEditTarget, setQuickEditTarget] = React.useState<MockExamListItem | null>(null);
   const [bulkImportTarget, setBulkImportTarget] = React.useState<MockExamListItem | null>(null);
@@ -99,6 +103,14 @@ export function ExamBuilderList() {
     }
   };
   const examsQ = useMockExams();
+  const geExamsQ = useQuery({
+    queryKey: ["general-english", "exams"],
+    queryFn: async () => {
+      const res = await api.get<{ exams: GeStoredExam[] }>("/general-english/exams");
+      return Array.isArray(res?.exams) ? res.exams : [];
+    },
+    staleTime: 30_000,
+  });
   const clone = useCloneMockExam();
   const exportExam = useExportExam();
   const archiveExam = useExamLifecycle("archive");
@@ -106,6 +118,43 @@ export function ExamBuilderList() {
   const [archiveTarget, setArchiveTarget] = React.useState<MockExamListItem | null>(null);
   const del = useDeleteMockExam();
   const updateExam = useUpdateMockExamAny();
+
+  async function handleToggleGePublish(ge: GeStoredExam) {
+    const nextState = !ge.isPublished;
+    setGeBusyId(ge.id);
+    try {
+      await api.patch(`/general-english/exams/${encodeURIComponent(ge.id)}`, { isPublished: nextState });
+      toast.success(
+        nextState
+          ? tx(t, "gePublishedToast", "General English exam published — now visible to students.")
+          : tx(t, "geUnpublishedToast", "General English exam unpublished — moved to Drafts."),
+      );
+      void queryClient.invalidateQueries({ queryKey: ["general-english", "exams"] });
+    } catch (e) {
+      toast.error(err(e, tc("unknownError")));
+    } finally {
+      setGeBusyId(null);
+    }
+  }
+
+  async function handleDeleteGeExam(ge: GeStoredExam) {
+    setGeBusyId(ge.id);
+    try {
+      await api.delete(`/general-english/exams/${encodeURIComponent(ge.id)}`);
+      toast.success(tx(t, "deleted", "Exam deleted"));
+      setDeleteGeTarget(null);
+      void queryClient.invalidateQueries({ queryKey: ["general-english", "exams"] });
+    } catch (e) {
+      toast.error(err(e, tc("unknownError")));
+    } finally {
+      setGeBusyId(null);
+    }
+  }
+
+  function handleExportGe(ge: GeStoredExam) {
+    downloadJsonText(exportFileName(ge.title), `${JSON.stringify(ge.examSpec, null, 2)}\n`);
+    toast.success(tx(t, "exportDone", "Exported as JSON."));
+  }
 
   function handleTogglePublish(e: MockExamListItem) {
     const nextState = !e.isPublished;
@@ -134,6 +183,7 @@ export function ExamBuilderList() {
     me?.user.role === "super_admin";
 
   const all = React.useMemo(() => examsQ.data ?? [], [examsQ.data]);
+  const allGe = React.useMemo(() => geExamsQ.data ?? [], [geExamsQ.data]);
 
   const levels = React.useMemo(() => {
     const set = new Set<string>();
@@ -141,10 +191,15 @@ export function ExamBuilderList() {
       const lv = e.level?.trim();
       if (lv) set.add(lv);
     }
+    for (const g of allGe) {
+      const lv = g.targetLevel?.trim();
+      if (lv) set.add(lv);
+    }
     return [...set].sort((a, b) => a.localeCompare(b));
-  }, [all]);
+  }, [all, allGe]);
 
   const items = React.useMemo(() => {
+    if (typeFilter === "general_english") return [];
     const byTab = all.filter((e) => inLifecycleTab(lifecycleOf(e), tab));
     const byType = typeFilter === "all" ? byTab : byTab.filter((e) => e.type === typeFilter);
     const byLevel =
@@ -158,10 +213,37 @@ export function ExamBuilderList() {
     );
   }, [all, tab, typeFilter, levelFilter, search]);
 
+  const geItems = React.useMemo(() => {
+    if (typeFilter !== "all" && typeFilter !== "general_english") return [];
+    if (tab === "archived" || tab === "validated") return [];
+    const byTab = allGe.filter((g) => {
+      if (tab === "drafts") return !g.isPublished;
+      if (tab === "published") return g.isPublished;
+      return true;
+    });
+    const byLevel =
+      levelFilter === "all"
+        ? byTab
+        : byTab.filter((g) => (g.targetLevel?.trim() ?? "") === levelFilter);
+    const s = search.trim().toLowerCase();
+    if (!s) return byLevel;
+    return byLevel.filter((g) =>
+      [g.title, g.targetLevel ?? "", "general english"].join(" ").toLowerCase().includes(s),
+    );
+  }, [allGe, tab, typeFilter, levelFilter, search]);
+
   const counts = React.useMemo(() => {
-    const count = (tab: LifecycleTab) => all.filter((e) => inLifecycleTab(lifecycleOf(e), tab)).length;
-    return { all: count("all"), drafts: count("drafts"), validated: count("validated"), published: count("published"), archived: count("archived") };
-  }, [all]);
+    const count = (status: LifecycleTab) => all.filter((e) => inLifecycleTab(lifecycleOf(e), status)).length;
+    const gePublished = allGe.filter((g) => g.isPublished).length;
+    const geDrafts = allGe.length - gePublished;
+    return {
+      all: count("all") + allGe.length,
+      drafts: count("drafts") + geDrafts,
+      validated: count("validated"),
+      published: count("published") + gePublished,
+      archived: count("archived"),
+    };
+  }, [all, allGe]);
 
   function clearFilters() {
     setTab("all");
@@ -305,7 +387,7 @@ export function ExamBuilderList() {
           </TabsList>
         </Tabs>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as "all" | MockExamType)}>
+          <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as BuilderTypeFilter)}>
             <SelectTrigger className="h-10 w-full min-w-0 sm:w-44" aria-label={tx(t, "filterType", "Filter by type")}>
               <SelectValue />
             </SelectTrigger>
@@ -316,6 +398,7 @@ export function ExamBuilderList() {
                   {EXAM_TYPE_LABEL[ty]}
                 </SelectItem>
               ))}
+              <SelectItem value="general_english">General English</SelectItem>
             </SelectContent>
           </Select>
           <Select value={levelFilter} onValueChange={setLevelFilter}>
@@ -402,7 +485,7 @@ export function ExamBuilderList() {
             </div>
           </div>
         </div>
-      ) : all.length === 0 ? (
+      ) : all.length === 0 && allGe.length === 0 ? (
         <EmptyState
           icon={FilePlus2}
           title={tx(t, "createFirst", "Create your first exam.")}
@@ -416,7 +499,7 @@ export function ExamBuilderList() {
             </Link>
           }
         />
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && geItems.length === 0 ? (
         <EmptyState
           icon={Search}
           title={tx(t, "noFilterMatch", "No exams match your filters.")}
@@ -429,6 +512,62 @@ export function ExamBuilderList() {
       ) : (
         <>
         <div className="space-y-3 md:hidden">
+          {geItems.map((ge) => (
+            <article key={`ge-${ge.id}`} className="min-w-0 rounded-card border border-border bg-surface p-3" data-testid={`ge-builder-card-${ge.id}`}>
+              <div className="flex min-w-0 items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-fg" title={ge.title}>
+                    {ge.title}
+                  </p>
+                  <p className="mt-0.5 truncate text-xs text-fg-muted">
+                    General English · {ge.targetLevel || "A1–C1"}
+                  </p>
+                </div>
+                <span className="flex shrink-0 flex-col items-end gap-1">
+                  <Badge variant={ge.isPublished ? "success" : "warning"}>
+                    {ge.isPublished ? tx(t, "tabPublished", "Published") : tx(t, "tabDrafts", "Draft")}
+                  </Badge>
+                  <Badge variant="brand">General English</Badge>
+                </span>
+              </div>
+              <p className="mt-2 text-xs text-fg-muted tabular-nums">
+                3 {tx(t, "sections", "sections")} · {ge.counts.total} {tx(t, "questions", "questions")} · {ge.durationMinutes} min
+              </p>
+              <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                <Button
+                  size="sm"
+                  variant={ge.isPublished ? "outline" : "primary"}
+                  className={ge.isPublished ? "min-h-9 w-full justify-center text-xs" : "min-h-9 w-full justify-center text-xs bg-brand hover:bg-brand-hover text-brand-fg"}
+                  loading={geBusyId === ge.id}
+                  onClick={() => void handleToggleGePublish(ge)}
+                >
+                  <Globe className="size-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">{ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="min-h-9 w-full justify-center"
+                  onClick={() => handleExportGe(ge)}
+                >
+                  <Download className="size-4 shrink-0" aria-hidden />
+                  <span className="truncate">{tx(t, "exportJson", "Export JSON")}</span>
+                </Button>
+                {canDelete && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="min-h-9 w-full justify-center"
+                    loading={geBusyId === ge.id}
+                    onClick={() => setDeleteGeTarget(ge)}
+                  >
+                    <Trash2 className="size-4 shrink-0 text-danger" aria-hidden />
+                    <span className="truncate">{tc("delete")}</span>
+                  </Button>
+                )}
+              </div>
+            </article>
+          ))}
           {items.map((e) => (
             <article key={e.id} className="min-w-0 rounded-card border border-border bg-surface p-3">
               <div className="flex min-w-0 items-start gap-2">
@@ -572,6 +711,73 @@ export function ExamBuilderList() {
               </tr>
             </thead>
             <tbody>
+              {geItems.map((ge) => (
+                <tr
+                  key={`ge-${ge.id}`}
+                  data-testid={`ge-builder-row-${ge.id}`}
+                  className="border-b border-border/60 transition-colors last:border-0 hover:bg-surface-hover"
+                >
+                  <td className="min-w-[260px] max-w-[340px] px-4 py-3">
+                    <span className="block truncate font-medium text-fg" title={ge.title}>
+                      {ge.title}
+                    </span>
+                    <span className="mt-0.5 block truncate text-[11px] font-mono text-fg-subtle">
+                      ID: {ge.id}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    <Badge variant="brand">General English</Badge>
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-fg-muted">
+                    {ge.targetLevel || "A1–C1"}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    <Badge variant={ge.isPublished ? "success" : "warning"}>
+                      {ge.isPublished ? tx(t, "tabPublished", "Published") : tx(t, "tabDrafts", "Draft")}
+                    </Badge>
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-xs text-fg-muted tabular-nums">
+                    G: {ge.counts.grammar} · R: {ge.counts.reading} · W: {ge.counts.writing} ({ge.counts.total}{" "}
+                    {tx(t, "questions", "questions")}) · {ge.durationMinutes} min
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className="ml-auto flex max-w-[22rem] flex-wrap items-center justify-end gap-1.5">
+                      <Button
+                        size="sm"
+                        variant={ge.isPublished ? "outline" : "primary"}
+                        className={ge.isPublished ? "text-xs" : "text-xs bg-brand hover:bg-brand-hover text-brand-fg"}
+                        loading={geBusyId === ge.id}
+                        onClick={() => void handleToggleGePublish(ge)}
+                        title={ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}
+                      >
+                        <Globe className="size-3.5 shrink-0" aria-hidden />
+                        <span>{ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title={`${tx(t, "exportJson", "Export JSON")} — ${ge.title}`}
+                        aria-label={`${tx(t, "exportJson", "Export JSON")} — ${ge.title}`}
+                        onClick={() => handleExportGe(ge)}
+                      >
+                        <Download className="size-4" aria-hidden />
+                      </Button>
+                      {canDelete && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title={`${tc("delete")} — ${ge.title}`}
+                          aria-label={`${tc("delete")} — ${ge.title}`}
+                          loading={geBusyId === ge.id}
+                          onClick={() => setDeleteGeTarget(ge)}
+                        >
+                          <Trash2 className="size-4 text-danger" aria-hidden />
+                        </Button>
+                      )}
+                    </span>
+                  </td>
+                </tr>
+              ))}
               {items.map((e) => (
                 <tr
                   key={e.id}
@@ -783,6 +989,23 @@ export function ExamBuilderList() {
             },
             onError: (er) => toast.error(err(er, tc("unknownError"))),
           });
+        }}
+      />
+
+      <ConfirmDialog
+        open={deleteGeTarget != null && canDelete}
+        title={`${tc("delete")} — “${deleteGeTarget?.title ?? ""}”?`}
+        description={tx(
+          t,
+          "deleteExamConfirm",
+          "Permanently deletes this exam, its content, and its audio and images. This is not archiving and cannot be undone.",
+        )}
+        confirmLabel={tc("delete")}
+        loading={geBusyId === deleteGeTarget?.id}
+        onCancel={() => setDeleteGeTarget(null)}
+        onConfirm={() => {
+          if (!deleteGeTarget || !canDelete) return;
+          void handleDeleteGeExam(deleteGeTarget);
         }}
       />
     </div>

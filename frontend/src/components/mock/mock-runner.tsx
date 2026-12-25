@@ -375,7 +375,10 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   // Timed = exam-strict playback (full_test ham, single_skill ham).
   // Eslatma: `strict` clipboard/contextmenu bloklashni ham yoqadi вЂ” Timed
   // Reading/Writing single_skill da ham ataylab bloklanadi (exam sharti, izchil).
-  const strict = attempt.mode === "timed";
+  const strict =
+    attempt.mode === "timed" ||
+    Boolean(attempt.proctorState?.isStrict) ||
+    Boolean((attempt as { assignmentId?: string | null }).assignmentId);
 
   // Boshlang'ich javoblar + speaking audio holati (attempt'dan)
   const initial = React.useMemo(() => {

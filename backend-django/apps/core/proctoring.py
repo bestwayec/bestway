@@ -135,8 +135,13 @@ def exam_max_strikes(exam_id: str) -> int:
 
 
 def is_attempt_strict(attempt: MockAttempt) -> bool:
-    """Server-authoritative strict proctoring flag derived from attempt mode and exam policy."""
+    """Server-authoritative strict proctoring flag derived from attempt mode, assignment link, and exam policy."""
     if attempt.mode == "timed":
+        return True
+    if (attempt.media_state or {}).get("homeworkAssignmentId"):
+        return True
+    group_id, supervisor_id = resolve_attempt_supervision(attempt)
+    if supervisor_id or group_id:
         return True
     policy = ProctorExamPolicy.objects.filter(exam_id=attempt.exam_id).first()
     if policy and policy.strict_mode:
@@ -494,22 +499,28 @@ def record_proctor_event(
     if strike_delta > 0:
         MockAttempt.objects.filter(pk=attempt.id).update(anti_cheat_count=state.strike_count)
 
-    # In-app notification for teacher on HIGH / CRITICAL
-    if supervisor_id and severity in ("HIGH", "CRITICAL"):
-        student_name = (
-            User.objects.filter(id=attempt.student_id).values_list("name", flat=True).first()
-            or "Student"
-        )
-        Notification.objects.create(
-            id=str(uuid4()),
-            user_id=supervisor_id,
-            type="announcement",
-            text=(
-                f"Proctor Alert ({severity}): {student_name} — {canonical_type} "
-                f"(Strike {state.strike_count}/{state.max_strikes})"
-            ),
-            read=False,
-            created_at=now,
+    # In-app notification for teacher (throttled/deduplicated) on meaningful violations
+    if (
+        supervisor_id
+        and not coalesced_into_id
+        and not canonical_type.startswith("TEACHER_")
+        and (strike_delta > 0 or severity in ("MEDIUM", "HIGH", "CRITICAL"))
+    ):
+        from .anticheat_notifications import notify_teacher_anticheat_violation
+
+        exam_title = attempt.exam.title if getattr(attempt, "exam", None) else "Mock Exam"
+        notify_teacher_anticheat_violation(
+            student_id=attempt.student_id,
+            teacher_id=supervisor_id,
+            group_id=group_id,
+            title=exam_title,
+            violation_type=canonical_type,
+            total_count=max(state.strike_count, int(attempt.anti_cheat_count or 0), 1),
+            source="exam",
+            context_id=attempt.id,
+            force=bool(state.is_proctor_locked),
+            now=now,
+            skip_telegram=severity in ("HIGH", "CRITICAL"),
         )
 
     if severity in ("HIGH", "CRITICAL") and not coalesced_into_id:

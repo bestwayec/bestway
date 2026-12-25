@@ -16,6 +16,7 @@ import { useStudentProgramScope } from "@/hooks/use-exam-programs";
 import { api, ApiError } from "@/lib/api-client";
 import { ExamTrackSelector } from '@/components/profile/exam-track-selector';
 import { ExamTrackRequired } from '@/components/exam-track/exam-track-required';
+import { useSearchParams } from "next/navigation";
 import { SentenceGapChecker } from '@/components/general-english/SentenceGapChecker';
 import { GeneralEnglishExamRunner } from '@/components/general-english/GeneralEnglishExamRunner';
 import type { GeStoredExam } from '@/lib/general-english-checker';
@@ -33,7 +34,12 @@ export function StudentTestsView() {
   const tc = useTranslations("common");
   const format = useFormatter();
   const router = useRouter();
-  const [tab, setTab] = React.useState<"available" | "results" | "practice" | "ge_exam">("available");
+  const searchParams = useSearchParams();
+  const initialTab = searchParams?.get("tab");
+  const initialGeExamId = searchParams?.get("examId") ?? null;
+  const [tab, setTab] = React.useState<"available" | "results" | "practice" | "ge_exam">(
+    initialTab === "ge_exam" || initialTab === "practice" || initialTab === "results" ? initialTab : "available",
+  );
   const [geExams, setGeExams] = React.useState<GeStoredExam[]>([]);
 
   React.useEffect(() => {
@@ -84,7 +90,7 @@ export function StudentTestsView() {
       {tab === "practice" ? (
         <SentenceGapChecker />
       ) : tab === "ge_exam" ? (
-        <GeneralEnglishExamRunner availableExams={geExams} />
+        <GeneralEnglishExamRunner availableExams={geExams} examId={initialGeExamId} />
       ) : tab === "available" ? (
         scope.needsProgramSelection ? (
           <ExamTrackRequired />

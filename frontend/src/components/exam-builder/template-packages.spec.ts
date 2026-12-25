@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { validateGeneralEnglishImportPayload } from "@/lib/general-english-checker";
 import { EXAM_IMPORT_TEMPLATES, createExamImportTemplate, serializeExamImportTemplate } from "./import-templates";
 import { MULTILEVEL_LISTENING, MULTILEVEL_READING, MULTILEVEL_SPEAKING, MULTILEVEL_WRITING } from "./template-packages";
 
@@ -19,8 +20,11 @@ type Pkg = {
   reviewIssues: unknown[];
 };
 
+const SCHEMA_1_TEMPLATES = EXAM_IMPORT_TEMPLATES.filter((t) => t.family !== "general_english");
+const GE_TEMPLATES = EXAM_IMPORT_TEMPLATES.filter((t) => t.family === "general_english");
+
 describe("exam import template fixtures", () => {
-  it.each(EXAM_IMPORT_TEMPLATES.map((t) => [t.id]))("%s matches its committed backend fixture", (id) => {
+  it.each(SCHEMA_1_TEMPLATES.map((t) => [t.id]))("%s matches its committed backend fixture", (id) => {
     const path = join(FIXTURES, `${id}.json`);
     const text = serializeExamImportTemplate(id, FIXED_NOW);
     if (process.env.UPDATE_TEMPLATE_FIXTURES === "1") {
@@ -31,8 +35,15 @@ describe("exam import template fixtures", () => {
     expect(readFileSync(path, "utf8").replace(/\r\n/g, "\n")).toBe(text);
   });
 
+  it.each(GE_TEMPLATES.map((t) => [t.id]))("%s produces a valid general-english-1.0 package", (id) => {
+    const pkg = createExamImportTemplate(id, FIXED_NOW);
+    expect(pkg.schemaVersion).toBe("general-english-1.0");
+    const check = validateGeneralEnglishImportPayload(pkg);
+    expect(check.valid).toBe(true);
+  });
+
   it("declares the exam type each package really uses", () => {
-    for (const option of EXAM_IMPORT_TEMPLATES) {
+    for (const option of SCHEMA_1_TEMPLATES) {
       const pkg = createExamImportTemplate(option.id, FIXED_NOW) as Pkg;
       expect(pkg.exam.type).toBe(option.examType);
       expect(pkg.reviewIssues.length).toBeGreaterThan(0); // never publication-ready
