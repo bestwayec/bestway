@@ -1729,4 +1729,84 @@ class ChatMessage(models.Model):
         return f"ChatMessage({self.kind} by {self.sender_id} in {self.thread_id})"
 
 
+class EntryExamAttempt(models.Model):
+    """Submitted 4-part IELTS Entry Exam attempt with deterministic Part C/D scores,
+    async semantic DeepSeek Part A/B grading, teacher overrides, and export-ready aggregates."""
+
+    STATUS_CHOICES = [
+        ("in_progress", "In Progress"),
+        ("grading", "Grading"),
+        ("completed", "Completed"),
+    ]
+    GRADING_STATUS_CHOICES = [
+        ("PENDING", "Pending"),
+        ("PROCESSING", "Processing"),
+        ("COMPLETED", "Completed"),
+        ("FAILED", "Failed"),
+    ]
+
+    id = models.CharField(primary_key=True, max_length=255, default=uuid4_str)
+    exam_id = models.CharField(max_length=255, db_index=True)
+    student = models.ForeignKey(
+        User,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        related_name="entry_exam_attempts",
+    )
+    group = models.ForeignKey(
+        Group,
+        null=True,
+        blank=True,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        related_name="entry_exam_attempts",
+    )
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default="grading", db_index=True)
+    grading_status = models.CharField(
+        max_length=24,
+        choices=GRADING_STATUS_CHOICES,
+        default="PENDING",
+        db_index=True,
+    )
+    passing_score_percent = models.FloatField(default=70.0)
+    part_a_score = models.FloatField(default=0.0)
+    part_a_max = models.FloatField(default=30.0)
+    part_b_score = models.FloatField(default=0.0)
+    part_b_max = models.FloatField(default=30.0)
+    part_c_score = models.FloatField(default=0.0)
+    part_c_max = models.FloatField(default=40.0)
+    part_d_score = models.FloatField(default=0.0)
+    part_d_max = models.FloatField(default=5.0)
+    total_score = models.FloatField(default=0.0)
+    max_score = models.FloatField(default=105.0)
+    percent = models.FloatField(default=0.0)
+    passed = models.BooleanField(default=False)
+    violations_count = models.IntegerField(default=0)
+    violations_json = models.JSONField(default=list, blank=True)
+    answers_json = models.JSONField(default=dict, blank=True)
+    evaluation_json = models.JSONField(default=dict, blank=True)
+    ai_model = models.CharField(max_length=200, blank=True, default="")
+    lease_token = models.CharField(max_length=64, blank=True, default="")
+    lease_expires_at = models.DateTimeField(null=True, blank=True)
+    grading_attempts = models.IntegerField(default=0)
+    last_error = models.TextField(blank=True, default="")
+    started_at = models.DateTimeField(auto_now_add=True)
+    submitted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    graded_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "EntryExamAttempt"
+        ordering = ["-submitted_at", "-started_at", "id"]
+        indexes = [
+            models.Index(fields=["exam_id", "submitted_at"], name="entry_exam_sub_idx"),
+            models.Index(fields=["exam_id", "student", "submitted_at"], name="entry_exam_stu_idx"),
+            models.Index(fields=["grading_status", "lease_expires_at"], name="entry_exam_grade_idx"),
+        ]
+
+    def __str__(self):
+        return f"EntryExamAttempt({self.exam_id}:{self.student_id} {self.total_score}/{self.max_score})"
+
+
+
 

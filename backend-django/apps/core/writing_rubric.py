@@ -324,9 +324,33 @@ def _clean_strings(value: Any, limit: int = 3) -> list[str]:
     return result
 
 
+ALLOWED_CORRECTION_CATEGORIES = ("grammar", "lexical", "coherence", "task")
+
+
+def _normalize_correction_category(raw: Any) -> str:
+    val = str(raw or "").strip().lower()
+    if val in ALLOWED_CORRECTION_CATEGORIES:
+        return val
+    if "lex" in val or "vocab" in val or "word" in val or "colloc" in val:
+        return "lexical"
+    if "coher" in val or "cohes" in val or "link" in val or "org" in val:
+        return "coherence"
+    if "task" in val or "content" in val or "topic" in val or "idea" in val:
+        return "task"
+    return "grammar"
+
+
 def _parse_corrections(raw: Mapping[str, Any]) -> list[dict[str, str]]:
     items = None
-    for key in ("corrections", "grammarCorrections", "grammar_corrections", "mistakes_and_fixes", "specific_corrections"):
+    for key in (
+        "sentenceCorrections",
+        "sentence_corrections",
+        "corrections",
+        "grammarCorrections",
+        "grammar_corrections",
+        "mistakes_and_fixes",
+        "specific_corrections",
+    ):
         candidate = raw.get(key)
         if isinstance(candidate, list):
             items = candidate
@@ -343,7 +367,54 @@ def _parse_corrections(raw: Mapping[str, Any]) -> list[dict[str, str]]:
             item.get("reason") or item.get("explanation") or item.get("why") or item.get("comment") or ""
         ).strip()
         if original and corrected:
-            cleaned.append({"original": original, "corrected": corrected, "reason": reason})
+            entry: dict[str, str] = {"original": original, "corrected": corrected, "reason": reason}
+            if item.get("category"):
+                entry["category"] = _normalize_correction_category(item.get("category"))
+            cleaned.append(entry)
+    return cleaned
+
+
+def _parse_sentence_corrections(raw: Mapping[str, Any]) -> list[dict[str, str]]:
+    base = _parse_corrections(raw)
+    return [
+        {
+            "original": item["original"],
+            "corrected": item["corrected"],
+            "reason": item["reason"],
+            "category": _normalize_correction_category(item.get("category")),
+        }
+        for item in base
+    ]
+
+
+def _parse_upgraded_vocabulary(raw: Mapping[str, Any]) -> list[dict[str, str]]:
+    items = None
+    for key in ("upgradedVocabulary", "upgraded_vocabulary", "vocabularyUpgrades", "vocabulary_upgrades"):
+        candidate = raw.get(key)
+        if isinstance(candidate, list):
+            items = candidate
+            break
+    if not isinstance(items, list):
+        return []
+    cleaned: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        original = str(item.get("original") or item.get("basic") or item.get("word") or "").strip()
+        upgraded = str(
+            item.get("upgraded") or item.get("alternative") or item.get("upgrade") or item.get("suggestion") or ""
+        ).strip()
+        reason = str(item.get("reason") or item.get("explanation") or item.get("context") or "").strip()
+        if original and upgraded:
+            cleaned.append(
+                {
+                    "original": original,
+                    "upgraded": upgraded,
+                    "alternative": upgraded,
+                    "reason": reason,
+                    "explanation": reason,
+                }
+            )
     return cleaned
 
 
@@ -356,9 +427,15 @@ def structured_feedback(
     """Normalise provider/teacher writing feedback into the public structured JSON."""
     source = raw if isinstance(raw, Mapping) else {}
     keys = tuple(criteria_keys)
-    nested = source.get("criteria") if isinstance(source.get("criteria"), Mapping) else None
+    nested = (
+        source.get("criteria")
+        if isinstance(source.get("criteria"), Mapping)
+        else source.get("criteriaFeedback")
+        if isinstance(source.get("criteriaFeedback"), Mapping)
+        else None
+    )
     justification_maps = []
-    for key in ("criteria_justifications", "criteriaJustifications", "justifications", "evidence"):
+    for key in ("criteria_justifications", "criteriaJustifications", "criteriaFeedback", "justifications", "evidence"):
         if isinstance(source.get(key), Mapping):
             justification_maps.append(source[key])
 
@@ -394,9 +471,15 @@ def structured_feedback(
         if not justification:
             for mapping in justification_maps:
                 for actual, value in mapping.items():
-                    if _canonical_for(actual, keys) == key and isinstance(value, str):
-                        justification = value.strip()
-                        break
+                    if _canonical_for(actual, keys) == key:
+                        if isinstance(value, str):
+                            justification = value.strip()
+                            break
+                        if isinstance(value, Mapping):
+                            cand = str(value.get("justification") or value.get("feedback") or value.get("comment") or "").strip()
+                            if cand:
+                                justification = cand
+                                break
                 if justification:
                     break
         if not justification:
@@ -417,7 +500,7 @@ def structured_feedback(
         if source.get(key) is not None:
             improvements_value = source.get(key)
             break
-    improvements = _clean_strings(improvements_value, limit=3)
+    improvements = _clean_strings(improvements_value, limit=4)
     summary_value = ""
     for key in ("summary", "feedback", "overall_comment", "overallComment"):
         candidate = source.get(key)
@@ -426,8 +509,11 @@ def structured_feedback(
             break
     return {
         "criteria": criteria_out,
+        "criteriaFeedback": criteria_out,
         "strengths": strengths,
         "improvements": improvements,
         "corrections": _parse_corrections(source),
+        "sentenceCorrections": _parse_sentence_corrections(source),
+        "upgradedVocabulary": _parse_upgraded_vocabulary(source),
         "summary": summary_value,
     }

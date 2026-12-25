@@ -49,6 +49,7 @@ import {
   useValidateExamImport,
 } from "@/hooks/use-mock";
 import { api, ApiError } from "@/lib/api-client";
+import { isEntryExamSpec } from "@/lib/entry-exam";
 import { validateGeneralEnglishImportPayload } from "@/lib/general-english-checker";
 import { cn } from "@/lib/utils";
 import type { MockImportCommit, MockImportIssue, MockImportReport } from "@/lib/types";
@@ -139,6 +140,8 @@ export function JsonImportDialog({
   const [geValidating, setGeValidating] = React.useState(false);
   const [geImporting, setGeImporting] = React.useState(false);
   const [gePublishNow, setGePublishNow] = React.useState(true);
+  const [entryPassingScore, setEntryPassingScore] = React.useState(70);
+  const [entryStrictProctoring, setEntryStrictProctoring] = React.useState(true);
   const [geImportedMeta, setGeImportedMeta] = React.useState<{ id: string; title: string; isPublished: boolean } | null>(null);
   const [family, setFamily] = React.useState<ExamImportTemplateFamily>(initialFamily);
   const [templateSkill, setTemplateSkill] = React.useState<ExamImportTemplateSkill>("full");
@@ -163,6 +166,7 @@ export function JsonImportDialog({
   const commit = useCommitExamImport();
   const exams = useMockExams();
   const isGePkg = React.useMemo(() => (parsedPkg ? isGeneralEnglishPackage(parsedPkg) : false), [parsedPkg]);
+  const isEntryPkg = React.useMemo(() => (parsedPkg ? isEntryExamSpec(parsedPkg) : false), [parsedPkg]);
 
   const summary: PackageSummary | null = React.useMemo(
     () => (parsedPkg ? summarizePackage(parsedPkg) : null),
@@ -243,6 +247,11 @@ export function JsonImportDialog({
 
   async function validateGeneralEnglish(pkg: unknown) {
     setGeValidating(true);
+    if (isEntryExamSpec(pkg)) {
+      const rawPass = Number(pkg.passingScorePercent ?? 70);
+      setEntryPassingScore(Number.isFinite(rawPass) && rawPass >= 1 && rawPass <= 100 ? rawPass : 70);
+      setEntryStrictProctoring(pkg.strictProctoring !== false);
+    }
     try {
       const serverReport = await api.post<MockImportReport>("/general-english/validate", { package: pkg });
       const rawPublish = typeof pkg === "object" && pkg !== null && "publish" in pkg ? (pkg as { publish?: unknown }).publish : true;
@@ -259,6 +268,7 @@ export function JsonImportDialog({
       const local = validateGeneralEnglishImportPayload(pkg);
       const rawPublish = typeof pkg === "object" && pkg !== null && "publish" in pkg ? (pkg as { publish?: unknown }).publish : true;
       setGePublishNow(rawPublish !== false);
+      const isEntry = isEntryExamSpec(pkg);
       setReport({
         checksum: local.valid ? "ge-local" : "",
         issues: local.valid
@@ -270,7 +280,7 @@ export function JsonImportDialog({
               blocks: ["import"] as const,
             })),
         counts: local.valid
-          ? { sections: 3, skills: 3, groups: 3, questions: local.counts.total, media: 0 }
+          ? { sections: isEntry ? 4 : 3, skills: isEntry ? 4 : 3, groups: isEntry ? 4 : 3, questions: local.counts.total, media: 0 }
           : { sections: 0, skills: 0, groups: 0, questions: 0, media: 0 },
         canImport: local.valid,
         canPublish: local.valid,
@@ -688,6 +698,32 @@ export function JsonImportDialog({
                     {selectedTemplate.description}
                   </p>
                 )}
+                {family === "general_english" && (
+                  <button
+                    type="button"
+                    data-testid="select-entry-exam-template"
+                    onClick={() => {
+                      setTemplateSkill("full");
+                      setTemplateId("general-english-entry-exam");
+                      updateText(serializeExamImportTemplate("general-english-entry-exam"));
+                      setReport(null);
+                      setParsedPkg(null);
+                      setPhase("edit");
+                      toast.success(tx(t, "entryTemplateLoaded", "IELTS Entry Exam (Fundamental → IELTS) template loaded."));
+                    }}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-xs font-semibold transition-colors",
+                      templateId === "general-english-entry-exam"
+                        ? "border-brand bg-brand/10 text-fg"
+                        : "border-border bg-surface text-fg hover:border-brand/60",
+                    )}
+                  >
+                    <span className="truncate">
+                      {tx(t, "entryExamTemplateBtn", "IELTS Entry Exam (Fundamental → IELTS)")}
+                    </span>
+                    <Badge variant="brand" size="sm">105m</Badge>
+                  </button>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" onClick={loadTemplate} className="min-h-9">
                     <FileJson className="size-4" aria-hidden />
@@ -816,10 +852,49 @@ export function JsonImportDialog({
               )}
 
               {report?.canImport && summary && isGePkg && (
-                <section className="space-y-2 rounded-control border border-border bg-bg-subtle p-3" aria-labelledby="ge-import-publish-title">
+                <section className="space-y-3 rounded-control border border-border bg-bg-subtle p-3" aria-labelledby="ge-import-publish-title">
                   <p id="ge-import-publish-title" className="text-sm font-semibold text-fg">
-                    {tx(t, "geImportOptionsTitle", "General English publishing")}
+                    {isEntryPkg
+                      ? tx(t, "entryExamImportOptionsTitle", "IELTS Entry Exam settings")
+                      : tx(t, "geImportOptionsTitle", "General English publishing")}
                   </p>
+                  {isEntryPkg && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="grid gap-1 text-xs font-medium text-fg-muted">
+                        <span>{tx(t, "entryPassingScoreLabel", "Passing score (%)")}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          step={1}
+                          value={entryPassingScore}
+                          onChange={(e) => {
+                            const next = Number(e.target.value);
+                            if (Number.isFinite(next)) setEntryPassingScore(Math.max(1, Math.min(100, next)));
+                          }}
+                          data-testid="entry-passing-score-input"
+                          className="min-h-9 rounded-field border border-border bg-surface px-2.5 text-sm font-semibold tabular-nums text-fg"
+                        />
+                      </label>
+                      <label className="flex items-start gap-2 self-end pb-1 text-xs text-fg-muted">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]"
+                          checked={entryStrictProctoring}
+                          onChange={(e) => setEntryStrictProctoring(e.target.checked)}
+                          data-testid="entry-strict-proctoring-toggle"
+                        />
+                        <span>
+                          <span className="font-semibold text-fg">
+                            {tx(t, "entryStrictProctoringLabel", "Strict ExamLocker anti-cheat")}
+                          </span>
+                          <span className="block text-fg-muted">
+                            {tx(t, "entryStrictProctoringHint", "Enforce fullscreen lock and violation tracking by default.")}
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+                  )}
                   <label className="flex items-start gap-2 text-xs text-fg-muted">
                     <input
                       type="checkbox"

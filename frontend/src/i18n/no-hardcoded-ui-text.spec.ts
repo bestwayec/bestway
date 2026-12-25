@@ -106,7 +106,10 @@ const FILES = [
   "src/components/mock/desmos-calculator-drawer.tsx",
   "src/components/general-english/SentenceGapChecker.tsx",
   "src/components/general-english/GeneralEnglishExamRunner.tsx",
+  "src/components/general-english/EntryExamRunner.tsx",
   "src/components/general-english/GeneralEnglishImportModal.tsx",
+  "src/components/teacher/EntryExamResultsView.tsx",
+  "src/components/mock/writing-feedback-report.tsx",
 ];
 
 /** Microphone and recording screens: every message the student reads comes from the catalogue (no literal in either language). */

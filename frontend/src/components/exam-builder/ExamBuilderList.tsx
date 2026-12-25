@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Archive, ArchiveRestore, Copy, Download, Eye, FilePlus2, FileUp, Globe, Pencil, Plus, Search, Trash2, X, Zap } from "lucide-react";
+import { Archive, ArchiveRestore, BarChart3, Copy, Download, Eye, FilePlus2, FileUp, Globe, Pencil, Plus, Search, Trash2, X, Zap } from "lucide-react";
 import { LIFECYCLE_BADGE, inLifecycleTab, lifecycleActions, lifecycleOf, type LifecycleTab } from "./lifecycle";
 import { downloadJsonText, exportFileName } from "./import-json";
 import { useTranslations } from "next-intl";
@@ -154,6 +154,20 @@ export function ExamBuilderList() {
   function handleExportGe(ge: GeStoredExam) {
     downloadJsonText(exportFileName(ge.title), `${JSON.stringify(ge.examSpec, null, 2)}\n`);
     toast.success(tx(t, "exportDone", "Exported as JSON."));
+  }
+
+  async function handleUpdateEntryPassingScore(ge: GeStoredExam, nextPercent: number) {
+    if (!Number.isFinite(nextPercent) || nextPercent < 1 || nextPercent > 100) return;
+    setGeBusyId(ge.id);
+    try {
+      await api.patch(`/general-english/exams/${encodeURIComponent(ge.id)}`, { passingScorePercent: nextPercent });
+      toast.success(tx(t, "entryPassingScoreSaved", "Passing score updated."));
+      void queryClient.invalidateQueries({ queryKey: ["general-english", "exams"] });
+    } catch (e) {
+      toast.error(err(e, tc("unknownError")));
+    } finally {
+      setGeBusyId(null);
+    }
   }
 
   function handleTogglePublish(e: MockExamListItem) {
@@ -711,73 +725,114 @@ export function ExamBuilderList() {
               </tr>
             </thead>
             <tbody>
-              {geItems.map((ge) => (
-                <tr
-                  key={`ge-${ge.id}`}
-                  data-testid={`ge-builder-row-${ge.id}`}
-                  className="border-b border-border/60 transition-colors last:border-0 hover:bg-surface-hover"
-                >
-                  <td className="min-w-[260px] max-w-[340px] px-4 py-3">
-                    <span className="block truncate font-medium text-fg" title={ge.title}>
-                      {ge.title}
-                    </span>
-                    <span className="mt-0.5 block truncate text-[11px] font-mono text-fg-subtle">
-                      ID: {ge.id}
-                    </span>
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3">
-                    <Badge variant="brand">General English</Badge>
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-fg-muted">
-                    {ge.targetLevel || "A1–C1"}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3">
-                    <Badge variant={ge.isPublished ? "success" : "warning"}>
-                      {ge.isPublished ? tx(t, "tabPublished", "Published") : tx(t, "tabDrafts", "Draft")}
-                    </Badge>
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-xs text-fg-muted tabular-nums">
-                    G: {ge.counts.grammar} · R: {ge.counts.reading} · W: {ge.counts.writing} ({ge.counts.total}{" "}
-                    {tx(t, "questions", "questions")}) · {ge.durationMinutes} min
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="ml-auto flex max-w-[22rem] flex-wrap items-center justify-end gap-1.5">
-                      <Button
-                        size="sm"
-                        variant={ge.isPublished ? "outline" : "primary"}
-                        className={ge.isPublished ? "text-xs" : "text-xs bg-brand hover:bg-brand-hover text-brand-fg"}
-                        loading={geBusyId === ge.id}
-                        onClick={() => void handleToggleGePublish(ge)}
-                        title={ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}
-                      >
-                        <Globe className="size-3.5 shrink-0" aria-hidden />
-                        <span>{ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        title={`${tx(t, "exportJson", "Export JSON")} — ${ge.title}`}
-                        aria-label={`${tx(t, "exportJson", "Export JSON")} — ${ge.title}`}
-                        onClick={() => handleExportGe(ge)}
-                      >
-                        <Download className="size-4" aria-hidden />
-                      </Button>
-                      {canDelete && (
+              {geItems.map((ge) => {
+                const isEntry = ge.examSubtype === "ielts_entry_exam";
+                return (
+                  <tr
+                    key={`ge-${ge.id}`}
+                    data-testid={`ge-builder-row-${ge.id}`}
+                    className="border-b border-border/60 transition-colors last:border-0 hover:bg-surface-hover"
+                  >
+                    <td className="min-w-[260px] max-w-[340px] px-4 py-3">
+                      <span className="block truncate font-medium text-fg" title={ge.title}>
+                        {ge.title}
+                      </span>
+                      <span className="mt-0.5 block truncate text-[11px] font-mono text-fg-subtle">
+                        ID: {ge.id}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <Badge variant="brand">
+                        {isEntry ? tx(t, "entryExamBadge", "IELTS Entry Exam") : "General English"}
+                      </Badge>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-fg-muted">
+                      {ge.targetLevel || "A1–C1"}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <Badge variant={ge.isPublished ? "success" : "warning"}>
+                        {ge.isPublished ? tx(t, "tabPublished", "Published") : tx(t, "tabDrafts", "Draft")}
+                      </Badge>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-xs text-fg-muted tabular-nums">
+                      {isEntry ? (
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                          <span>
+                            A: {ge.counts.partA ?? 15} · B: {ge.counts.partB ?? 15} · C: {ge.counts.partC ?? 38} · D: {ge.counts.partD ?? 5} (/{ge.counts.maxScore ?? 105}) · {ge.durationMinutes} min
+                          </span>
+                          <label className="inline-flex items-center gap-1 rounded-field border border-border bg-bg-subtle px-1.5 py-0.5 text-[11px]">
+                            <span>{tx(t, "entryPassShort", "Pass")}:</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100}
+                              defaultValue={ge.passingScorePercent ?? 70}
+                              aria-label={tx(t, "entryPassingScoreLabel", "Passing score (%)")}
+                              onBlur={(e) => {
+                                const v = Number(e.target.value);
+                                if (Number.isFinite(v) && v !== (ge.passingScorePercent ?? 70)) {
+                                  void handleUpdateEntryPassingScore(ge, v);
+                                }
+                              }}
+                              className="w-11 bg-transparent text-right font-semibold tabular-nums text-fg outline-none"
+                            />
+                            <span>%</span>
+                          </label>
+                        </span>
+                      ) : (
+                        <>
+                          G: {ge.counts.grammar} · R: {ge.counts.reading} · W: {ge.counts.writing} ({ge.counts.total}{" "}
+                          {tx(t, "questions", "questions")}) · {ge.durationMinutes} min
+                        </>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="ml-auto flex max-w-[24rem] flex-wrap items-center justify-end gap-1.5">
+                        {isEntry && (
+                          <Link href={`/exam-builder/${ge.id}/entry-results`}>
+                            <Button size="sm" variant="outline" className="text-xs" data-testid={`entry-results-link-${ge.id}`}>
+                              <BarChart3 className="size-3.5 shrink-0" aria-hidden />
+                              <span>{tx(t, "entryResultsBtn", "Results")}</span>
+                            </Button>
+                          </Link>
+                        )}
+                        <Button
+                          size="sm"
+                          variant={ge.isPublished ? "outline" : "primary"}
+                          className={ge.isPublished ? "text-xs" : "text-xs bg-brand hover:bg-brand-hover text-brand-fg"}
+                          loading={geBusyId === ge.id}
+                          onClick={() => void handleToggleGePublish(ge)}
+                          title={ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}
+                        >
+                          <Globe className="size-3.5 shrink-0" aria-hidden />
+                          <span>{ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
+                        </Button>
                         <Button
                           size="sm"
                           variant="ghost"
-                          title={`${tc("delete")} — ${ge.title}`}
-                          aria-label={`${tc("delete")} — ${ge.title}`}
-                          loading={geBusyId === ge.id}
-                          onClick={() => setDeleteGeTarget(ge)}
+                          title={`${tx(t, "exportJson", "Export JSON")} — ${ge.title}`}
+                          aria-label={`${tx(t, "exportJson", "Export JSON")} — ${ge.title}`}
+                          onClick={() => handleExportGe(ge)}
                         >
-                          <Trash2 className="size-4 text-danger" aria-hidden />
+                          <Download className="size-4" aria-hidden />
                         </Button>
-                      )}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+                        {canDelete && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            title={`${tc("delete")} — ${ge.title}`}
+                            aria-label={`${tc("delete")} — ${ge.title}`}
+                            loading={geBusyId === ge.id}
+                            onClick={() => setDeleteGeTarget(ge)}
+                          >
+                            <Trash2 className="size-4 text-danger" aria-hidden />
+                          </Button>
+                        )}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
               {items.map((e) => (
                 <tr
                   key={e.id}

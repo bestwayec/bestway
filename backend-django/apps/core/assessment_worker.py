@@ -341,14 +341,23 @@ def close_expired_exams(force=False):
         logger.exception('Expired exam sweep failed')
         return -1
 
+def process_entry_exams():
+    """Grade queued 4-part IELTS Entry Exam translations via DeepSeek/OpenRouter in the worker."""
+    try:
+        from .entry_exam_grading import process_pending_entry_exam_attempts
+        process_pending_entry_exam_attempts()
+    except Exception:
+        logger.exception('Entry exam translation grading tick failed')
+
 def run(stop,once=False):
     try:
-        if once:close_expired_exams(force=True);recover_handoffs();tick();return
+        if once:close_expired_exams(force=True);recover_handoffs();process_entry_exams();tick();return
         poll_interval=float(os.environ.get('ASSESSMENT_WORKER_POLL_INTERVAL','2'))
         while not stop.wait(poll_interval):
             close_old_connections()
             close_expired_exams()
             recover_handoffs()
+            process_entry_exams()
             tick()
             close_old_connections()
     finally:close_old_connections()

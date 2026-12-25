@@ -260,6 +260,16 @@ def writing_report(result, input=None):
     global_strengths = [str(s).strip() for s in result.get('overallStrengths') or [] if str(s).strip()]
     global_improvements = [str(s).strip() for s in (result.get('priorityImprovements') or []) + (result.get('recommendedPractice') or []) if str(s).strip()]
     all_corrections = _part_corrections(result)
+    all_sentence_corrections = [
+        {
+            "original": c["original"],
+            "corrected": c["corrected"],
+            "reason": c["reason"],
+            "category": writing_rubric._normalize_correction_category(c.get("category")),
+        }
+        for c in all_corrections
+    ]
+    all_upgraded_vocab = writing_rubric._parse_upgraded_vocabulary(result)
     tasks = []
     for part in parts:
         part_id = str(part.get('id') or '')
@@ -291,24 +301,35 @@ def writing_report(result, input=None):
         part_strengths = [str(s).strip() for s in feedback.get('strengths') or [] if str(s).strip()]
         part_improvements = [str(s).strip() for s in feedback.get('issues') or [] if str(s).strip()]
         strengths = (part_strengths + [s for s in global_strengths if s not in part_strengths])[:3]
-        improvements = (part_improvements + [s for s in global_improvements if s not in part_improvements])[:3]
+        improvements = (part_improvements + [s for s in global_improvements if s not in part_improvements])[:4]
         part_corrections = feedback.get('corrections') if isinstance(feedback.get('corrections'), list) else None
         if part_corrections is not None:
             corrections = []
             for item in part_corrections:
                 if isinstance(item, dict) and str(item.get('original') or '').strip() and str(item.get('corrected') or '').strip():
                     corrections.append(dict(original=str(item['original']).strip(), corrected=str(item['corrected']).strip(), reason=str(item.get('reason') or item.get('explanation') or '').strip()))
+            task_sentence_corrections = [
+                {
+                    "original": c["original"],
+                    "corrected": c["corrected"],
+                    "reason": c["reason"],
+                    "category": writing_rubric._normalize_correction_category(c.get("category")),
+                }
+                for c in corrections
+            ]
         else:
             corrections = all_corrections
+            task_sentence_corrections = all_sentence_corrections
         summary = str(part.get('summary') or result.get('summary') or feedback.get('taskCoverage') or '').strip()
         if len(parts) > 1 and result.get('summary'):
             summary = str(part.get('summary') or '').strip()
         tasks.append(dict(
             partId=part_id, part=part_label(part_id), title=part_label(part_id), taskType=part_id,
             taskScore=task_score, band=task_score, max=maximum, maxScore=maximum,
-            criteria=structured_criteria, criteria_rows=rows,
+            criteria=structured_criteria, criteriaFeedback=structured_criteria, criteria_rows=rows,
             strengths=strengths, improvements=improvements,
-            corrections=corrections, summary=summary,
+            corrections=corrections, sentenceCorrections=task_sentence_corrections,
+            upgradedVocabulary=all_upgraded_vocab, summary=summary,
         ))
     if multilevel:
         overall = writing_rubric.multilevel_writing_overall(tasks, partial=input.get('practiceMode') == 'PARTIAL')
@@ -347,8 +368,10 @@ def writing_report(result, input=None):
         level=level, cefrLevel=cefr_level, cefr_level=cefr_level,
         tasks=tasks,
         strengths=global_strengths[:3],
-        improvements=global_improvements[:3],
+        improvements=global_improvements[:4],
         corrections=all_corrections,
+        sentenceCorrections=all_sentence_corrections,
+        upgradedVocabulary=all_upgraded_vocab,
         summary=summary,
     )
 

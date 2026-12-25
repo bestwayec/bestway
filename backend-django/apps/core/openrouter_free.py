@@ -573,11 +573,16 @@ def normalize_ielts_result(raw: dict, *, skill: str, word_count: int = 0, model:
                 value = {"score": score, "justification": ""}
         if value is not None:
             structured_criteria[legacy_key] = value
+    sentence_corrections = parsed.get("sentenceCorrections") or []
+    upgraded_vocab = parsed.get("upgradedVocabulary") or vocabulary
     structured = {
         "criteria": structured_criteria,
+        "criteriaFeedback": structured_criteria,
         "strengths": parsed["strengths"] or strengths,
         "improvements": parsed["improvements"] or tips,
         "corrections": parsed["corrections"],
+        "sentenceCorrections": sentence_corrections,
+        "upgradedVocabulary": upgraded_vocab,
         "summary": parsed["summary"] or feedback,
     }
     result = {
@@ -589,15 +594,18 @@ def normalize_ielts_result(raw: dict, *, skill: str, word_count: int = 0, model:
         "overallBand": overall,
         "criteria": criteria,
         "criteriaScores": criteria,
+        "criteriaFeedback": structured_criteria,
         "strengths": strengths or ["Clear response with relevant ideas."],
         "weaknesses": weaknesses,
         "corrections": corrections,
+        "sentenceCorrections": sentence_corrections,
         "mistakes_and_fixes": corrections,
         "improvement_tips": tips,
         "improvementTips": tips,
         "improvements": tips,
-        "vocabulary_upgrades": vocabulary,
-        "vocabularyUpgrades": vocabulary,
+        "vocabulary_upgrades": upgraded_vocab,
+        "vocabularyUpgrades": upgraded_vocab,
+        "upgradedVocabulary": upgraded_vocab,
         "feedback": feedback,
         "summary": feedback,
         "structured": structured,
@@ -649,6 +657,43 @@ def _writing_task_aliases(program: str, task_type: str) -> tuple[tuple[str, ...]
     return IELTS_CRITERIA_KEYS, mapping
 
 
+def _apply_ielts_honesty_guardrails(
+    parsed_criteria: dict[str, dict],
+    *,
+    task_type: str,
+    word_count: int,
+    topic_relevance: str,
+    improvements: list[str],
+) -> tuple[bool, int]:
+    """Enforce IELTS minimum word-count & off-topic caps on Task Achievement/Response (IELTS only)."""
+    is_task1 = "1" in str(task_type or "").lower() and "2" not in str(task_type or "").lower()
+    min_words = 150 if is_task1 else 250
+    capped = False
+    ta = parsed_criteria.get("ta")
+    if ta is None:
+        return False, min_words
+
+    rel = str(topic_relevance or "on_topic").strip().lower()
+    if rel in {"off_topic", "memorized_or_irrelevant"} and float(ta["score"]) > 3.0:
+        ta["score"] = 3.0
+        note = "Capped for off-topic or memorized content."
+        ta["justification"] = f"{ta['justification']} {note}".strip()
+        capped = True
+
+    if word_count > 0 and word_count < min_words:
+        ratio = word_count / float(min_words)
+        cap = 4.5 if ratio < 0.4 else (5.5 if ratio < 0.7 else (6.5 if ratio < 0.9 else 9.0))
+        if float(ta["score"]) > cap:
+            ta["score"] = cap
+            note = f"Under-length penalty applied ({word_count}/{min_words} minimum words)."
+            ta["justification"] = f"{ta['justification']} {note}".strip()
+            tip = f"Write at least {min_words} words for IELTS Writing {'Task 1' if is_task1 else 'Task 2'} (submitted: {word_count} words)."
+            if tip not in improvements:
+                improvements.insert(0, tip)
+            capped = True
+    return capped, min_words
+
+
 def normalize_writing_task(
     raw: dict,
     *,
@@ -670,6 +715,22 @@ def normalize_writing_task(
     missing = [key for key in canonical_keys if key not in parsed["criteria"]]
     if missing:
         raise ValueError(f"missing criteria: {', '.join(missing)}")
+
+    strengths = list(parsed["strengths"] or ["Addresses the task with relevant ideas."])[:3]
+    improvements = list(parsed["improvements"] or ["Add specific examples to support each main point."])
+    topic_relevance = str(raw.get("topic_relevance") or raw.get("topicRelevance") or "on_topic").strip()
+    word_penalty_applied = False
+    min_words = None
+    if not multilevel:
+        word_penalty_applied, min_words = _apply_ielts_honesty_guardrails(
+            parsed["criteria"],
+            task_type=task_type,
+            word_count=word_count,
+            topic_relevance=topic_relevance,
+            improvements=improvements,
+        )
+    improvements = improvements[:4]
+
     flat = {key: parsed["criteria"][key]["score"] for key in canonical_keys}
     if multilevel:
         task_score = writing_rubric.multilevel_task_score(flat, scale_max)
@@ -684,8 +745,6 @@ def normalize_writing_task(
         }
         for display, canonical in display_map.items()
     }
-    strengths = parsed["strengths"] or ["Addresses the task with relevant ideas."]
-    improvements = parsed["improvements"] or ["Add specific examples to support each main point."]
     summary = parsed["summary"] or f"Task score {task_score:.1f}."
     return {
         "program": "MULTILEVEL" if multilevel else "IELTS",
@@ -693,6 +752,7 @@ def normalize_writing_task(
         "provider": "openrouter",
         "model": model,
         "criteria": criteria_display,
+        "criteriaFeedback": criteria_display,
         "criteria_scores": {display: item["score"] for display, item in criteria_display.items()},
         "task_score": task_score,
         "taskScore": task_score,
@@ -700,9 +760,15 @@ def normalize_writing_task(
         "improvements": improvements,
         "improvement_tips": improvements,
         "corrections": parsed["corrections"],
+        "sentenceCorrections": parsed["sentenceCorrections"],
+        "upgradedVocabulary": parsed["upgradedVocabulary"],
+        "vocabularyUpgrades": parsed["upgradedVocabulary"],
         "summary": summary,
+        "topic_relevance": topic_relevance,
         "word_count": word_count,
         "wordCount": word_count,
+        "minWordCount": min_words,
+        "wordCountPenaltyApplied": word_penalty_applied,
         "available": True,
     }
 

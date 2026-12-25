@@ -66,6 +66,17 @@ def _task_view(task: dict, *, multilevel: bool) -> dict:
         })
     score = task.get("taskScore", task.get("band", task.get("score")))
     maximum = task.get("maxScore", task.get("max"))
+    raw_sentence_corrections = list(task.get("sentenceCorrections") or task.get("corrections") or [])
+    sentence_corrections = []
+    for item in raw_sentence_corrections:
+        if isinstance(item, dict) and item.get("original") and item.get("corrected"):
+            sentence_corrections.append({
+                "original": str(item["original"]).strip(),
+                "corrected": str(item["corrected"]).strip(),
+                "reason": str(item.get("reason") or item.get("explanation") or "").strip(),
+                "category": writing_rubric._normalize_correction_category(item.get("category")),
+            })
+    upgraded_vocab = writing_rubric._parse_upgraded_vocabulary(task)
     return {
         "partId": identifier,
         "part": results.part_label(identifier),
@@ -76,10 +87,15 @@ def _task_view(task: dict, *, multilevel: bool) -> dict:
         "max": maximum,
         "maxScore": maximum,
         "criteria": details,
+        "criteriaFeedback": details,
         "criteria_rows": rows,
         "strengths": list(task.get("strengths") or [])[:3],
-        "improvements": list(task.get("improvements") or [])[:3],
+        "improvements": list(task.get("improvements") or [])[:4],
         "corrections": list(task.get("corrections") or []),
+        "sentenceCorrections": sentence_corrections,
+        "upgradedVocabulary": upgraded_vocab,
+        "wordCount": task.get("wordCount") or task.get("word_count"),
+        "minWordCount": task.get("minWordCount"),
         "summary": str(task.get("summary") or "").strip(),
     }
 
@@ -90,6 +106,8 @@ def build_writing_report(tasks: list[dict], *, program: str, partial: bool = Fal
     strengths = []
     improvements = []
     corrections = []
+    sentence_corrections = []
+    upgraded_vocabulary = []
     for view in views:
         for item in view["strengths"]:
             if item and item not in strengths:
@@ -104,8 +122,16 @@ def build_writing_report(tasks: list[dict], *, program: str, partial: bool = Fal
                     "corrected": str(item["corrected"]).strip(),
                     "reason": str(item.get("reason") or item.get("explanation") or "").strip(),
                 }
+                if item.get("category"):
+                    entry["category"] = writing_rubric._normalize_correction_category(item.get("category"))
                 if entry not in corrections:
                     corrections.append(entry)
+        for item in view.get("sentenceCorrections") or []:
+            if item not in sentence_corrections:
+                sentence_corrections.append(item)
+        for item in view.get("upgradedVocabulary") or []:
+            if item not in upgraded_vocabulary:
+                upgraded_vocabulary.append(item)
     summaries = [view["summary"] for view in views if view["summary"]]
     summary = " ".join(dict.fromkeys(summaries))[:1200]
     if multilevel:
@@ -146,8 +172,10 @@ def build_writing_report(tasks: list[dict], *, program: str, partial: bool = Fal
         "cefr_level": cefr_level,
         "tasks": views,
         "strengths": strengths[:3],
-        "improvements": improvements[:3],
+        "improvements": improvements[:4],
         "corrections": corrections,
+        "sentenceCorrections": sentence_corrections,
+        "upgradedVocabulary": upgraded_vocabulary,
         "summary": summary,
     }
 
@@ -221,13 +249,22 @@ def _build_validated_result(input_snapshot: dict, program: str, internal_tasks: 
         for item in task.get("improvements") or []:
             if item and item not in improvements:
                 improvements.append(item)
+    vocab_upgrades = []
+    for task in internal_tasks:
+        for item in task.get("upgradedVocabulary") or task.get("vocabularyUpgrades") or []:
+            if isinstance(item, dict) and item.get("original") and (item.get("upgraded") or item.get("alternative")):
+                vocab_upgrades.append({
+                    "original": str(item["original"]).strip(),
+                    "alternative": str(item.get("upgraded") or item.get("alternative")).strip(),
+                    "explanation": str(item.get("reason") or item.get("explanation") or "").strip(),
+                })
     result = {
         "parts": result_parts,
         "overallStrengths": strengths[:5],
         "priorityImprovements": improvements[:5],
-        "recommendedPractice": improvements[:3],
+        "recommendedPractice": improvements[:4],
         "grammarCorrections": corrections,
-        "vocabularyUpgrades": [],
+        "vocabularyUpgrades": vocab_upgrades,
         "improvedExamples": [],
         "confidence": 0.85,
         "pronunciationEvidence": input_snapshot.get("pronunciationEvidence", "UNAVAILABLE"),
@@ -330,6 +367,10 @@ def ai_grade_writing(actor, attempt_id: str, data: dict | None = None) -> dict:
             "strengths": graded.get("strengths") or [],
             "improvements": graded.get("improvements") or [],
             "corrections": graded.get("corrections") or [],
+            "sentenceCorrections": graded.get("sentenceCorrections") or [],
+            "upgradedVocabulary": graded.get("upgradedVocabulary") or [],
+            "wordCount": graded.get("wordCount"),
+            "minWordCount": graded.get("minWordCount"),
             "summary": graded.get("summary") or "",
         })
         if graded.get("model") and graded["model"] not in models_used:
@@ -428,6 +469,8 @@ def ai_grade_writing(actor, attempt_id: str, data: dict | None = None) -> dict:
         "strengths": report.get("strengths") or [],
         "improvements": report.get("improvements") or [],
         "corrections": report.get("corrections") or [],
+        "sentenceCorrections": report.get("sentenceCorrections") or [],
+        "upgradedVocabulary": report.get("upgradedVocabulary") or [],
         "summary": report.get("summary") or "",
         "writingReport": report,
         "writingTasks": internal_tasks,

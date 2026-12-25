@@ -33,13 +33,15 @@ import {
   type GeneralEnglishExamSpec,
   type GeStoredExam,
 } from "@/lib/general-english-checker";
+import { isEntryExamSpec, type EntryExamSpec } from "@/lib/entry-exam";
+import { EntryExamRunner } from "./EntryExamRunner";
 import { cn } from "@/lib/utils";
 
 type GeExamPart = "grammar" | "reading" | "writing";
 
 export interface GeneralEnglishExamRunnerProps {
   /** Optional custom or imported exam spec (defaults to built-in 3-part A1–C1 exam). */
-  examSpec?: GeneralEnglishExamSpec;
+  examSpec?: GeneralEnglishExamSpec | EntryExamSpec;
   examId?: string | null;
   /** Available imported General English exams fetched from backend. */
   availableExams?: GeStoredExam[];
@@ -57,11 +59,8 @@ function formatSeconds(sec: number): string {
 }
 
 /**
- * 3-Part Proctored General English Exam Runner (A1–C1 + IELTS Readiness):
- * - Part 1: Grammar (MCQ / Gap-Fill / Error Correction)
- * - Part 2: Reading (Side-by-side Passage + Comprehension Questions)
- * - Part 3: Writing (UZ → EN & EN → UZ Sentence Translation)
- * - Enforces `ExamLocker` (fullscreen, tab-switch/blur detection, copy/paste blocking, violation log).
+ * 3-Part Proctored General English Exam Runner (A1–C1 + IELTS Readiness)
+ * and 4-Part IELTS Entry Exam dispatcher.
  */
 export function GeneralEnglishExamRunner({
   examSpec: initialSpec,
@@ -73,7 +72,9 @@ export function GeneralEnglishExamRunner({
   const t = useTranslations("generalEnglish");
   const [selectedExamId, setSelectedExamId] = React.useState<string | null>(initialExamId);
   const selectedStored = availableExams.find((e) => e.id === selectedExamId) ?? null;
-  const spec = selectedStored?.examSpec ?? initialSpec ?? DEFAULT_GENERAL_ENGLISH_EXAM;
+  const rawSpec = selectedStored?.examSpec ?? initialSpec ?? DEFAULT_GENERAL_ENGLISH_EXAM;
+  const isEntry = isEntryExamSpec(rawSpec);
+  const spec = isEntry ? DEFAULT_GENERAL_ENGLISH_EXAM : rawSpec;
 
   const [started, setStarted] = React.useState(autoStart);
   const [activePart, setActivePart] = React.useState<GeExamPart>("grammar");
@@ -174,6 +175,40 @@ export function GeneralEnglishExamRunner({
       setSubmitting(false);
     }
   };
+
+  if (isEntry) {
+    return (
+      <div className="space-y-3">
+        {availableExams.length > 0 && !started && (
+          <div className="space-y-1.5">
+            <label htmlFor="ge-exam-select" className="block text-xs font-semibold text-fg-muted">
+              {t("selectExamLabel")}
+            </label>
+            <select
+              id="ge-exam-select"
+              data-testid="ge-exam-select"
+              value={selectedExamId ?? ""}
+              onChange={(e) => setSelectedExamId(e.target.value || null)}
+              className="min-h-10 w-full rounded-field border border-border bg-surface px-3 text-sm text-fg"
+            >
+              <option value="">{DEFAULT_GENERAL_ENGLISH_EXAM.title}</option>
+              {availableExams.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.title} ({ex.counts.total})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <EntryExamRunner
+          spec={rawSpec as EntryExamSpec}
+          examId={selectedExamId}
+          disableRemoteEval={disableRemoteEval}
+          autoStart={autoStart}
+        />
+      </div>
+    );
+  }
 
   // Pre-exam briefing & exam picker
   if (!started) {

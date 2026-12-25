@@ -3,7 +3,8 @@ import re
 
 from django.db import transaction
 from django.http import HttpResponse, StreamingHttpResponse
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, renderer_classes
+from rest_framework.renderers import BaseRenderer, JSONRenderer
 
 from common.auth.permissions import Authenticated, roles
 
@@ -110,6 +111,14 @@ def general_english_template_view(request):
     """Return the sample 3-part General English JSON template (teacher/admin only)."""
     from . import general_english_checker
     return success(general_english_checker.general_english_template())
+
+
+@api_view(['GET'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+def general_english_entry_template_view(request):
+    """Return the ready-made 4-part IELTS Entry Exam (Fundamental -> IELTS) template."""
+    from . import entry_exam
+    return success(entry_exam.entry_exam_template())
 
 
 @api_view(['POST'])
@@ -260,6 +269,121 @@ def general_english_violation_view(request):
         },
         201,
     )
+
+
+@api_view(['POST'])
+@permission_classes([Authenticated])
+def entry_exam_submit_view(request, exam_id: str):
+    """Submit a 4-part IELTS Entry Exam: grades Part C & D immediately, queues Part A & B to assessment-worker."""
+    from . import entry_exam_grading
+
+    data = request.data or {}
+    sync_flag = bool(data.get("sync", False))
+    return success(
+        entry_exam_grading.submit_entry_exam_attempt(
+            request.user,
+            exam_id,
+            data,
+            sync=sync_flag,
+        ),
+        201,
+    )
+
+
+@api_view(['GET'])
+@permission_classes([Authenticated])
+def entry_exam_attempt_detail_view(request, exam_id: str, attempt_id: str):
+    """Fetch or poll a submitted Entry Exam attempt (student owner or authorized teacher/admin)."""
+    from . import entry_exam_grading
+
+    return success(entry_exam_grading.get_entry_exam_attempt(request.user, exam_id, attempt_id))
+
+
+@api_view(['PATCH', 'POST'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+def entry_exam_override_view(request, exam_id: str, attempt_id: str):
+    """Teacher/Admin override for any Entry Exam translation sentence score/feedback with auto-recalculation."""
+    from . import entry_exam_grading
+
+    return success(
+        entry_exam_grading.override_entry_exam_attempt(
+            request.user,
+            exam_id,
+            attempt_id,
+            request.data or {},
+        )
+    )
+
+
+@api_view(['GET'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+def entry_exam_results_view(request, exam_id: str):
+    """Return Entry Exam results table data for Teacher/Admin (403 for students, zero N+1)."""
+    from . import entry_exam_export
+
+    data = entry_exam_export.get_entry_exam_results_data(
+        request.user,
+        exam_id,
+        group_id=request.query_params.get('group_id'),
+        status_filter=request.query_params.get('status'),
+        attempt_scope=request.query_params.get('attempt_scope') or 'first',
+    )
+    return success(data)
+
+
+class _BinaryExportRenderer(BaseRenderer):
+    charset = None
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        if isinstance(data, (bytes, bytearray)):
+            return bytes(data)
+        return JSONRenderer().render(data, accepted_media_type="application/json", renderer_context=renderer_context)
+
+
+class _XlsxRenderer(_BinaryExportRenderer):
+    media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    format = "xlsx"
+
+
+class _PdfRenderer(_BinaryExportRenderer):
+    media_type = "application/pdf"
+    format = "pdf"
+
+
+@api_view(['GET'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+@renderer_classes([JSONRenderer, _XlsxRenderer, _PdfRenderer])
+def entry_exam_results_export_view(request, exam_id: str):
+    """Export Entry Exam results as styled Excel (.xlsx) or PDF (.pdf) for Teacher/Admin (403 for students)."""
+    from common.api.exceptions import ContractAPIException
+    from . import entry_exam_export
+
+    fmt = (request.query_params.get('format') or 'xlsx').strip().lower()
+    if fmt not in ('xlsx', 'pdf'):
+        raise ContractAPIException('INVALID_EXPORT_FORMAT', 'format must be xlsx or pdf', 400)
+
+    data = entry_exam_export.get_entry_exam_results_data(
+        request.user,
+        exam_id,
+        group_id=request.query_params.get('group_id'),
+        status_filter=request.query_params.get('status'),
+        attempt_scope=request.query_params.get('attempt_scope') or 'first',
+    )
+    title = (data.get('exam') or {}).get('title') or 'entry_exam'
+    filename = entry_exam_export.safe_export_filename(title, fmt)
+
+    if fmt == 'pdf':
+        payload_bytes = entry_exam_export.generate_entry_exam_pdf(data)
+        response = HttpResponse(payload_bytes, content_type='application/pdf')
+    else:
+        payload_bytes = entry_exam_export.generate_entry_exam_excel(data)
+        response = HttpResponse(
+            payload_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 @api_view(['POST'])

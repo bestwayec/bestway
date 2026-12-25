@@ -234,14 +234,24 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-/** Detect a General English 3-part JSON package (`schemaVersion: "general-english-1.0"` or `parts` shape). */
+/** Detect a General English 3-part or IELTS Entry Exam 4-part JSON package. */
 export function isGeneralEnglishPackage(pkg: unknown): boolean {
   const root = rec(pkg);
   if (!root) return false;
-  if (str(root.schemaVersion)?.toLowerCase().startsWith("general-english")) return true;
+  const schema = str(root.schemaVersion)?.toLowerCase() ?? "";
+  if (schema.startsWith("general-english") || schema.startsWith("entry-exam")) return true;
+  if (str(root.examSubtype) === "ielts_entry_exam") return true;
   if (!rec(root.exam) && rec(root.parts)) {
     const parts = rec(root.parts)!;
-    return "grammar" in parts || "reading" in parts || "writing" in parts;
+    return (
+      "grammar" in parts ||
+      "reading" in parts ||
+      "writing" in parts ||
+      "partA" in parts ||
+      "partB" in parts ||
+      "partC" in parts ||
+      "partD" in parts
+    );
   }
   return false;
 }
@@ -251,6 +261,77 @@ export function summarizePackage(pkg: unknown): PackageSummary {
   const root = rec(pkg) ?? {};
   if (isGeneralEnglishPackage(pkg)) {
     const parts = rec(root.parts) ?? {};
+    const schema = str(root.schemaVersion)?.toLowerCase() ?? "";
+    const isEntry =
+      schema.startsWith("entry-exam") ||
+      str(root.examSubtype) === "ielts_entry_exam" ||
+      "partA" in parts ||
+      "partB" in parts ||
+      "partC" in parts ||
+      "partD" in parts;
+    if (isEntry) {
+      const partA = arr(parts.partA);
+      const partB = arr(parts.partB);
+      const partC = arr(parts.partC);
+      const partD = rec(parts.partD) ?? {};
+      const partDQs = arr(partD.questions);
+      const sections: PackageSectionSummary[] = [
+        {
+          index: 0,
+          skill: "writing",
+          title: "Part A · Task 1 Translation (/30)",
+          groups: partA.length ? 1 : 0,
+          questions: partA.length,
+          firstNumber: partA.length ? 1 : null,
+          lastNumber: partA.length ? partA.length : null,
+          durationMinutes: null,
+        },
+        {
+          index: 1,
+          skill: "writing",
+          title: "Part B · Task 2 Translation (/30)",
+          groups: partB.length ? 1 : 0,
+          questions: partB.length,
+          firstNumber: partB.length ? 1 : null,
+          lastNumber: partB.length ? partB.length : null,
+          durationMinutes: null,
+        },
+        {
+          index: 2,
+          skill: "grammar",
+          title: "Part C · Grammar (/40)",
+          groups: partC.length ? 8 : 0,
+          questions: partC.length,
+          firstNumber: partC.length ? 1 : null,
+          lastNumber: partC.length ? partC.length : null,
+          durationMinutes: null,
+        },
+        {
+          index: 3,
+          skill: "reading",
+          title: str(partD.title) ?? "Part D · Reading TFNG (/5)",
+          groups: partDQs.length ? 1 : 0,
+          questions: partDQs.length,
+          firstNumber: partDQs.length ? 1 : null,
+          lastNumber: partDQs.length ? partDQs.length : null,
+          durationMinutes: null,
+        },
+      ];
+      return {
+        schemaVersion: str(root.schemaVersion) ?? "entry-exam-1.0",
+        packageId: null,
+        revision: 1,
+        profile: str(root.targetLevel) ?? "Fundamental → IELTS",
+        examType: "general_english",
+        title: str(root.title),
+        kind: "full_exam",
+        skills: ["writing", "grammar", "reading"],
+        sections,
+        questionCount: partA.length + partB.length + partC.length + partDQs.length,
+        durationMinutes: num(root.durationMinutes) ?? 60,
+        mediaCount: 0,
+      };
+    }
     const grammar = arr(parts.grammar);
     const reading = rec(parts.reading) ?? {};
     const readingQs = arr(reading.questions);

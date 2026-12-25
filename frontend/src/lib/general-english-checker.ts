@@ -5,6 +5,8 @@
  * OpenRouter free AI fallback enrichment.
  */
 
+import { isEntryExamSpec, validateEntryExamImportPayload } from "./entry-exam";
+
 export interface GapFillItemInput {
   id: string;
   prompt: string;
@@ -627,13 +629,28 @@ export interface GeStoredExam {
   targetLevel: string;
   durationMinutes: number;
   isPublished: boolean;
+  examSubtype?: "general_english" | "ielts_entry_exam";
+  passingScorePercent?: number | null;
+  strictProctoring?: boolean;
+  maxScores?: {
+    partA: number;
+    partB: number;
+    partC: number;
+    partD: number;
+    total: number;
+  } | null;
   counts: {
     grammar: number;
     reading: number;
     writing: number;
     total: number;
+    partA?: number;
+    partB?: number;
+    partC?: number;
+    partD?: number;
+    maxScore?: number;
   };
-  examSpec: GeneralEnglishExamSpec;
+  examSpec: GeneralEnglishExamSpec | import("./entry-exam").EntryExamSpec;
 }
 
 export interface GeTranslationResult {
@@ -967,6 +984,9 @@ export function evaluateGeneralEnglishExamLocal(
 export function validateGeneralEnglishImportPayload(
   raw: unknown,
 ): { valid: true; counts: { grammar: number; reading: number; writing: number; total: number } } | { valid: false; errors: string[] } {
+  if (isEntryExamSpec(raw)) {
+    return validateEntryExamImportPayload(raw);
+  }
   const errors: string[] = [];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { valid: false, errors: ["Payload must be a JSON object."] };

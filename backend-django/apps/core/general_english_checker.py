@@ -1219,7 +1219,12 @@ def validate_general_english_payload(payload: Any) -> dict[str, Any]:
 
 
 def import_general_english_exam(payload: Any, actor: Any = None) -> dict[str, Any]:
-    """Validate and persist a 3-part General English exam into Test + Question (zero migrations)."""
+    """Validate and persist a General English or 4-part Entry Exam into Test + Question (zero migrations)."""
+    from . import entry_exam
+
+    if entry_exam.is_entry_exam_payload(payload):
+        return entry_exam.import_entry_exam(payload, actor=actor)
+
     from django.db import transaction
     from django.utils import timezone
     from apps.legacy_schema.models import Question, Test
@@ -1372,8 +1377,9 @@ def _strip_exam_answers(spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_general_english_exams(actor: Any = None) -> list[dict[str, Any]]:
-    """Return all General English exams stored via the importer (student-sanitized)."""
+    """Return all General English and Entry Exams stored via the importer (student-sanitized)."""
     from apps.legacy_schema.models import Test
+    from . import entry_exam
 
     is_staff = getattr(actor, "role", None) in ("teacher", "admin", "super_admin")
     qs = Test.objects.all().order_by("-created_at")
@@ -1388,6 +1394,28 @@ def list_general_english_exams(actor: Any = None) -> list[dict[str, Any]]:
         spec = meta.get("examSpec")
         if not isinstance(spec, dict):
             continue
+        is_entry = entry_exam.is_entry_exam_payload(spec) or meta.get("subtype") == entry_exam.ENTRY_EXAM_SUBTYPE
+        counts: dict[str, Any] = {
+            "grammar": meta.get("grammar", 0),
+            "reading": meta.get("reading", 0),
+            "writing": meta.get("writing", 0),
+            "total": meta.get("grammar", 0) + meta.get("reading", 0) + meta.get("writing", 0),
+        }
+        if is_entry:
+            max_scores = meta.get("maxScores") or entry_exam.compute_entry_exam_max_scores(spec)
+            counts.update(
+                {
+                    "partA": meta.get("partA", len((spec.get("parts") or {}).get("partA") or [])),
+                    "partB": meta.get("partB", len((spec.get("parts") or {}).get("partB") or [])),
+                    "partC": meta.get("partC", len((spec.get("parts") or {}).get("partC") or [])),
+                    "partD": meta.get("partD", len(((spec.get("parts") or {}).get("partD") or {}).get("questions") or [])),
+                    "maxScore": max_scores.get("total", 105),
+                }
+            )
+            sanitized_spec = spec if is_staff else entry_exam.strip_entry_exam_answers(spec)
+        else:
+            max_scores = None
+            sanitized_spec = spec if is_staff else _strip_exam_answers(spec)
         exams.append(
             {
                 "id": test.id,
@@ -1396,20 +1424,19 @@ def list_general_english_exams(actor: Any = None) -> list[dict[str, Any]]:
                 "targetLevel": test.level or spec.get("targetLevel", "A1-C1"),
                 "durationMinutes": test.duration_minutes or spec.get("durationMinutes", 45),
                 "isPublished": test.is_active,
-                "counts": {
-                    "grammar": meta.get("grammar", 0),
-                    "reading": meta.get("reading", 0),
-                    "writing": meta.get("writing", 0),
-                    "total": meta.get("grammar", 0) + meta.get("reading", 0) + meta.get("writing", 0),
-                },
-                "examSpec": spec if is_staff else _strip_exam_answers(spec),
+                "examSubtype": entry_exam.ENTRY_EXAM_SUBTYPE if is_entry else "general_english",
+                "passingScorePercent": spec.get("passingScorePercent", meta.get("passingScorePercent", 70)) if is_entry else None,
+                "strictProctoring": bool(spec.get("strictProctoring", meta.get("strictProctoring", True))) if is_entry else False,
+                "maxScores": max_scores,
+                "counts": counts,
+                "examSpec": sanitized_spec,
             }
         )
     return exams
 
 
 def get_general_english_exam_spec(exam_id: str) -> dict[str, Any] | None:
-    """Fetch full server-side General English examSpec (with answer keys) by test ID."""
+    """Fetch full server-side General English / Entry Exam spec (with answer keys) by test ID."""
     from apps.legacy_schema.models import Test
 
     test = Test.objects.filter(id=exam_id).first()
@@ -1422,9 +1449,13 @@ def get_general_english_exam_spec(exam_id: str) -> dict[str, Any] | None:
 
 
 def validate_general_english_report(payload: Any) -> dict[str, Any]:
-    """Dry-run validate a General English JSON payload and return an Import JSON report."""
+    """Dry-run validate a General English or 4-part Entry Exam JSON payload."""
     import hashlib
     from common.api.exceptions import ContractAPIException
+    from . import entry_exam
+
+    if entry_exam.is_entry_exam_payload(payload):
+        return entry_exam.validate_entry_exam_report(payload)
 
     issues: list[dict[str, Any]] = []
     spec: dict[str, Any] | None = None
@@ -1489,9 +1520,10 @@ def validate_general_english_report(payload: Any) -> dict[str, Any]:
 
 
 def update_general_english_exam(exam_id: str, data: dict[str, Any], actor: Any = None) -> dict[str, Any]:
-    """Toggle publish status or update metadata for an imported General English exam."""
+    """Toggle publish status or update metadata (including passingScorePercent) for a General English or Entry Exam."""
     from apps.legacy_schema.models import Test
     from common.api.exceptions import ContractAPIException
+    from . import entry_exam
 
     test = Test.objects.filter(id=exam_id).first()
     if (
@@ -1523,18 +1555,34 @@ def update_general_english_exam(exam_id: str, data: dict[str, Any], actor: Any =
         try:
             dur = int(data["durationMinutes"])
         except (TypeError, ValueError):
-            raise ContractAPIException("VALIDATION_ERROR", "durationMinutes must be an integer between 5 and 180.", 400)
-        if dur < 5 or dur > 180:
-            raise ContractAPIException("VALIDATION_ERROR", "durationMinutes must be between 5 and 180.", 400)
+            raise ContractAPIException("VALIDATION_ERROR", "durationMinutes must be an integer between 5 and 240.", 400)
+        if dur < 5 or dur > 240:
+            raise ContractAPIException("VALIDATION_ERROR", "durationMinutes must be between 5 and 240.", 400)
         test.duration_minutes = dur
         spec["durationMinutes"] = dur
         update_fields.append("duration_minutes")
+
+    if "passingScorePercent" in data and data["passingScorePercent"] is not None:
+        try:
+            passing_pct = round(float(data["passingScorePercent"]), 1)
+        except (TypeError, ValueError):
+            raise ContractAPIException("VALIDATION_ERROR", "passingScorePercent must be between 1 and 100.", 400)
+        if passing_pct < 1 or passing_pct > 100:
+            raise ContractAPIException("VALIDATION_ERROR", "passingScorePercent must be between 1 and 100.", 400)
+        spec["passingScorePercent"] = passing_pct
+        meta["passingScorePercent"] = passing_pct
+
+    if "strictProctoring" in data:
+        strict_flag = bool(data["strictProctoring"])
+        spec["strictProctoring"] = strict_flag
+        meta["strictProctoring"] = strict_flag
 
     meta["examSpec"] = spec
     test.section_question_counts = meta
     update_fields.append("section_question_counts")
     test.save(update_fields=list(dict.fromkeys(update_fields)))
 
+    is_entry = entry_exam.is_entry_exam_payload(spec) or meta.get("subtype") == entry_exam.ENTRY_EXAM_SUBTYPE
     return {
         "id": test.id,
         "title": test.title,
@@ -1542,6 +1590,9 @@ def update_general_english_exam(exam_id: str, data: dict[str, Any], actor: Any =
         "targetLevel": test.level or spec.get("targetLevel", "A1-C1"),
         "durationMinutes": test.duration_minutes or spec.get("durationMinutes", 45),
         "isPublished": test.is_active,
+        "examSubtype": entry_exam.ENTRY_EXAM_SUBTYPE if is_entry else "general_english",
+        "passingScorePercent": spec.get("passingScorePercent", meta.get("passingScorePercent", 70)) if is_entry else None,
+        "strictProctoring": bool(spec.get("strictProctoring", meta.get("strictProctoring", True))) if is_entry else False,
         "counts": {
             "grammar": meta.get("grammar", 0),
             "reading": meta.get("reading", 0),

@@ -35,9 +35,9 @@ describe("exam import template fixtures", () => {
     expect(readFileSync(path, "utf8").replace(/\r\n/g, "\n")).toBe(text);
   });
 
-  it.each(GE_TEMPLATES.map((t) => [t.id]))("%s produces a valid general-english-1.0 package", (id) => {
+  it.each(GE_TEMPLATES.map((t) => [t.id]))("%s produces a valid general-english / entry-exam package", (id) => {
     const pkg = createExamImportTemplate(id, FIXED_NOW);
-    expect(pkg.schemaVersion).toBe("general-english-1.0");
+    expect(pkg.schemaVersion).toBe(id === "general-english-entry-exam" ? "entry-exam-1.0" : "general-english-1.0");
     const check = validateGeneralEnglishImportPayload(pkg);
     expect(check.valid).toBe(true);
   });
