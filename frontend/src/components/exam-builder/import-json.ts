@@ -234,9 +234,74 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
+/** Detect a General English 3-part JSON package (`schemaVersion: "general-english-1.0"` or `parts` shape). */
+export function isGeneralEnglishPackage(pkg: unknown): boolean {
+  const root = rec(pkg);
+  if (!root) return false;
+  if (str(root.schemaVersion)?.toLowerCase().startsWith("general-english")) return true;
+  if (!rec(root.exam) && rec(root.parts)) {
+    const parts = rec(root.parts)!;
+    return "grammar" in parts || "reading" in parts || "writing" in parts;
+  }
+  return false;
+}
+
 /** What a package contains, read defensively from untrusted JSON (never throws). */
 export function summarizePackage(pkg: unknown): PackageSummary {
   const root = rec(pkg) ?? {};
+  if (isGeneralEnglishPackage(pkg)) {
+    const parts = rec(root.parts) ?? {};
+    const grammar = arr(parts.grammar);
+    const reading = rec(parts.reading) ?? {};
+    const readingQs = arr(reading.questions);
+    const writing = arr(parts.writing);
+    const sections: PackageSectionSummary[] = [
+      {
+        index: 0,
+        skill: "grammar",
+        title: "Grammar",
+        groups: grammar.length ? 1 : 0,
+        questions: grammar.length,
+        firstNumber: grammar.length ? 1 : null,
+        lastNumber: grammar.length ? grammar.length : null,
+        durationMinutes: null,
+      },
+      {
+        index: 1,
+        skill: "reading",
+        title: str(reading.title) ?? "Reading",
+        groups: readingQs.length ? 1 : 0,
+        questions: readingQs.length,
+        firstNumber: readingQs.length ? 1 : null,
+        lastNumber: readingQs.length ? readingQs.length : null,
+        durationMinutes: null,
+      },
+      {
+        index: 2,
+        skill: "writing",
+        title: "Writing / Translation",
+        groups: writing.length ? 1 : 0,
+        questions: writing.length,
+        firstNumber: writing.length ? 1 : null,
+        lastNumber: writing.length ? writing.length : null,
+        durationMinutes: null,
+      },
+    ];
+    return {
+      schemaVersion: str(root.schemaVersion) ?? "general-english-1.0",
+      packageId: null,
+      revision: 1,
+      profile: str(root.targetLevel) ?? "A1-C1",
+      examType: "general_english",
+      title: str(root.title),
+      kind: "full_exam",
+      skills: ["grammar", "reading", "writing"],
+      sections,
+      questionCount: grammar.length + readingQs.length + writing.length,
+      durationMinutes: num(root.durationMinutes) ?? 45,
+      mediaCount: 0,
+    };
+  }
   const exam = rec(root.exam) ?? {};
   const sections = arr(exam.sections).map((raw, index): PackageSectionSummary => {
     const section = rec(raw) ?? {};

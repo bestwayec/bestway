@@ -15,9 +15,11 @@ import {
   Mic,
   PenLine,
   Plug,
+  SpellCheck2,
   TriangleAlert,
   WandSparkles,
 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Link, useRouter } from "@/i18n/navigation";
@@ -46,7 +48,8 @@ import {
   useStageImportMedia,
   useValidateExamImport,
 } from "@/hooks/use-mock";
-import { ApiError } from "@/lib/api-client";
+import { api, ApiError } from "@/lib/api-client";
+import { validateGeneralEnglishImportPayload } from "@/lib/general-english-checker";
 import { cn } from "@/lib/utils";
 import type { MockImportCommit, MockImportIssue, MockImportReport } from "@/lib/types";
 import { tx } from "./types";
@@ -59,6 +62,7 @@ import {
   findDuplicateKeys,
   formatJson,
   groupImportIssues,
+  isGeneralEnglishPackage,
   parsePackageWithLocation,
   summarizePackage,
   type JsonErrorLocation,
@@ -79,6 +83,7 @@ const EXAM_TYPE_LABEL: Record<string, string> = {
   ielts_general: "IELTS General Training",
   multilevel: "CEFR Multilevel",
   sat: "Digital SAT",
+  general_english: "General English",
 };
 
 const SKILL_ICON = {
@@ -88,6 +93,7 @@ const SKILL_ICON = {
   writing: PenLine,
   speaking: Mic,
   math: Calculator,
+  grammar: SpellCheck2,
 } as const;
 
 function errText(e: unknown, fallback: string): string {
@@ -95,7 +101,7 @@ function errText(e: unknown, fallback: string): string {
 }
 
 /**
- * Schema-1.0 JSON package → validated draft import, in three visible steps:
+ * Schema-1.0 & General English JSON package → validated import, in three visible steps:
  * 1. Source (template, file or paste) · 2. Check & preview (server validation,
  * parsed structure, destination) · 3. Import (one atomic server transaction).
  *
@@ -118,6 +124,7 @@ export function JsonImportDialog({
   const t = useTranslations("examBuilder");
   const tc = useTranslations("common");
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const [text, setText] = React.useState("");
   const [phase, setPhase] = React.useState<Phase>("edit");
@@ -129,10 +136,20 @@ export function JsonImportDialog({
   const [commitError, setCommitError] = React.useState<string | null>(null);
   const [lookupOn, setLookupOn] = React.useState(false);
   const [imported, setImported] = React.useState<MockImportCommit | null>(null);
+  const [geValidating, setGeValidating] = React.useState(false);
+  const [geImporting, setGeImporting] = React.useState(false);
+  const [gePublishNow, setGePublishNow] = React.useState(true);
+  const [geImportedMeta, setGeImportedMeta] = React.useState<{ id: string; title: string; isPublished: boolean } | null>(null);
   const [family, setFamily] = React.useState<ExamImportTemplateFamily>(initialFamily);
   const [templateSkill, setTemplateSkill] = React.useState<ExamImportTemplateSkill>("full");
   const [templateId, setTemplateId] = React.useState<ExamImportTemplateId>(
-    initialFamily === "sat" ? "sat-full" : initialFamily === "multilevel" ? "multilevel-full" : "ielts-academic-full",
+    initialFamily === "general_english"
+      ? "general-english-full"
+      : initialFamily === "sat"
+        ? "sat-full"
+        : initialFamily === "multilevel"
+          ? "multilevel-full"
+          : "ielts-academic-full",
   );
   const [targetExamId, setTargetExamId] = React.useState(initialTargetExamId ?? "");
   const [syntaxError, setSyntaxError] = React.useState<JsonErrorLocation | null>(null);
@@ -145,6 +162,7 @@ export function JsonImportDialog({
   const stage = useStageImportMedia();
   const commit = useCommitExamImport();
   const exams = useMockExams();
+  const isGePkg = React.useMemo(() => (parsedPkg ? isGeneralEnglishPackage(parsedPkg) : false), [parsedPkg]);
 
   const summary: PackageSummary | null = React.useMemo(
     () => (parsedPkg ? summarizePackage(parsedPkg) : null),
@@ -193,13 +211,17 @@ export function JsonImportDialog({
     setCommitError(null);
     setLookupOn(false);
     setImported(null);
+    setGeValidating(false);
+    setGeImporting(false);
+    setGePublishNow(true);
+    setGeImportedMeta(null);
     setTargetExamId(initialTargetExamId ?? "");
     setSyntaxError(null);
     setReplaceExisting(false);
   }
 
   function close() {
-    if (validate.isPending || stage.isPending || commit.isPending) return;
+    if (validate.isPending || stage.isPending || commit.isPending || geValidating || geImporting) return;
     reset();
     onClose();
   }
@@ -217,6 +239,50 @@ export function JsonImportDialog({
     // Scroll the caret line into view (textarea has no native API for it).
     const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 16;
     editor.scrollTop = Math.max(0, (location.line - 3) * lineHeight);
+  }
+
+  async function validateGeneralEnglish(pkg: unknown) {
+    setGeValidating(true);
+    try {
+      const serverReport = await api.post<MockImportReport>("/general-english/validate", { package: pkg });
+      const rawPublish = typeof pkg === "object" && pkg !== null && "publish" in pkg ? (pkg as { publish?: unknown }).publish : true;
+      setGePublishNow(rawPublish !== false);
+      setReport(serverReport);
+      setParsedPkg(pkg);
+      setPhase("report");
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        setSessionExpired(true);
+        return;
+      }
+      // Resilient local validation fallback if backend validate endpoint is unreachable
+      const local = validateGeneralEnglishImportPayload(pkg);
+      const rawPublish = typeof pkg === "object" && pkg !== null && "publish" in pkg ? (pkg as { publish?: unknown }).publish : true;
+      setGePublishNow(rawPublish !== false);
+      setReport({
+        checksum: local.valid ? "ge-local" : "",
+        issues: local.valid
+          ? []
+          : local.errors.map((message) => ({
+              code: "VALIDATION_ERROR",
+              path: "/parts",
+              message,
+              blocks: ["import"] as const,
+            })),
+        counts: local.valid
+          ? { sections: 3, skills: 3, groups: 3, questions: local.counts.total, media: 0 }
+          : { sections: 0, skills: 0, groups: 0, questions: 0, media: 0 },
+        canImport: local.valid,
+        canPublish: local.valid,
+        sanitizerNotes: [],
+        truncated: false,
+        totalIssues: local.valid ? 0 : local.errors.length,
+      });
+      setParsedPkg(pkg);
+      setPhase("report");
+    } finally {
+      setGeValidating(false);
+    }
   }
 
   function handleValidate() {
@@ -248,6 +314,10 @@ export function JsonImportDialog({
       });
       setParsedPkg(parsed.value);
       setPhase("report");
+      return;
+    }
+    if (isGeneralEnglishPackage(parsed.value)) {
+      void validateGeneralEnglish(parsed.value);
       return;
     }
     validate.mutate(
@@ -336,7 +406,57 @@ export function JsonImportDialog({
     });
   }
 
+  async function handleCommitGeneralEnglish() {
+    if (!parsedPkg || !report?.canImport) return;
+    setCommitError(null);
+    setSessionExpired(false);
+    setGeImporting(true);
+    setPhase("importing");
+    try {
+      const body =
+        typeof parsedPkg === "object" && parsedPkg !== null
+          ? { ...(parsedPkg as Record<string, unknown>), publish: gePublishNow }
+          : parsedPkg;
+      const created = await api.post<{
+        id: string;
+        title: string;
+        isPublished?: boolean;
+        counts: { grammar: number; reading: number; writing: number; total: number };
+      }>("/general-english/import", body);
+      setGeImportedMeta({
+        id: created.id,
+        title: created.title,
+        isPublished: created.isPublished ?? gePublishNow,
+      });
+      setImported({
+        examId: created.id,
+        revision: 1,
+        editorUrl: "/exam-builder",
+        replay: false,
+        addedToExisting: false,
+      } as MockImportCommit);
+      setPhase("imported");
+      void queryClient.invalidateQueries({ queryKey: ["general-english", "exams"] });
+      void queryClient.invalidateQueries({ queryKey: ["mock", "exams"] });
+      toast.success(
+        gePublishNow
+          ? tx(t, "geImportPublished", "General English exam imported and published.")
+          : tx(t, "geImportDraft", "General English exam imported as a draft."),
+      );
+    } catch (e) {
+      setPhase("report");
+      if (e instanceof ApiError && e.status === 401) setSessionExpired(true);
+      else setCommitError(errText(e, tc("unknownError")));
+    } finally {
+      setGeImporting(false);
+    }
+  }
+
   function handleCommit() {
+    if (isGePkg) {
+      void handleCommitGeneralEnglish();
+      return;
+    }
     if (!parsedPkg || !report || targetUnresolved || (targetCheck && !targetCheck.ok)) return;
     setCommitError(null);
     setSessionExpired(false);
@@ -378,7 +498,7 @@ export function JsonImportDialog({
 
   const grouped = report ? groupImportIssues(report.issues) : null;
   const decls = parsedPkg ? extractMediaDeclarations(parsedPkg) : [];
-  const importing = phase === "importing" || commit.isPending;
+  const importing = phase === "importing" || commit.isPending || geImporting;
   const stepIndex = phase === "edit" ? 0 : phase === "imported" ? 2 : 1;
   const steps = [
     tx(t, "importStepSource", "Source"),
@@ -439,22 +559,30 @@ export function JsonImportDialog({
             <div className="space-y-3" role="status">
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <Badge variant="success">
-                  {imported.replay
-                    ? tx(t, "importReplayTitle", "Already imported")
-                    : imported.addedToExisting
-                      ? tx(t, "importAddedTitle", "Added to exam")
-                      : tx(t, "importSuccessTitle", "Draft created")}
+                  {geImportedMeta
+                    ? geImportedMeta.isPublished
+                      ? tx(t, "geImportedPublishedTitle", "General English published")
+                      : tx(t, "geImportedDraftTitle", "General English draft created")
+                    : imported.replay
+                      ? tx(t, "importReplayTitle", "Already imported")
+                      : imported.addedToExisting
+                        ? tx(t, "importAddedTitle", "Added to exam")
+                        : tx(t, "importSuccessTitle", "Draft created")}
                 </Badge>
                 <span className="text-xs text-fg-muted tabular-nums">
                   {tx(t, "provenanceRevision", "Revision")} {imported.revision}
                 </span>
               </div>
               <p className="text-sm text-fg-muted">
-                {imported.replay
-                  ? tx(t, "importReplayHint", "This package was already imported — your edits were kept. Open the existing draft to continue.")
-                  : imported.addedToExisting
-                    ? tx(t, "importAddedHint", "The existing exam was kept and the imported sections were added to it. Review the combined draft before publishing.")
-                    : tx(t, "importSuccessHint", "Nothing is published yet. Open the draft in Exam Builder to edit, preview and publish.")}
+                {geImportedMeta
+                  ? geImportedMeta.isPublished
+                    ? tx(t, "geImportedPublishedHint", "Your General English exam is now live in Exam Builder and visible to students.")
+                    : tx(t, "geImportedDraftHint", "Your General English exam is saved as a draft in Exam Builder. Publish it whenever you are ready.")
+                  : imported.replay
+                    ? tx(t, "importReplayHint", "This package was already imported — your edits were kept. Open the existing draft to continue.")
+                    : imported.addedToExisting
+                      ? tx(t, "importAddedHint", "The existing exam was kept and the imported sections were added to it. Review the combined draft before publishing.")
+                      : tx(t, "importSuccessHint", "Nothing is published yet. Open the draft in Exam Builder to edit, preview and publish.")}
               </p>
               {summary && <PackageSummaryCard summary={summary} />}
             </div>
@@ -469,31 +597,43 @@ export function JsonImportDialog({
                     {tx(t, "jsonTemplateHint", "Choose a section template, then load, copy or download the JSON. Replace all placeholders and answer keys before importing.")}
                   </p>
                 </div>
-                <div className="grid grid-cols-3 gap-1 rounded-control border border-border bg-bg p-1" role="radiogroup" aria-label={tx(t, "jsonTemplateFamily", "Exam family")}>
-                  {(["ielts", "multilevel", "sat"] as const).map((value) => (
+                <div className="grid grid-cols-2 gap-1 rounded-control border border-border bg-bg p-1 sm:grid-cols-4" role="radiogroup" aria-label={tx(t, "jsonTemplateFamily", "Exam family")}>
+                  {(["ielts", "multilevel", "sat", "general_english"] as const).map((value) => (
                     <button
                       key={value}
                       type="button"
                       role="radio"
                       aria-checked={family === value}
-                      onClick={() => pickTemplate(value, value === "sat" ? "full" : templateSkill)}
+                      data-testid={`import-family-${value}`}
+                      onClick={() => pickTemplate(value, value === "sat" || value === "general_english" ? "full" : templateSkill)}
                       className={cn(
                         "min-h-9 rounded-[calc(var(--radius-control)-2px)] px-2 text-xs font-medium transition-colors",
-                        family === value ? "bg-brand text-white shadow-e1" : "text-fg-muted hover:bg-surface-hover",
+                        family === value ? "bg-brand text-brand-fg shadow-e1" : "text-fg-muted hover:bg-surface-hover",
                       )}
                     >
-                      {value === "ielts" ? "IELTS" : value === "sat" ? "Digital SAT" : "CEFR Multilevel"}
+                      {value === "ielts"
+                        ? "IELTS"
+                        : value === "sat"
+                          ? "Digital SAT"
+                          : value === "general_english"
+                            ? "General English"
+                            : "CEFR Multilevel"}
                     </button>
                   ))}
                 </div>
                 <div
                   role="radiogroup"
                   aria-label={tx(t, "jsonTemplateSkill", "Template skill")}
-                  className="grid grid-cols-3 gap-1 sm:grid-cols-5 lg:grid-cols-3"
+                  className={cn(
+                    "grid gap-1",
+                    family === "general_english" ? "grid-cols-2 sm:grid-cols-4 lg:grid-cols-2" : "grid-cols-3 sm:grid-cols-5 lg:grid-cols-3",
+                  )}
                 >
                   {(family === "sat"
                     ? (["full", "reading", "math"] as const)
-                    : (["full", "listening", "reading", "writing", "speaking"] as const)
+                    : family === "general_english"
+                      ? (["full", "grammar", "reading", "writing"] as const)
+                      : (["full", "listening", "reading", "writing", "speaking"] as const)
                   ).map((skill) => {
                     const Icon = SKILL_ICON[skill];
                     const active = templateSkill === skill;
@@ -503,6 +643,7 @@ export function JsonImportDialog({
                         type="button"
                         role="radio"
                         aria-checked={active}
+                        data-testid={`import-skill-${skill}`}
                         onClick={() => pickTemplate(family, skill)}
                         className={cn(
                           "inline-flex min-h-9 min-w-0 items-center justify-center gap-1 rounded-control border px-1.5 text-xs font-medium transition-colors",
@@ -512,12 +653,18 @@ export function JsonImportDialog({
                         <Icon className="size-3.5 shrink-0" aria-hidden />
                         <span className="truncate">
                           {skill === "full"
-                            ? tx(t, "templateFull", "Full mock")
+                            ? family === "general_english"
+                              ? tx(t, "templateGeFull", "Full Test")
+                              : tx(t, "templateFull", "Full mock")
                             : family === "sat" && skill === "reading"
                               ? tx(t, "templateSatRw", "R&W")
-                              : skill === "math"
-                                ? tx(t, "templateSatMath", "Math")
-                                : tx(t, `template${skill[0].toUpperCase()}${skill.slice(1)}`, skill[0].toUpperCase() + skill.slice(1))}
+                              : family === "general_english" && skill === "writing"
+                                ? tx(t, "templateGeWriting", "Writing / Translation")
+                                : skill === "grammar"
+                                  ? tx(t, "templateGrammar", "Grammar")
+                                  : skill === "math"
+                                    ? tx(t, "templateSatMath", "Math")
+                                    : tx(t, `template${skill[0].toUpperCase()}${skill.slice(1)}`, skill[0].toUpperCase() + skill.slice(1))}
                         </span>
                       </button>
                     );
@@ -668,7 +815,36 @@ export function JsonImportDialog({
                 <IssueList title={tx(t, "jsonImportBlockers", "Must fix before import")} issues={grouped.importBlocking} pkg={parsedPkg} tone="danger" />
               )}
 
-              {report?.canImport && summary && (
+              {report?.canImport && summary && isGePkg && (
+                <section className="space-y-2 rounded-control border border-border bg-bg-subtle p-3" aria-labelledby="ge-import-publish-title">
+                  <p id="ge-import-publish-title" className="text-sm font-semibold text-fg">
+                    {tx(t, "geImportOptionsTitle", "General English publishing")}
+                  </p>
+                  <label className="flex items-start gap-2 text-xs text-fg-muted">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]"
+                      checked={gePublishNow}
+                      onChange={(e) => setGePublishNow(e.target.checked)}
+                      data-testid="ge-import-publish-toggle"
+                    />
+                    <span>
+                      <span className="font-semibold text-fg">
+                        {tx(t, "gePublishImmediately", "Publish immediately to students")}
+                      </span>
+                      <span className="block text-fg-muted">
+                        {tx(
+                          t,
+                          "gePublishImmediatelyHint",
+                          "Uncheck to save as a draft in Exam Builder and publish later.",
+                        )}
+                      </span>
+                    </span>
+                  </label>
+                </section>
+              )}
+
+              {report?.canImport && summary && !isGePkg && (
                 <section className="space-y-2 rounded-control border border-border bg-bg-subtle p-3" aria-labelledby="import-destination-title">
                   <div>
                     <p id="import-destination-title" className="text-sm font-semibold text-fg">
@@ -826,7 +1002,13 @@ export function JsonImportDialog({
             {tc("close")}
           </Button>
           {phase === "edit" && !sessionExpired && (
-            <Button onClick={handleValidate} loading={validate.isPending} disabled={!text.trim()} className="min-h-10 justify-center">
+            <Button
+              onClick={handleValidate}
+              loading={validate.isPending || geValidating}
+              disabled={!text.trim()}
+              data-testid="json-check-import-btn"
+              className="min-h-10 justify-center"
+            >
               {tx(t, "checkImport", "Check import")}
             </Button>
           )}
@@ -839,14 +1021,19 @@ export function JsonImportDialog({
                 <Button
                   onClick={handleCommit}
                   loading={importing}
-                  disabled={importing || targetUnresolved || (targetCheck !== null && !targetCheck.ok)}
+                  disabled={importing || (!isGePkg && (targetUnresolved || (targetCheck !== null && !targetCheck.ok)))}
+                  data-testid="json-commit-import-btn"
                   className="min-h-10 justify-center"
                 >
-                  {replacing
-                    ? tx(t, "replaceInExam", "Replace sections in selected exam")
-                    : target || targetUnresolved
-                      ? tx(t, "addToExam", "Add to selected exam")
-                      : tx(t, "createDraft", "Create draft")}
+                  {isGePkg
+                    ? gePublishNow
+                      ? tx(t, "geImportAndPublishBtn", "Import & publish")
+                      : tx(t, "createDraft", "Create draft")
+                    : replacing
+                      ? tx(t, "replaceInExam", "Replace sections in selected exam")
+                      : target || targetUnresolved
+                        ? tx(t, "addToExam", "Add to selected exam")
+                        : tx(t, "createDraft", "Create draft")}
                 </Button>
               )}
             </>
@@ -854,12 +1041,16 @@ export function JsonImportDialog({
           {phase === "imported" && imported && (
             <Button
               onClick={() => {
-                router.push(imported.editorUrl);
-                close();
+                if (geImportedMeta) {
+                  close();
+                } else {
+                  router.push(imported.editorUrl);
+                  close();
+                }
               }}
               className="min-h-10 justify-center"
             >
-              {tx(t, "openInBuilder", "Open in Exam Builder")}
+              {geImportedMeta ? tx(t, "done", "Done") : tx(t, "openInBuilder", "Open in Exam Builder")}
             </Button>
           )}
         </DialogFooter>

@@ -175,7 +175,26 @@ export function ClassroomAssignments({ groupId, userId }: { groupId: string; use
           <label className="grid gap-1">{tm("searchStudents")}
             <Input value={reportSearch} onChange={event => { setReportSearch(event.target.value); setPage(1); }} />
           </label>
-          <ul>{results.data.students.map(student => <li key={student.studentId}>{student.name} · {student.percentage}%{!student.currentlyEnrolled && ` · ${tm("former")}`}</li>)}</ul>
+          <ul className="space-y-1">
+            {results.data.students.map((student) => {
+              const vCount = (student as { violationCount?: number }).violationCount ?? 0;
+              return (
+                <li key={student.studentId} className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {student.name} · {student.percentage}%{!student.currentlyEnrolled && ` · ${tm("former")}`}
+                  </span>
+                  {vCount > 0 && (
+                    <span
+                      data-testid={`vocab-student-violations-${student.studentId}`}
+                      className="rounded-chip border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[11px] font-semibold text-warning tabular-nums"
+                    >
+                      {tv("violationsBadge", { count: vCount })}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
           <div className="flex gap-2">
             <Button type="button" variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>{tm("previous")}</Button>
             <Button type="button" variant="outline" disabled={!results.data.hasNext} onClick={() => setPage(page + 1)}>{tm("next")}</Button>

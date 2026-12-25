@@ -181,13 +181,106 @@ def score_snapshot(snapshot, submitted):
     return questions, wrong, correct, total, percent
 
 
+def _summarize_violations(raw_events) -> tuple[list[dict], int, dict[str, int]]:
+    from .anticheat_notifications import humanize_violation_type
+
+    cleaned: list[dict] = []
+    breakdown: dict[str, int] = {}
+    for item in (raw_events or []):
+        if isinstance(item, dict):
+            ev = str(item.get("event") or item.get("eventType") or "").strip()
+            at = str(item.get("at") or item.get("observedAt") or "")
+            q_idx = item.get("questionIndex")
+        else:
+            ev = str(item or "").strip()
+            at = ""
+            q_idx = None
+        if not ev:
+            continue
+        label = humanize_violation_type(ev)
+        entry: dict = {"event": ev[:64], "label": label}
+        if at:
+            entry["at"] = at[:64]
+        if isinstance(q_idx, int) and q_idx >= 0:
+            entry["questionIndex"] = q_idx
+        cleaned.append(entry)
+        breakdown[label] = breakdown.get(label, 0) + 1
+    return cleaned[:100], len(cleaned[:100]), breakdown
+
+
+@api_view(["POST"])
+@transaction.atomic
+def violation_view(request, assignment_id):
+    """Record an anti-cheat violation during an assigned vocabulary homework quiz and alert the teacher."""
+    from .anticheat_notifications import (
+        humanize_violation_type,
+        notify_teacher_anticheat_violation,
+        resolve_teacher_for_student,
+    )
+
+    actor = require_authenticated(request)
+    require_role(request, "student")
+    assignment = assignment_for_student(actor.id, assignment_id)
+    data = payload(request, {"sessionId", "event", "questionIndex", "observedAt"})
+    raw_event = str(data.get("event") or "").strip()
+    if not raw_event or len(raw_event) > 64:
+        invalid("Hodisa turi yaroqsiz")
+
+    session_id = data.get("sessionId")
+    qs = VocabularyHomeworkSession.objects.select_for_update().filter(
+        assignment=assignment, student_id=actor.id,
+    )
+    if isinstance(session_id, str) and session_id.strip():
+        qs = qs.filter(id=session_id.strip())
+    session = qs.first()
+    if session is None:
+        raise ContractAPIException("NOT_FOUND", "Mashq sessiyasi topilmadi", 404)
+
+    now = timezone.now()
+    existing = list(session.violations or [])
+    if len(existing) < 100:
+        q_idx = data.get("questionIndex")
+        entry = {
+            "event": raw_event,
+            "label": humanize_violation_type(raw_event),
+            "at": str(data.get("observedAt") or now.isoformat())[:64],
+        }
+        if isinstance(q_idx, int) and q_idx >= 0:
+            entry["questionIndex"] = q_idx
+        existing.append(entry)
+        session.violations = existing
+        session.save(update_fields=["violations"])
+
+    _, total_count, breakdown = _summarize_violations(session.violations)
+    group_id, teacher_id = resolve_teacher_for_student(actor.id, assignment=assignment)
+    notif = notify_teacher_anticheat_violation(
+        student_id=actor.id,
+        teacher_id=teacher_id,
+        group_id=group_id,
+        title=assignment.title,
+        violation_type=raw_event,
+        total_count=total_count,
+        source="vocabulary_homework",
+        context_id=assignment.id,
+        now=now,
+    )
+    return success({
+        "recorded": True,
+        "event": raw_event,
+        "violationCount": total_count,
+        "violationBreakdown": breakdown,
+        "teacherNotified": notif["notified"],
+        "throttled": notif["throttled"],
+    }, 201)
+
+
 @api_view(["POST"])
 @transaction.atomic
 def submit_view(request, assignment_id):
     actor = require_authenticated(request)
     require_role(request, "student")
     assignment = assignment_for_student(actor.id, assignment_id)
-    data = payload(request, {"sessionId", "answers"})
+    data = payload(request, {"sessionId", "answers", "violations"})
     identifier = data.get("sessionId")
     if not isinstance(identifier, str):
         invalid("Mashq sessiyasi kerak")
@@ -201,6 +294,64 @@ def submit_view(request, assignment_id):
 
     questions, wrong, correct, total, percent = score_snapshot(session.questions, data.get("answers"))
     now = timezone.now()
+
+    # Merge any client-reported violations not yet persisted live (offline resilience)
+    existing_violations = list(session.violations or [])
+    prior_count = len(existing_violations)
+    raw_client_violations = data.get("violations")
+    if isinstance(raw_client_violations, list) and raw_client_violations:
+        existing_keys = {
+            f"{v.get('event')}:{v.get('at', '')}"
+            for v in existing_violations
+            if isinstance(v, dict)
+        }
+        for item in raw_client_violations:
+            if len(existing_violations) >= 100:
+                break
+            if isinstance(item, dict):
+                ev = str(item.get("event") or "").strip()
+                at = str(item.get("at") or now.isoformat())[:64]
+                q_idx = item.get("questionIndex")
+            else:
+                ev = str(item or "").strip()
+                at = now.isoformat()
+                q_idx = None
+            if not ev:
+                continue
+            key = f"{ev}:{at}"
+            if key in existing_keys:
+                continue
+            existing_keys.add(key)
+            entry = {"event": ev[:64], "at": at}
+            if isinstance(q_idx, int) and q_idx >= 0:
+                entry["questionIndex"] = q_idx
+            existing_violations.append(entry)
+
+    clean_violations, violation_count, violation_breakdown = _summarize_violations(existing_violations)
+    if violation_count != prior_count:
+        session.violations = clean_violations
+        if violation_count > prior_count and clean_violations:
+            try:
+                from .anticheat_notifications import (
+                    notify_teacher_anticheat_violation,
+                    resolve_teacher_for_student,
+                )
+
+                group_id, teacher_id = resolve_teacher_for_student(actor.id, assignment=assignment)
+                notify_teacher_anticheat_violation(
+                    student_id=actor.id,
+                    teacher_id=teacher_id,
+                    group_id=group_id,
+                    title=assignment.title,
+                    violation_type=clean_violations[-1]["event"],
+                    total_count=violation_count,
+                    source="vocabulary_homework",
+                    context_id=assignment.id,
+                    now=now,
+                )
+            except Exception:
+                pass
+
     attempt = VocabularyAttempt.objects.create(
         student_id=actor.id, set_id=assignment.vocabulary_set_id, mode=session.mode,
         score=correct, total_words=total, percentage=percent, wrong_answers=wrong,
@@ -219,8 +370,11 @@ def submit_view(request, assignment_id):
     session.result = {
         "attemptId": attempt.id, "score": correct, "totalWords": total, "percentage": percent,
         "pointsAwarded": 0, "mode": session.mode, "wrongAnswers": wrong, "isPassed": submission.is_passed,
+        "violationCount": violation_count,
+        "violationBreakdown": violation_breakdown,
+        "violations": clean_violations,
     }
-    session.save(update_fields=["result"])
+    session.save(update_fields=["result", "violations"])
     return success(session.result)
 
 
@@ -278,19 +432,26 @@ def results_view(request, group_id, assignment_id):
 
     students = []
     seen_students = set()
-    for student_id, result in sessions.values_list("student_id", "result").iterator(chunk_size=100):
+    for student_id, result, session_violations in sessions.values_list("student_id", "result", "violations").iterator(chunk_size=100):
         for row in result["wrongAnswers"]:
             misses[row["english"]] = misses.get(row["english"], 0) + 1
         if student_id not in roster:
             continue
         seen_students.add(student_id)
         rstat = runner_by_student.get(student_id)
+        raw_v = session_violations if session_violations else result.get("violations") or []
+        _, v_count, v_breakdown = _summarize_violations(raw_v)
+        if v_count == 0 and isinstance(result.get("violationCount"), int):
+            v_count = result["violationCount"]
         students.append({
             "studentId": student_id, "name": roster[student_id],
             "currentlyEnrolled": student_id in current,
             "score": result["score"], "totalWords": result["totalWords"],
             "percentage": result["percentage"], "isPassed": result["isPassed"],
             "completedVia": "quiz",
+            "violationCount": v_count,
+            "violationBreakdown": v_breakdown,
+            "integrityStatus": "FLAGGED" if v_count >= 2 else "REVIEW" if v_count == 1 else "CLEAN",
             "runnerBestScore": rstat["bestScore"] if rstat else None,
             "runnerAccuracy": rstat["accuracyPercent"] if rstat else None,
             "runnerBestStreak": rstat["bestStreak"] if rstat else None,
@@ -307,6 +468,9 @@ def results_view(request, group_id, assignment_id):
             "score": rstat["correctCount"], "totalWords": rstat["totalAnswered"],
             "percentage": pct, "isPassed": round(pct) >= assignment.min_pass_percent,
             "completedVia": "runner",
+            "violationCount": 0,
+            "violationBreakdown": {},
+            "integrityStatus": "CLEAN",
             "runnerBestScore": rstat["bestScore"],
             "runnerAccuracy": pct,
             "runnerBestStreak": rstat["bestStreak"],

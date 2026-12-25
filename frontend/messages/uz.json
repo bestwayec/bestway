@@ -183,7 +183,8 @@
     "continueTest": "Davom etish",
     "playRunner": "Subway Vocab Runner o‘ynash",
     "activityRunnerHint": "O‘qituvchingiz bu to‘plamni Subway Vocab Runner vazifasi sifatida biriktirgan (maqsad: {percent}% aniqlik).",
-    "runnerBest": "Eng yaxshi Runner natijangiz: {score} ball ({accuracy}% aniqlik, {streak} seriya)"
+    "runnerBest": "Eng yaxshi Runner natijangiz: {score} ball ({accuracy}% aniqlik, {streak} seriya)",
+    "violationsBadge": "{count} ta qoidabuzarlik"
   },
   "classroomAssignments": {
     "exam": "Nashr etilgan imtihon",
@@ -3448,7 +3449,23 @@
     "autoFixTimingSummary": "{skill} davomiyligi {minutes} daqiqaga sozlandi",
     "autoFixOptionsSummary": "{group} blokida {count} ta bo‘sh yoki ortiqcha bo‘shliqli variant/javob tozalandi",
     "autoFixRenumberSummary": "{skill} savollari ketma-ket qayta raqamlandi (1–{total}, {count} ta yangilandi)",
-    "autoFixGapsSummary": "{group} blokida {count} ta matn bo‘shlig‘i savollar bilan moslashtirildi"
+    "autoFixGapsSummary": "{group} blokida {count} ta matn bo‘shlig‘i savollar bilan moslashtirildi",
+    "templateGeFull": "To'liq test",
+    "templateGeWriting": "Yozma / Tarjima",
+    "templateGrammar": "Grammatika",
+    "geImportOptionsTitle": "General English nashr sozlamasi",
+    "gePublishImmediately": "O'quvchilarga darhol nashr qilish",
+    "gePublishImmediatelyHint": "Qoralama sifatida saqlab keyinroq nashr qilish uchun belgini olib tashlang.",
+    "geImportAndPublishBtn": "Import va nashr qilish",
+    "geImportPublished": "General English imtihoni import qilindi va nashr etildi.",
+    "geImportDraft": "General English imtihoni qoralama sifatida import qilindi.",
+    "geImportedPublishedTitle": "General English nashr etildi",
+    "geImportedDraftTitle": "General English qoramasi yaratildi",
+    "geImportedPublishedHint": "General English imtihoningiz Exam Builder va o'quvchilar ro'yxatida faol.",
+    "geImportedDraftHint": "General English imtihoningiz qoralama sifatida saqlandi. Tayyor bo'lgach nashr qiling.",
+    "gePublishedToast": "General English imtihoni nashr etildi — endi o'quvchilarga ko'rinadi.",
+    "geUnpublishedToast": "General English imtihoni qoramalarga o'tkazildi.",
+    "done": "Tayyor"
   },
   "teacherAiRanking": {
     "title": "Writing va Speaking AI reytingi",
@@ -3620,7 +3637,13 @@
     "shortcutsTypingHint": "Yuborish: Enter",
     "correctLabel": "To‘g‘ri!",
     "incorrectLabel": "Noto‘g‘ri",
-    "correctWas": "To‘g‘ri javob:"
+    "correctWas": "To‘g‘ri javob:",
+    "antiCheatActive": "Anti-cheat faol — oynani almashtirmang va nusxa olmang.",
+    "antiCheatWarning": "Ogohlantirish: {count} ta qoidabuzarlik qayd etildi va o'qituvchiga yuborildi.",
+    "antiCheatViolationCounter": "{count} qoidabuzarlik",
+    "antiCheatClean": "0 qoidabuzarlik · Toza",
+    "antiCheatResultViolations": "{count} ta qoidabuzarlik qayd etildi",
+    "enterFullscreen": "To'liq ekran"
   },
   "trackDashboard": {
     "officialStandard": "Rasmiy bo‘limlar tartibi",
@@ -4710,7 +4733,10 @@
       "runnerBestScore": "Runner rekord",
       "runnerStreak": "Seriya",
       "runnerRuns": "Urinishlar",
-      "mostMissedWords": "Bu vazifada eng ko‘p xato qilingan so‘zlar"
+      "mostMissedWords": "Bu vazifada eng ko‘p xato qilingan so‘zlar",
+      "antiCheat": "Anti-Cheat",
+      "zeroViolations": "0 qoidabuzarlik",
+      "violationsCount": "{count} ta qoidabuzarlik"
     },
     "my": {
       "title": "Mening vazifalarim",

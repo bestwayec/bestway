@@ -61,6 +61,9 @@ import type { MockAttemptSummary, MockExamListItem, MockSkill } from "@/lib/type
 import { cn, formatMoney, formatPhone } from "@/lib/utils";
 import { MultilevelReadiness } from "./multilevel-student-ui";
 import { availablePracticeSkills } from "@/lib/mock-practice";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/api-client";
+import type { GeStoredExam } from "@/lib/general-english-checker";
 import {
   examProgress,
   formatFirstAttemptScore,
@@ -96,6 +99,7 @@ const PROGRESS_FILTERS: Array<{ id: ProgressFilter; key: "statusAll" | "statusNo
 export function MockExamsView() {
   const t = useTranslations("mock");
   const tCat = useTranslations("mock.catalog");
+  const tGe = useTranslations("generalEnglish");
   const tc = useTranslations("common");
   const { data: me } = useMe();
   const role = me?.user.role;
@@ -112,6 +116,14 @@ export function MockExamsView() {
     undefined,
     scope.program === "MULTILEVEL" && levelFilter !== "all" ? (levelFilter as any) : undefined
   );
+  const geExamsQ = useQuery({
+    queryKey: ["general-english", "exams"],
+    queryFn: async () => {
+      const res = await api.get<{ exams: GeStoredExam[] }>("/general-english/exams");
+      return Array.isArray(res?.exams) ? res.exams.filter((e) => e.isPublished) : [];
+    },
+    staleTime: 60_000,
+  });
   const attemptsQ = useMyMockAttempts();
   const purchase = usePurchaseMock();
   const deleteExam = useDeleteMockExam();
@@ -288,26 +300,77 @@ export function MockExamsView() {
             <Skeleton key={i} className="h-52 rounded-card" />
           ))}
         </div>
-      ) : displayedExams.length === 0 ? (
+      ) : displayedExams.length === 0 && (geExamsQ.data?.length ?? 0) === 0 ? (
         <EmptyState icon={ClipboardCheck} title={levelFilter !== "all" || (showProgress && progressFilter !== "all") ? tCat("noMatch") : t("noExams")} />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {displayedExams.map((e) => (
-            <MockExamCard
-              key={e.id}
-              exam={e}
-              isStaff={isStaff}
-              isStudent={isStudent}
-              attempts={attemptsQ.data ?? []}
-              progress={progressById.get(e.id)}
-              buying={purchase.isPending && purchase.variables === e.id}
-              onBuy={() => onBuy(e.id)}
-              onStart={(mode, skills, simulatorMode, practice) => onStart(e.id, mode, skills, simulatorMode, practice)}
-              onDelete={async () => {
-                await deleteExam.mutateAsync(e.id);
-              }}
-            />
-          ))}
+        <div className="space-y-6">
+          {displayedExams.length > 0 && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {displayedExams.map((e) => (
+                <MockExamCard
+                  key={e.id}
+                  exam={e}
+                  isStaff={isStaff}
+                  isStudent={isStudent}
+                  attempts={attemptsQ.data ?? []}
+                  progress={progressById.get(e.id)}
+                  buying={purchase.isPending && purchase.variables === e.id}
+                  onBuy={() => onBuy(e.id)}
+                  onStart={(mode, skills, simulatorMode, practice) => onStart(e.id, mode, skills, simulatorMode, practice)}
+                  onDelete={async () => {
+                    await deleteExam.mutateAsync(e.id);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {(geExamsQ.data?.length ?? 0) > 0 && (
+            <section className="space-y-3" data-testid="mock-ge-exams-section">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-fg">{tGe("examBadge")}</h2>
+                <Badge variant="brand" size="sm">{geExamsQ.data!.length}</Badge>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {geExamsQ.data!.map((ge) => (
+                  <Card
+                    key={ge.id}
+                    data-testid={`mock-ge-card-${ge.id}`}
+                    className="flex h-full flex-col justify-between rounded-card border border-border bg-surface p-4"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="brand">{tGe("examBadge")}</Badge>
+                        <Badge variant="outline">{ge.targetLevel || "A1–C1"}</Badge>
+                      </div>
+                      <h3 className="text-base font-bold text-fg">{ge.title}</h3>
+                      {ge.description && (
+                        <p className="line-clamp-2 text-xs text-fg-muted">{ge.description}</p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-fg-muted tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="size-3.5" aria-hidden />
+                          {tGe("examDuration", { minutes: ge.durationMinutes || 45 })}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <FileQuestion className="size-3.5" aria-hidden />
+                          {tGe("partQuestionsCount", { count: ge.counts.total })}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="mt-4">
+                      <Button asChild size="sm" className="w-full">
+                        <Link href={`/tests?tab=ge_exam&examId=${encodeURIComponent(ge.id)}`}>
+                          <Play className="size-3.5" aria-hidden />
+                          {tGe("startProctoredExam")}
+                        </Link>
+                      </Button>
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
     </div>

@@ -4,6 +4,7 @@ import {
   createIeltsWritingTemplate,
   createMultilevelTemplate,
 } from "./template-packages";
+import { DEFAULT_GENERAL_ENGLISH_EXAM } from "@/lib/general-english-checker";
 
 export type ExamImportTemplateId =
   | "ielts-academic-full"
@@ -28,19 +29,23 @@ export type ExamImportTemplateId =
   | "sat-rw-module-1"
   | "sat-rw-module-2"
   | "sat-math-module-1"
-  | "sat-math-module-2";
+  | "sat-math-module-2"
+  | "general-english-full"
+  | "general-english-grammar"
+  | "general-english-reading"
+  | "general-english-writing";
 
-/** The exam family a template belongs to; IELTS, Multilevel and Digital SAT structures differ. */
-export type ExamImportTemplateFamily = "ielts" | "multilevel" | "sat";
-/** "full" = full mock. */
-export type ExamImportTemplateSkill = "full" | "listening" | "reading" | "writing" | "speaking" | "math";
+/** The exam family a template belongs to; IELTS, Multilevel, Digital SAT and General English structures differ. */
+export type ExamImportTemplateFamily = "ielts" | "multilevel" | "sat" | "general_english";
+/** "full" = full mock / full test. */
+export type ExamImportTemplateSkill = "full" | "listening" | "reading" | "writing" | "speaking" | "math" | "grammar";
 
 export interface ExamImportTemplateOption {
   id: ExamImportTemplateId;
   family: ExamImportTemplateFamily;
   skill: ExamImportTemplateSkill;
   /** The `exam.type` the generated package declares (drives draft compatibility). */
-  examType: "ielts_academic" | "ielts_general" | "multilevel" | "sat";
+  examType: "ielts_academic" | "ielts_general" | "multilevel" | "sat" | "general_english";
   label: string;
   description: string;
   fileName: string;
@@ -264,6 +269,46 @@ export const EXAM_IMPORT_TEMPLATES: readonly ExamImportTemplateOption[] = [
     label: "Digital SAT · Math Module 2 (35 min · MCQ + SPR)",
     description: "Math Module 2 set with multiple-choice and Student-Produced Response (grid-in) numeric questions.",
     fileName: "digital-sat-math-module-2-template.json",
+  },
+  {
+    id: "general-english-full",
+    family: "general_english",
+    skill: "full",
+    examType: "general_english",
+    label: "General English · Full Test (Grammar + Reading + Writing)",
+    description:
+      "Complete 3-part proctored General English assessment (Grammar MCQ/Gap-Fill/Error Correction, Reading Passage, and EN↔UZ Translation) with CEFR A1–C1 & IELTS readiness scoring.",
+    fileName: "general-english-full-template.json",
+  },
+  {
+    id: "general-english-grammar",
+    family: "general_english",
+    skill: "grammar",
+    examType: "general_english",
+    label: "General English · Grammar Focus (MCQ + Gap-Fill + Error Correction)",
+    description:
+      "Grammar-focused General English template with expanded tenses, conditionals, and sentence correction items plus required Reading and Writing sections.",
+    fileName: "general-english-grammar-template.json",
+  },
+  {
+    id: "general-english-reading",
+    family: "general_english",
+    skill: "reading",
+    examType: "general_english",
+    label: "General English · Reading Comprehension Focus",
+    description:
+      "Reading-focused General English template with multi-paragraph passage, MCQ and short-answer questions plus companion Grammar and Translation items.",
+    fileName: "general-english-reading-template.json",
+  },
+  {
+    id: "general-english-writing",
+    family: "general_english",
+    skill: "writing",
+    examType: "general_english",
+    label: "General English · Writing / Translation (EN↔UZ) Focus",
+    description:
+      "Translation-focused General English template with expanded UZ→EN and EN→UZ items plus companion Grammar and Reading items.",
+    fileName: "general-english-writing-template.json",
   },
 ] as const;
 
@@ -1063,10 +1108,131 @@ function createSatTemplate(id: ExamImportTemplateId, now: Date): Record<string, 
   };
 }
 
+function createGeneralEnglishTemplate(id: ExamImportTemplateId): Record<string, unknown> {
+  const base = JSON.parse(JSON.stringify(DEFAULT_GENERAL_ENGLISH_EXAM)) as Record<string, unknown> & {
+    parts: {
+      grammar: Array<Record<string, unknown>>;
+      reading: { title: string; level: string; passage: string; questions: Array<Record<string, unknown>> };
+      writing: Array<Record<string, unknown>>;
+    };
+  };
+
+  if (id === "general-english-grammar") {
+    return {
+      ...base,
+      title: "General English · Grammar Mastery Test (A2–C1)",
+      description:
+        "Grammar-focused General English assessment covering verb tenses, conditionals, and error correction with companion reading & translation checks.",
+      targetLevel: "A2-C1",
+      durationMinutes: 30,
+      publish: true,
+      parts: {
+        ...base.parts,
+        grammar: [
+          ...base.parts.grammar,
+          {
+            id: "gr-4",
+            kind: "mcq",
+            prompt: "By the time we arrived at the station, the train _____ already _____.",
+            options: ["has / left", "had / left", "was / leaving", "will / leave"],
+            correctAnswers: ["had / left"],
+            explanation: "Use past perfect ('had left') for an action completed before another past event.",
+          },
+          {
+            id: "gr-5",
+            kind: "gap_fill",
+            prompt: "She is interested _____ studying computer science at university.",
+            correctAnswers: ["in"],
+            explanation: "The adjective 'interested' takes the preposition 'in'.",
+          },
+        ],
+      },
+    };
+  }
+
+  if (id === "general-english-reading") {
+    return {
+      ...base,
+      title: "General English · Reading Comprehension Test (B1–B2)",
+      description:
+        "Reading-focused General English assessment with passage comprehension questions plus companion grammar and translation checks.",
+      targetLevel: "B1-B2",
+      durationMinutes: 35,
+      publish: true,
+      parts: {
+        ...base.parts,
+        reading: {
+          ...base.parts.reading,
+          questions: [
+            ...base.parts.reading.questions,
+            {
+              id: "rd-3",
+              kind: "mcq",
+              prompt: "What happens when learners choose texts with around 90 percent familiar vocabulary?",
+              options: [
+                "They stop learning any new words.",
+                "They stay motivated and can infer unfamiliar meanings from context.",
+                "They no longer need to practice reading daily.",
+                "They memorize isolated word lists faster.",
+              ],
+              correctAnswers: ["They stay motivated and can infer unfamiliar meanings from context."],
+              explanation: "Paragraph 2 states this balance keeps motivation high while allowing readers to infer new meanings from context.",
+            },
+          ],
+        },
+      },
+    };
+  }
+
+  if (id === "general-english-writing") {
+    return {
+      ...base,
+      title: "General English · Writing & Translation Test (EN↔UZ)",
+      description:
+        "Sentence translation-focused General English assessment (UZ→EN and EN→UZ) with companion grammar and reading checks.",
+      targetLevel: "A2-B2",
+      durationMinutes: 35,
+      publish: true,
+      parts: {
+        ...base.parts,
+        writing: [
+          ...base.parts.writing,
+          {
+            id: "wr-3",
+            direction: "uz_to_en",
+            sourceText: "Agar ertaga yomg‘ir yog‘sa, biz uyda qolamiz.",
+            referenceAnswers: [
+              "If it rains tomorrow, we will stay at home.",
+              "If it rains tomorrow, we'll stay home.",
+            ],
+            hint: "Use First Conditional: If + Present Simple, will + verb.",
+          },
+          {
+            id: "wr-4",
+            direction: "en_to_uz",
+            sourceText: "Reading books in English helps you improve your vocabulary.",
+            referenceAnswers: [
+              "Ingliz tilida kitob o‘qish lug‘at boyligingizni oshirishga yordam beradi.",
+              "Ingliz tilida kitob o'qish so'z boyligingizni rivojlantirishga yordam beradi.",
+            ],
+            hint: "Translate 'helps you improve your vocabulary' naturally.",
+          },
+        ],
+      },
+    };
+  }
+
+  return {
+    ...base,
+    publish: true,
+  };
+}
+
 export function createExamImportTemplate(
   id: ExamImportTemplateId,
   now = new Date(),
 ): Record<string, unknown> {
+  if (id.startsWith("general-english-")) return createGeneralEnglishTemplate(id);
   if (id.startsWith("sat-")) return createSatTemplate(id, now);
   if (id === "multilevel-full") return createMultilevelTemplate(["listening", "reading", "writing", "speaking"], "multilevel-full", now);
   if (id === "multilevel-listening") return createMultilevelTemplate(["listening"], id, now);

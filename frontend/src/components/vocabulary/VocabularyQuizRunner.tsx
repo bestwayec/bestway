@@ -8,7 +8,10 @@ import {
   Flame,
   HelpCircle,
   Info,
+  Maximize2,
   RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Trophy,
@@ -82,6 +85,8 @@ export interface QuizResult {
   mode: string;
   bestStreak?: number;
   isMissedRetry?: boolean;
+  violationCount?: number;
+  violationBreakdown?: Record<string, number>;
   wrongAnswers: Array<{
     wordId: string;
     english: string;
@@ -161,6 +166,137 @@ export function VocabularyQuizRunner({
   // only after the first tap/key press; before that the speaker button is the explicit start.
   const [interacted, setInteracted] = React.useState(false);
 
+  // Assigned Vocabulary Homework Anti-Cheat state (active ONLY when assignmentId is set)
+  const [hwViolations, setHwViolations] = React.useState<Array<{ event: string; at: string; questionIndex: number }>>([]);
+  const [hwIsFullscreen, setHwIsFullscreen] = React.useState(false);
+  const hwViolationsRef = React.useRef<Array<{ event: string; at: string; questionIndex: number }>>([]);
+  const hwLastEventAtRef = React.useRef<Record<string, number>>({});
+  const hwWasFullscreenRef = React.useRef(false);
+  const currentIndexRef = React.useRef(0);
+  const sessionIdRef = React.useRef<string | undefined>(undefined);
+  React.useEffect(() => {
+    currentIndexRef.current = currentIndex;
+    sessionIdRef.current = sessionId;
+  }, [currentIndex, sessionId]);
+
+  const isHomeworkProctored =
+    Boolean(assignmentId) &&
+    !isLoading &&
+    !errorMsg &&
+    !quizResult &&
+    !isMissedRetry &&
+    questions.length > 0;
+
+  const recordHomeworkViolation = React.useCallback(
+    (eventType: string) => {
+      if (!assignmentId) return;
+      const nowMs = Date.now();
+      const bucket = eventType === "tab_switch" || eventType === "window_blur" ? "focus_leave" : eventType;
+      const prevMs = hwLastEventAtRef.current[bucket] ?? 0;
+      if (nowMs - prevMs < 500) return;
+      hwLastEventAtRef.current[bucket] = nowMs;
+
+      const entry = {
+        event: eventType,
+        at: new Date(nowMs).toISOString(),
+        questionIndex: currentIndexRef.current,
+      };
+      hwViolationsRef.current = [...hwViolationsRef.current, entry].slice(-100);
+      setHwViolations(hwViolationsRef.current);
+
+      void api
+        .post(
+          `/student/assignments/${encodeURIComponent(assignmentId)}/vocabulary/violation`,
+          {
+            sessionId: sessionIdRef.current,
+            event: eventType,
+            questionIndex: entry.questionIndex,
+            observedAt: entry.at,
+          },
+          { keepalive: true },
+        )
+        .catch(() => {});
+    },
+    [assignmentId],
+  );
+
+  const blockHomeworkClipboard = React.useCallback(
+    (e: React.ClipboardEvent | React.MouseEvent | React.DragEvent) => {
+      if (!isHomeworkProctored) return;
+      e.preventDefault();
+      const mapped =
+        e.type === "contextmenu"
+          ? "contextmenu_blocked"
+          : e.type === "paste"
+            ? "paste_blocked"
+            : e.type === "cut"
+              ? "cut_blocked"
+              : "copy_blocked";
+      recordHomeworkViolation(mapped);
+    },
+    [isHomeworkProctored, recordHomeworkViolation],
+  );
+
+  const requestHomeworkFullscreen = React.useCallback(async () => {
+    try {
+      const el = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      } else if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+      }
+      hwWasFullscreenRef.current = true;
+      setHwIsFullscreen(true);
+    } catch {
+      // Browser declined fullscreen; tab-switch/blur/clipboard protection remains active
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!isHomeworkProctored || typeof window === "undefined") return;
+
+    const getFs = () =>
+      Boolean(
+        document.fullscreenElement ||
+          (document as Document & { webkitFullscreenElement?: Element | null }).webkitFullscreenElement,
+      );
+    const initialFs = getFs();
+    hwWasFullscreenRef.current = initialFs;
+    setHwIsFullscreen(initialFs);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        recordHomeworkViolation("tab_switch");
+      }
+    };
+    const onBlur = () => {
+      if (document.visibilityState === "hidden") return;
+      recordHomeworkViolation("window_blur");
+    };
+    const onFullscreenChange = () => {
+      const nowFs = getFs();
+      setHwIsFullscreen(nowFs);
+      if (nowFs) {
+        hwWasFullscreenRef.current = true;
+      } else if (hwWasFullscreenRef.current) {
+        recordHomeworkViolation("fullscreen_exit");
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
+    };
+  }, [isHomeworkProctored, recordHomeworkViolation]);
+
   const clearPendingAdvance = React.useCallback(() => {
     if (advanceTimerRef.current !== null) {
       window.clearTimeout(advanceTimerRef.current);
@@ -204,6 +340,9 @@ export function VocabularyQuizRunner({
     setCurrentStreak(0);
     setBestStreak(0);
     setLocalWrongAnswers([]);
+    hwViolationsRef.current = [];
+    hwLastEventAtRef.current = {};
+    setHwViolations([]);
     try {
       let completed: QuizResult | null = null;
       if (assignmentId) {
@@ -277,6 +416,9 @@ export function VocabularyQuizRunner({
         result = await api.post<QuizResult>(path, {
           sessionId,
           answers: finalAnswers.map(({ wordId, answer }) => ({ wordId, answer })),
+          ...(assignmentId && hwViolationsRef.current.length > 0
+            ? { violations: hwViolationsRef.current }
+            : {}),
         });
       } else {
         result = await api.post<QuizResult>(`/v1/vocabulary/sets/${setId}/submit`, {
@@ -632,6 +774,24 @@ export function VocabularyQuizRunner({
               ? t("srsReviewed")
               : t("setSubmitted", { title: quizTitle })}
           </p>
+          {assignmentId && !quizResult.isMissedRetry && (
+            <div className="pt-1 flex justify-center" data-testid="vocab-result-integrity">
+              {(quizResult.violationCount ?? hwViolations.length) === 0 ? (
+                <Badge variant="success" size="sm">
+                  <ShieldCheck className="mr-1 size-3.5" aria-hidden />
+                  {t("antiCheatClean")}
+                </Badge>
+              ) : (
+                <Badge
+                  variant={(quizResult.violationCount ?? hwViolations.length) >= 2 ? "danger" : "warning"}
+                  size="sm"
+                >
+                  <ShieldAlert className="mr-1 size-3.5" aria-hidden />
+                  {t("antiCheatResultViolations", { count: quizResult.violationCount ?? hwViolations.length })}
+                </Badge>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Gamified Points Banner (only on scored server attempts) */}
@@ -796,12 +956,69 @@ export function VocabularyQuizRunner({
 
   return (
     <div
-      className="rounded-2xl border border-border bg-surface/95 backdrop-blur-xl p-4 sm:p-6 shadow-xl text-fg max-w-2xl mx-auto space-y-4"
+      className={cn(
+        "rounded-2xl border border-border bg-surface/95 backdrop-blur-xl p-4 sm:p-6 shadow-xl text-fg max-w-2xl mx-auto space-y-4",
+        isHomeworkProctored && "select-none",
+      )}
       onPointerDownCapture={() => setInteracted(true)}
       onKeyDownCapture={() => setInteracted(true)}
+      onCopy={isHomeworkProctored ? blockHomeworkClipboard : undefined}
+      onCut={isHomeworkProctored ? blockHomeworkClipboard : undefined}
+      onPaste={isHomeworkProctored ? blockHomeworkClipboard : undefined}
+      onContextMenu={isHomeworkProctored ? blockHomeworkClipboard : undefined}
+      onDragStart={isHomeworkProctored ? blockHomeworkClipboard : undefined}
       data-testid="vocab-quiz"
       data-question-type={currentQ.type}
+      data-anticheat-active={isHomeworkProctored ? "true" : "false"}
     >
+      {/* Assigned Vocabulary Homework Anti-Cheat Banner */}
+      {isHomeworkProctored && (
+        <div
+          data-testid="vocab-anticheat-banner"
+          role={hwViolations.length > 0 ? "alert" : "status"}
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs",
+            hwViolations.length >= 2
+              ? "border-danger-border bg-danger-bg text-danger"
+              : hwViolations.length > 0
+                ? "border-warning-border bg-warning-bg text-warning"
+                : "border-border bg-bg-subtle text-fg-muted",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2 font-medium">
+            {hwViolations.length > 0 ? (
+              <ShieldAlert className="size-4 shrink-0" aria-hidden />
+            ) : (
+              <ShieldCheck className="size-4 shrink-0 text-brand" aria-hidden />
+            )}
+            <span data-testid="vocab-anticheat-status">
+              {hwViolations.length > 0
+                ? t("antiCheatWarning", { count: hwViolations.length })
+                : t("antiCheatActive")}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Badge
+              variant={hwViolations.length >= 2 ? "danger" : hwViolations.length > 0 ? "warning" : "neutral"}
+              size="sm"
+              data-testid="vocab-violation-count"
+            >
+              {t("antiCheatViolationCounter", { count: hwViolations.length })}
+            </Badge>
+            {!hwIsFullscreen && (
+              <button
+                type="button"
+                onClick={() => void requestHomeworkFullscreen()}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-surface px-2 text-[11px] font-medium text-fg hover:bg-surface-hover"
+              >
+                <Maximize2 className="size-3" aria-hidden />
+                <span>{t("enterFullscreen")}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Top Bar: Title, Mode Badge, Compact Top-Right Audio Settings Popover & Progress */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2 text-xs text-fg-muted">

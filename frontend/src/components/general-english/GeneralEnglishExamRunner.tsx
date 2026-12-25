@@ -104,9 +104,30 @@ export function GeneralEnglishExamRunner({
     return () => window.clearInterval(id);
   }, [started, result]);
 
-  const handleViolation = React.useCallback((event: string) => {
-    setViolations((prev) => [...prev, { event, at: new Date().toISOString() }]);
-  }, []);
+  const violationCountRef = React.useRef(0);
+
+  const handleViolation = React.useCallback(
+    (event: string) => {
+      const nextCount = violationCountRef.current + 1;
+      violationCountRef.current = nextCount;
+      setViolations((prev) => [...prev, { event, at: new Date().toISOString() }]);
+      if (!disableRemoteEval) {
+        void api
+          .post(
+            "/general-english/violation",
+            {
+              examId: selectedExamId || undefined,
+              examTitle: spec.title,
+              event,
+              count: nextCount,
+            },
+            { keepalive: true },
+          )
+          .catch(() => {});
+      }
+    },
+    [disableRemoteEval, selectedExamId, spec.title],
+  );
 
   const blockClipboard = React.useCallback(
     (e: React.ClipboardEvent | React.MouseEvent) => {
@@ -119,6 +140,7 @@ export function GeneralEnglishExamRunner({
 
   const handleStartExam = () => {
     setSessionId(`ge-exam-${Date.now()}`);
+    violationCountRef.current = 0;
     setAnswers({});
     setViolations([]);
     setResult(null);

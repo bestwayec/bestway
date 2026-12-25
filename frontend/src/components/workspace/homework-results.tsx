@@ -244,12 +244,25 @@ function HomeworkResultsView({ kind, id }: { kind: HomeworkKind; id: string }) {
       </Card>
 
       <div className="overflow-x-auto rounded-card border border-border bg-surface">
-        <table className="w-full min-w-[560px] text-sm" data-testid="res-table">
+        <table className="w-full min-w-[640px] text-sm" data-testid="res-table">
           <thead className="bg-bg-subtle text-left text-xs uppercase tracking-wide text-fg-muted">
-            <tr><th className="p-3">{t("res.student")}</th><th className="p-3">{t("res.status")}</th><th className="p-3">{t("res.result")}</th><th className="p-3">{t("res.submittedAt")}</th><th className="p-3 text-right">{t("res.action")}</th></tr>
+            <tr>
+              <th className="p-3">{t("res.student")}</th>
+              <th className="p-3">{t("res.status")}</th>
+              <th className="p-3">{t("res.result")}</th>
+              {(a.kind === "exam" || a.kind === "vocabulary") && (
+                <th className="p-3">{t("res.antiCheat")}</th>
+              )}
+              <th className="p-3">{t("res.submittedAt")}</th>
+              <th className="p-3 text-right">{t("res.action")}</th>
+            </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {data.students.map((r) => (
+            {data.students.map((r) => {
+              const vCount = r.violationCount ?? 0;
+              const breakdownEntries = Object.entries(r.violationBreakdown ?? {});
+              const hasActivity = r.status !== "not_started" && r.status !== "overdue";
+              return (
               <tr key={r.studentId} className={cn(r.removed && "opacity-60")} data-testid="res-row">
                 <td className="p-3 font-medium text-fg">{r.name}{r.removed && <span className="ml-1 text-xs font-normal text-fg-muted">({t("res.removed")})</span>}</td>
                 <td className="p-3"><StatusBadge status={r.status} /></td>
@@ -262,6 +275,38 @@ function HomeworkResultsView({ kind, id }: { kind: HomeworkKind; id: string }) {
                     </div>
                   )}
                 </td>
+                {(a.kind === "exam" || a.kind === "vocabulary") && (
+                  <td className="p-3" data-testid={`res-anticheat-${r.studentId}`}>
+                    {!hasActivity && vCount === 0 ? (
+                      <span className="text-xs text-fg-subtle">—</span>
+                    ) : vCount === 0 ? (
+                      <Badge variant="success" size="sm">
+                        {t("res.zeroViolations")}
+                      </Badge>
+                    ) : (
+                      <div className="space-y-1">
+                        <Badge
+                          variant={vCount >= 2 || r.integrityStatus === "LOCKED" || r.integrityStatus === "INVALIDATED" ? "danger" : "warning"}
+                          size="sm"
+                        >
+                          {t("res.violationsCount", { count: vCount })}
+                        </Badge>
+                        {breakdownEntries.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {breakdownEntries.slice(0, 3).map(([label, cnt]) => (
+                              <span
+                                key={label}
+                                className="rounded-chip border border-border bg-bg-subtle px-1.5 py-0.5 text-[10px] font-medium text-fg-muted tabular-nums"
+                              >
+                                {label} ×{cnt}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </td>
+                )}
                 <td className="p-3 text-fg-muted">{when(r.submittedAt)}</td>
                 <td className="p-3 text-right">
                   {a.kind === "quiz" && r.attemptId ? (
@@ -273,7 +318,8 @@ function HomeworkResultsView({ kind, id }: { kind: HomeworkKind; id: string }) {
                   ) : null}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

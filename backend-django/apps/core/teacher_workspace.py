@@ -442,7 +442,28 @@ def homework_results(actor, kind, assignment_id) -> dict:
     subs = {s.student_id: s for s in HomeworkSubmission.objects.filter(assignment=a)}
     runner_by_student: dict[str, dict] = {}
     missed_counter: dict[str, int] = {}
+    vocab_violations_by_student: dict[str, dict] = {}
     if a.vocabulary_set_id:
+        from .anticheat_notifications import humanize_violation_type
+        from .models import VocabularyHomeworkSession
+
+        for vs in VocabularyHomeworkSession.objects.filter(assignment=a):
+            raw_v = list(getattr(vs, "violations", None) or [])
+            if not raw_v and isinstance(vs.result, dict):
+                raw_v = list(vs.result.get("violations") or [])
+            breakdown: dict[str, int] = {}
+            for item in raw_v:
+                ev = item.get("event") if isinstance(item, dict) else str(item)
+                label = humanize_violation_type(str(ev or "violation"))
+                breakdown[label] = breakdown.get(label, 0) + 1
+            count = len(raw_v)
+            if count == 0 and isinstance(vs.result, dict):
+                count = int(vs.result.get("violationCount") or 0)
+            vocab_violations_by_student[vs.student_id] = {
+                "violationCount": count,
+                "integrityStatus": "FLAGGED" if count >= 2 else "REVIEW" if count == 1 else "CLEAN",
+                "violationBreakdown": breakdown,
+            }
         for rs in RunnerGameSession.objects.filter(assignment=a).order_by('-score', '-accuracy_percent'):
             sid = rs.student_id
             for mw in (rs.missed_words or []):
@@ -466,6 +487,55 @@ def homework_results(actor, kind, assignment_id) -> dict:
                     cur['bestStreak'] = rs.best_streak
                 if rs.accuracy_percent > cur['accuracyPercent']:
                     cur['accuracyPercent'] = round(rs.accuracy_percent, 1)
+
+    exam_violations_by_attempt: dict[str, dict] = {}
+    if a.exam_id:
+        from apps.legacy_schema.models import MockAttempt
+        from .anticheat_notifications import humanize_violation_type
+        from .models import ExamIntegrityIncident, ProctorAttemptState, ProctorEvent
+
+        attempt_ids = [s.attempt_id for s in subs.values() if s.source == 'exam_attempt' and s.attempt_id]
+        if attempt_ids:
+            attempts_map = {
+                att.id: att
+                for att in MockAttempt.objects.filter(id__in=attempt_ids).only("id", "anti_cheat_count")
+            }
+            pstates_map = {
+                ps.attempt_id: ps
+                for ps in ProctorAttemptState.objects.filter(attempt_id__in=attempt_ids)
+            }
+            breakdowns: dict[str, dict[str, int]] = {}
+            for ev in ProctorEvent.objects.filter(attempt_id__in=attempt_ids).exclude(event_type__startswith="TEACHER_"):
+                if ev.coalesced_into_id or ev.severity == "LOW":
+                    continue
+                b = breakdowns.setdefault(ev.attempt_id, {})
+                lbl = humanize_violation_type(ev.event_type)
+                b[lbl] = b.get(lbl, 0) + 1
+            for inc in ExamIntegrityIncident.objects.filter(attempt_id__in=attempt_ids):
+                b = breakdowns.setdefault(inc.attempt_id, {})
+                lbl = humanize_violation_type(inc.event_type)
+                if lbl not in b:
+                    b[lbl] = int(inc.occurrence_count or 1)
+            for aid in attempt_ids:
+                att = attempts_map.get(aid)
+                ps = pstates_map.get(aid)
+                b = breakdowns.get(aid, {})
+                v_count = max(
+                    int(getattr(att, "anti_cheat_count", 0) or 0),
+                    int(getattr(ps, "strike_count", 0) or 0),
+                    sum(b.values()),
+                )
+                istatus = (
+                    ps.integrity_status
+                    if ps and ps.integrity_status
+                    else ("FLAGGED" if v_count >= 2 else "REVIEW" if v_count == 1 else "CLEAN")
+                )
+                exam_violations_by_attempt[aid] = {
+                    "violationCount": v_count,
+                    "integrityStatus": istatus,
+                    "violationBreakdown": b,
+                }
+
     former = _former(group_id, [s for s in set(subs) | set(runner_by_student) if s not in roster])
     rows = []
     for student_id, name in list(roster.items()) + list(former.items()):
@@ -473,11 +543,20 @@ def homework_results(actor, kind, assignment_id) -> dict:
         rstat = runner_by_student.get(student_id)
         status = _hw_status(sub, a.deadline, now)
         graded = status == GRADED
+        attempt_id = sub.attempt_id if sub and sub.source == 'exam_attempt' else None
+        vinfo = (
+            exam_violations_by_attempt.get(attempt_id)
+            if attempt_id
+            else vocab_violations_by_student.get(student_id)
+        )
         rows.append(dict(studentId=student_id, name=name, removed=student_id not in roster, status=status,
                          percent=sub.score_percent if graded else None, passed=bool(sub and graded and sub.is_passed),
                          submittedAt=sub.completed_at if sub else None, submissionId=sub.id if sub else None,
-                         attemptId=sub.attempt_id if sub and sub.source == 'exam_attempt' else None,
+                         attemptId=attempt_id,
                          runnerStats=rstat,
+                         violationCount=vinfo["violationCount"] if vinfo else 0,
+                         integrityStatus=vinfo["integrityStatus"] if vinfo else "CLEAN",
+                         violationBreakdown=vinfo["violationBreakdown"] if vinfo else {},
                          canGrade=kind == 'lesson' and status == AWAITING_REVIEW and student_id in roster))
     head = dict(kind=homework_kind(a), id=a.id, title=a.title, groupId=group_id, groupName=classrooms.name(a.cohort), deadline=a.deadline,
                 minPassPercent=a.min_pass_percent, examId=a.exam_id, vocabularySetId=a.vocabulary_set_id, vocabularyMode=a.vocabulary_mode,

@@ -709,6 +709,7 @@ class VocabularyHomeworkSession(models.Model):
     questions = models.JSONField()
     mode = models.CharField(max_length=20, choices=QuizMode.choices)
     result = models.JSONField(null=True, blank=True)
+    violations = models.JSONField(default=list, blank=True)
 
     class Meta:
         db_table = "VocabularyHomeworkSession"
