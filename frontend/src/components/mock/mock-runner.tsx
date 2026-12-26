@@ -91,7 +91,7 @@ import { SubmitConfirmModal } from "./submit-confirm-modal";
 import { AdvanceConfirmModal } from "./advance-confirm-modal";
 import { clipboardDecision } from "@/lib/writing-rules";
 import { ExamToolbar, type ExamToolbarHandle } from "./exam-toolbar";
-import { examSettingsClasses, DEFAULT_EXAM_SETTINGS, EXAM_SETTINGS_EVENT, EXAM_VOLUME_EVENT, loadExamSettings, saveExamSettings, TEXT_ZOOM, timerAlert, timerTone, type ExamSettings } from "@/lib/exam-settings";
+import { examSettingsClasses, DEFAULT_EXAM_SETTINGS, EXAM_SETTINGS_EVENT, EXAM_VOLUME_EVENT, loadExamSettings, saveExamSettings, TEXT_ZOOM, type ExamSettings } from "@/lib/exam-settings";
 import { readLocal, resolveOnOpen, toDocument, touchLocal } from "@/lib/exam-workspace";
 import { ExamNotesPanel } from "./exam-notes-panel";
 import { VocabLookup } from "./vocab-lookup";
@@ -101,7 +101,16 @@ import {
   isMemoryEdit, loadQueue, persistEdit, readUnconfirmedSubmit, rememberUnconfirmedSubmit, removeEdit,
   type AnswerEdit, type AnswerReceipt, type QueuedAnswer,
 } from "@/lib/answer-queue";
+import {
+  clearExamDraft,
+  computeRetryBackoffMs,
+  loadExamDraft,
+  markExamDraftSynced,
+  saveExamDraftAnswers,
+  saveExamDraftPosition,
+} from "@/lib/exam-draft-sync";
 import { AnswerQueueBanner } from "./answer-queue-banner";
+import { IsolatedDeadlineTimer } from "./isolated-exam-timer";
 import { submitReview } from "@/lib/submit-review";
 import { requestQuestionJump } from "./cbt-section-stepper";
 import { ApiError } from "@/lib/api-client";
@@ -412,7 +421,8 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     return { ans, audio, durations, revisions };
   }, [attempt, exam]);
 
-  // Recover device edits over the last authorized server snapshot.
+  // Recover device edits & exact position over the last authorized server snapshot.
+  const [draftAtOpen] = React.useState(() => loadExamDraft(attempt.id));
   const [queuedAtStart] = React.useState(() => loadQueue(attempt.id));
   const [answers, setAnswers] = React.useState<Record<string, string>>(() => {
     const merged = { ...initial.ans };
@@ -421,9 +431,19 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   });
   const [audioSet, setAudioSet] = React.useState<Set<string>>(initial.audio);
   const [audioDurations, setAudioDurations] = React.useState(initial.durations);
-  const [selectedSection, setSelectedSection] = React.useState<number | null>(null);
-  const setActiveSection = React.useCallback((idx: number) => setSelectedSection(idx), []);
-  const [activeTaskBySkill, setActiveTaskBySkill] = React.useState<Partial<Record<"writing" | "speaking", number>>>({});
+  const [selectedSection, setSelectedSection] = React.useState<number | null>(() =>
+    typeof draftAtOpen?.position?.sectionIndex === "number" ? draftAtOpen.position.sectionIndex : null,
+  );
+  const setActiveSection = React.useCallback(
+    (idx: number) => {
+      setSelectedSection(idx);
+      saveExamDraftPosition(attempt.id, { sectionIndex: idx });
+    },
+    [attempt.id],
+  );
+  const [activeTaskBySkill, setActiveTaskBySkill] = React.useState<Partial<Record<"writing" | "speaking", number>>>(
+    () => (draftAtOpen?.position?.taskIndexBySkill as Partial<Record<"writing" | "speaking", number>> | undefined) ?? {},
+  );
 
   const resolvedSectionIndex = React.useMemo(() => {
     if (!exam?.sections || exam.sections.length === 0) return 0;
@@ -610,7 +630,14 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     }
   }, [attempt.id, bulkMutateAsync, saveItems, updateQueueState]);
 
+  const retryFailuresRef = React.useRef(0);
+  const retryTimerRef = React.useRef<number | null>(null);
+
   const flush = React.useCallback((retry = false) => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     if (saveInFlight.current || submittingRef.current || sessionElsewhereRef.current || !saveItems().length) return;
     if (!navigator.onLine) {
       setSaveState("offline");
@@ -620,19 +647,33 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     let succeeded = false;
     saveInFlight.current = savePending().then(() => {
       succeeded = true;
+      retryFailuresRef.current = 0;
+      if (edits.current.size === 0) {
+        markExamDraftSynced(attempt.id);
+      }
     }).catch((error: unknown) => {
       if (error instanceof ApiError && error.code === "EXAM_SESSION_ELSEWHERE") {
         sessionElsewhereRef.current = true;
         setSaveState("queued");
         return;
       }
-      setSaveState(navigator.onLine ? "error" : "offline");
+      if (!navigator.onLine) {
+        setSaveState("offline");
+      } else {
+        setSaveState("error");
+        retryFailuresRef.current += 1;
+        const backoff = computeRetryBackoffMs(retryFailuresRef.current);
+        retryTimerRef.current = window.setTimeout(() => {
+          retryTimerRef.current = null;
+          flush(true);
+        }, backoff);
+      }
       if (versioned || isExplainedSaveError(error)) toast.error(studentSaveErrorMessage(error));
     }).finally(() => {
       saveInFlight.current = null;
       if (succeeded && saveItems().length) setSaveRevision((revision) => revision + 1);
     });
-  }, [saveItems, savePending, versioned]);
+  }, [attempt.id, saveItems, savePending, versioned]);
 
   React.useEffect(() => {
     const id = setTimeout(flush, 1500);
@@ -657,6 +698,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       if (previous && previous.writer !== writer) removeEdit(attempt.id, qid, previous);
     } else memoryOnly.current.add(qid);
     answersRef.current = { ...answersRef.current, [qid]: val };
+    saveExamDraftAnswers(attempt.id, answersRef.current, { pendingSync: true });
     updateQueueState();
     if (!navigator.onLine) setSaveState("offline");
     setAnswers(answersRef.current);
@@ -689,15 +731,29 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   }
 
   React.useEffect(() => {
-    const retry = () => flush(true);
+    const retry = () => {
+      retryFailuresRef.current = 0;
+      if (edits.current.size) flush(true);
+      else setSaveState((prev) => (prev === "offline" || prev === "error" ? "saved" : prev));
+    };
     window.addEventListener("online", retry);
-    const onOffline = () => { if (edits.current.size) setSaveState("offline"); };
+    const onOffline = () => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      setSaveState("offline");
+    };
     window.addEventListener("offline", onOffline);
     const id = window.setInterval(flush, 10000);
     return () => {
       window.removeEventListener("online", retry);
       window.removeEventListener("offline", onOffline);
       window.clearInterval(id);
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
     };
   }, [flush]);
 
@@ -931,23 +987,18 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     listeningTimerLockedRef.current = listeningTimerLocked;
   }, [effectiveDeadline, listeningTimerLocked]);
 
-  const [remaining, setRemaining] = React.useState<number | null>(() => {
-    if (!effectiveDeadline) return null;
-    if (listeningTimerLocked) {
-      return listeningPausedRemainingMs({
-        deadlineMs: effectiveDeadline,
-        nowMs: Date.now() + serverOffset,
-        attemptStartedAtMs: attemptStartedAtMs ?? listeningOpenedAtRef.current,
-        sectionDurationMs: listeningSectionDurationMs,
-      });
-    }
-    return effectiveDeadline - Date.now() - serverOffset;
-  });
-
-  // Server clock for the deadline math below. Reading it is an effect, never
-  // render: the panel only needs second-level freshness to notice a section or
-  // the whole attempt running out of time.
-  const [serverNow, setServerNow] = React.useState<number>(() => Date.now() + serverOffset);
+  const [timerExpired, setTimerExpired] = React.useState<boolean>(() =>
+    Boolean(effectiveDeadline != null && !listeningTimerLocked && effectiveDeadline - Date.now() - serverOffset <= 0),
+  );
+  const pausedRemainingMs = React.useMemo(() => {
+    if (effectiveDeadline == null || !listeningTimerLocked) return null;
+    return listeningPausedRemainingMs({
+      deadlineMs: effectiveDeadline,
+      nowMs: Date.now() + serverOffset,
+      attemptStartedAtMs: attemptStartedAtMs ?? listeningOpenedAtRef.current,
+      sectionDurationMs: listeningSectionDurationMs,
+    });
+  }, [attemptStartedAtMs, effectiveDeadline, listeningSectionDurationMs, listeningTimerLocked, serverOffset]);
 
   // Multilevel practice/timed exams get the explicit review surface; IELTS and
   // legacy exams keep the plain submit button.
@@ -960,8 +1011,10 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
       sectionDeadlines: attempt.sectionDeadlines,
       overallDeadlineAt: attempt.overallDeadlineAt,
       deadlineAt: attempt.deadlineAt,
-    }, new Date(serverNow));
-  }, [multilevelReview, exam, answers, audioSet, attempt.flowMode, attempt.currentSkill, attempt.sectionDeadlines, attempt.overallDeadlineAt, attempt.deadlineAt, serverNow]);
+    }, new Date(Date.now() + serverOffset));
+    // Recompute when answers, review modal, or timer expiration state changes (not every second).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [multilevelReview, exam, answers, audioSet, attempt.flowMode, attempt.currentSkill, attempt.sectionDeadlines, attempt.overallDeadlineAt, attempt.deadlineAt, serverOffset, timerExpired, review, showSubmitConfirm]);
 
   // Must be declared before doSubmit and listed in its dependencies: `exam` loads
   // asynchronously, so a doSubmit memoised on the first render would keep seeing
@@ -1052,6 +1105,7 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
         toast.error(isExamTimeUp(error) ? tr("saveExpired") : versioned ? studentSubmitMessage(error) : tr("finishPendingAnswers"));
       } finally {
         if (submitted) {
+          clearExamDraft(attempt.id);
           rememberUnconfirmedSubmit(attempt.id, false);
           setSubmitUnconfirmed(false);
           if (liveRoomId) reportProgressMutate({ attemptId: attempt.id, status: "submitted" });
@@ -1105,53 +1159,17 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     }
   }, [activeQuestionIds, advanceMutateAsync, attempt.currentSkill, attempt.sections, refreshAttempt, savePending, tr]);
 
-  React.useEffect(() => {
-    if (!effectiveDeadline) {
-      setRemaining(null);
-      return;
+  const handleTimerExpire = React.useCallback(() => {
+    if (sessionElsewhereRef.current || submittingRef.current) return;
+    if (
+      Date.now() + serverOffset < overallDeadline &&
+      nextSectionOnTimeout(isFullTest, attempt.currentSkill, exam?.sections.map((section) => section.skill) ?? [])
+    ) {
+      void goNextSection(true);
+    } else {
+      void doSubmit(true);
     }
-    if (listeningTimerLocked) {
-      setRemaining(
-        listeningPausedRemainingMs({
-          deadlineMs: effectiveDeadline,
-          nowMs: Date.now() + serverOffset,
-          attemptStartedAtMs: attemptStartedAtMs ?? listeningOpenedAtRef.current,
-          sectionDurationMs: listeningSectionDurationMs,
-        }),
-      );
-      return;
-    }
-    setRemaining(effectiveDeadline - Date.now() - serverOffset);
-    let nextRetry = 0;
-    // One tick a second updates the clock and the server time together (one render, not two).
-    const id = setInterval(() => {
-      setServerNow(Date.now() + serverOffset);
-      const r = effectiveDeadline - Date.now() - serverOffset;
-      setRemaining(r);
-      if (r <= 0 && !sessionElsewhereRef.current) {
-        if (Date.now() < nextRetry || submittingRef.current) return;
-        nextRetry = Date.now() + 10000;
-        // Full test (Multilevel and IELTS): a section's time ends → the next section; only the
-        // last timed section (or a single-section attempt) hands in the exam.
-        if (Date.now() + serverOffset < overallDeadline && nextSectionOnTimeout(isFullTest, attempt.currentSkill, exam?.sections.map((section) => section.skill) ?? [])) {
-          void goNextSection(true);
-        } else void doSubmit(true);
-      }
-    }, 1000);
-    return () => clearInterval(id);
-  }, [
-    attemptStartedAtMs,
-    effectiveDeadline,
-    listeningSectionDurationMs,
-    listeningTimerLocked,
-    doSubmit,
-    serverOffset,
-    overallDeadline,
-    isFullTest,
-    attempt.currentSkill,
-    goNextSection,
-    exam,
-  ]);
+  }, [attempt.currentSkill, doSubmit, exam, goNextSection, isFullTest, overallDeadline, serverOffset]);
 
   // Listening review tugashi: full_test da keyingi bo'limga, single_skill da
   // bo'lim yagona bo'lgani uchun to'g'ridan-to'g'ri auto-submit (advanceSection
@@ -1256,10 +1274,10 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     if (index < 0) return;
     flush();
     setActiveSection(index);
-  }, [exam, flush]);
+  }, [exam, flush, setActiveSection]);
 
   const answered = exam ? countAnswered(exam, answers, audioSet) : 0;
-  const timeUp = remaining != null && remaining <= 0;
+  const timeUp = effectiveDeadline != null && !listeningTimerLocked && timerExpired;
   // Submission review: only sections the student may still open (a full test has closed earlier ones).
   const reviewData = showSubmitConfirm && exam ? submitReview(
     exam.sections,
@@ -1275,6 +1293,34 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
   const section: MockSection | undefined = exam?.sections[activeSection];
   const firstShownNumber = section?.groups?.[0]?.questions?.[0]?.displayNumber ?? section?.groups?.[0]?.questions?.[0]?.number ?? 1;
   const activeQuestionNumber = activeQuestion.section === (section?.id ?? null) ? activeQuestion.number : firstShownNumber;
+
+  // Persist exact question/section/task position locally so a reload lands on the exact spot.
+  const resumedQuestionRef = React.useRef(false);
+  React.useEffect(() => {
+    if (resumedQuestionRef.current || !section) return;
+    resumedQuestionRef.current = true;
+    const savedNum = draftAtOpen?.position?.questionNumber;
+    const savedSkill = draftAtOpen?.position?.sectionSkill;
+    if (typeof savedNum === "number" && savedNum > 0 && (!savedSkill || savedSkill === section.skill)) {
+      const targetQuestion = sectionGroupsOf(section)
+        .flatMap((g) => g.questions ?? [])
+        .find((q) => (q.displayNumber ?? q.number) === savedNum);
+      if (targetQuestion) {
+        requestQuestionJump(targetQuestion.id);
+      }
+    }
+  }, [draftAtOpen, section]);
+
+  React.useEffect(() => {
+    if (!section || attempt.status !== "in_progress") return;
+    saveExamDraftPosition(attempt.id, {
+      sectionIndex: activeSection,
+      sectionSkill: section.skill,
+      questionNumber: activeQuestionNumber,
+      taskIndexBySkill: activeTaskBySkill as Record<string, number>,
+      listeningPartIndex: practiceListeningPartIndex,
+    });
+  }, [activeQuestionNumber, activeSection, activeTaskBySkill, attempt.id, attempt.status, practiceListeningPartIndex, section]);
 
   // Live Exam Room telemetry heartbeat
   React.useEffect(() => {
@@ -1504,12 +1550,24 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
               settings={examSettings}
               onChange={updateExamSettings}
               questionTypes={sectionQuestionTypes}
-              timeLeft={remaining != null ? formatClock(remaining) : null}
+              timeLeft={effectiveDeadline != null ? formatClock(pausedRemainingMs ?? Math.max(0, effectiveDeadline - Date.now() - serverOffset)) : null}
             />
           </RunnerTools>
-          {remaining != null && (timeUp
-            ? <StatusChip tone="danger" className="h-8 text-xs"><Clock className="size-3.5" aria-hidden />{tr("timeUpChip")}</StatusChip>
-            : <Timer ms={remaining} label={t("timeLeft")} hint={timerScopeHint} warn locked={listeningTimerLocked} />)}
+          {effectiveDeadline != null && (
+            <IsolatedDeadlineTimer
+              key={`${effectiveDeadline}:${listeningTimerLocked}`}
+              deadlineMs={effectiveDeadline}
+              serverOffsetMs={serverOffset}
+              locked={listeningTimerLocked}
+              pausedRemainingMs={pausedRemainingMs}
+              label={t("timeLeft")}
+              hint={timerScopeHint}
+              warn
+              timeUpLabel={tr("timeUpChip")}
+              onExpire={handleTimerExpire}
+              onTimeUpChange={setTimerExpired}
+            />
+          )}
           {isFullTest && activeSection < exam.sections.length - 1 ? (
             <Button size="sm" variant="outline" className="hidden min-h-[40px] shrink-0 px-2.5 text-xs touch-manipulation md:inline-flex md:h-8 md:min-h-8" loading={advance.isPending} onClick={() => (multilevelReview && missingWork ? setReview("advance") : setShowAdvanceConfirm(true))}>
               {tr("nextSection")}
@@ -1555,10 +1613,27 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
           <div role="status" data-time-up className="my-1.5 shrink-0 rounded-card border border-warning-border bg-warning-bg px-3 py-2 text-sm">
             <p className="font-semibold text-warning">{tr("timeUpTitle")}</p>
             <p className="text-fg-muted">
-              {tr(isFullTest && activeSection < exam.sections.length - 1 && serverNow < overallDeadline ? "timeUpNextSection" : section?.skill === "speaking" ? "timeUpSpeaking" : "timeUpFinalizing")}
+              {tr(isFullTest && activeSection < exam.sections.length - 1 && Date.now() + serverOffset < overallDeadline ? "timeUpNextSection" : section?.skill === "speaking" ? "timeUpSpeaking" : "timeUpFinalizing")}
             </p>
           </div>
         )}
+
+        {/* Smooth background metadata preload for the next Listening part in practice mode */}
+        {section?.skill === "listening" && !isUnifiedListeningExam && (() => {
+          const currentSrc = unifiedListeningParts[practiceListeningPartIndex]?.src ?? "";
+          const nextSrc = unifiedListeningParts[practiceListeningPartIndex + 1]?.src ?? "";
+          if (!nextSrc || nextSrc === currentSrc || nextSrc.startsWith("blob:")) return null;
+          return (
+            <audio
+              key={`practice-preload-${nextSrc}`}
+              src={nextSrc}
+              preload="metadata"
+              aria-hidden="true"
+              className="hidden"
+              data-testid="listening-next-part-preload"
+            />
+          );
+        })()}
 
         {infoOpen && (
           <section id="runner-info" aria-label={tr("infoTitle")} className="my-2 max-h-[42dvh] shrink-0 space-y-3 overflow-y-auto rounded-card border border-border bg-surface p-3 text-sm sm:p-4 scrollbar-thin">
@@ -2000,45 +2075,6 @@ function formatClock(ms: number) {
   const m = Math.floor((total % 3600) / 60);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${h > 0 ? `${pad(h)}:` : ""}${pad(m)}:${pad(total % 60)}`;
-}
-
-/** Always visible. Flashes after 10:00 and 5:00 in Reading/Writing; danger colour in the last minute. */
-function Timer({ ms, label, hint, warn, locked = false }: { ms: number; label: string; hint?: string; warn: boolean; locked?: boolean }) {
-  const t = useTranslations("mock.examTools");
-  const alert = locked ? "none" : timerAlert(ms, warn);
-  const tone = locked ? "normal" : timerTone(ms);
-  const notice = alert === "five" ? t("timeWarning", { minutes: 5 }) : alert === "one" ? t("timeWarningOne") : "";
-  return (
-    <span className="relative inline-flex shrink-0">
-      <span
-        className={cn(
-          "inline-flex h-9 items-center gap-1.5 rounded-control border px-2 text-sm font-semibold tabular-nums transition-colors duration-base sm:px-2.5 sm:text-base md:h-8",
-          tone === "danger" ? "border-danger-border bg-danger-bg text-danger" : tone === "warning" ? "border-warning-border bg-warning-bg text-warning" : "border-border bg-surface text-fg",
-        )}
-        role="timer"
-        aria-label={`${label}: ${formatClock(ms)}`}
-        title={locked ? t("listeningTimerLocked") : hint}
-        data-timer-alert={alert}
-        data-timer-tone={tone}
-        data-timer-locked={locked ? "true" : undefined}
-      >
-        <Clock className="size-3.5 sm:size-4" aria-hidden />
-        {formatClock(ms)}
-      </span>
-      {/* A calm notice under the clock for ten seconds at 5:00 and 1:00; screen readers hear it once. */}
-      <span
-        aria-live="assertive"
-        data-timer-notice
-        className={cn(
-          "pointer-events-none absolute right-0 top-full z-30 mt-2 whitespace-nowrap rounded-control border px-3 py-1.5 text-sm font-medium shadow-e2",
-          tone === "danger" ? "border-danger-border bg-surface text-danger" : "border-warning-border bg-surface text-warning",
-          notice ? "anim-fade" : "sr-only",
-        )}
-      >
-        {notice}
-      </span>
-    </span>
-  );
 }
 
 export function GuidedMultilevelGroups({

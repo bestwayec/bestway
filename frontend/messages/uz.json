@@ -5826,5 +5826,42 @@
     "overrideSaved": "Ball saqlandi va umumiy natija qayta hisoblandi.",
     "overrideFailed": "O'zgartirishni saqlab bo'lmadi.",
     "invalidScore": "Ruxsat etilgan oraliqda to'g'ri ball kiriting."
+  },
+  "examSync": {
+    "offlineSavedLocally": "Oflayn — lokal saqlandi",
+    "synced": "Sinxronlandi",
+    "saving": "Saqlanmoqda…",
+    "retrying": "Qayta urinilmoqda…",
+    "syncError": "Sinxronlashda xatolik",
+    "retrySync": "Qayta urinish",
+    "timeWarningFive": "5 daqiqa qoldi",
+    "timeWarningOne": "1 daqiqa qoldi",
+    "timeUpAutoSubmit": "Vaqt tugadi — saqlangan javoblar topshirilmoqda…",
+    "offlineSubmitQueued": "Siz oflaynsiz — javoblaringiz lokal saqlandi, internet ulanganda topshirishingiz mumkin."
+  },
+  "examAnalytics": {
+    "title": "Zaif tomonlar va keyingi qadam",
+    "subtitle": "Yakunlangan imtihonlaringiz asosida eng ko'p e'tibor talab qiladigan savol turlari",
+    "overallAccuracy": "Umumiy aniqlik",
+    "attemptsAnalyzed": "{count} ta yakunlangan imtihon",
+    "answeredSummary": "{correct}/{total} to'g'ri",
+    "mistakesCount": "{count} ta xato",
+    "reviewMistakes": "Xatolarni ko'rish / qayta ishlash",
+    "retryExam": "Qayta mashq qilish",
+    "viewAllResults": "Barcha natijalar",
+    "emptyTitle": "Hozircha xatolar tahlili yo'q",
+    "emptyHint": "Zaif savol turlarini va bir bosishda xatolarni ko'rib chiqish uchun IELTS, SAT, Multilevel yoki General English imtihonini yakunlang.",
+    "emptyCta": "Imtihonni boshlash",
+    "loadError": "Imtihon tahlilini yuklab bo'lmadi.",
+    "fromExam": "So'nggi: {title}",
+    "skills": {
+      "reading": "Reading",
+      "listening": "Listening",
+      "writing": "Writing",
+      "speaking": "Speaking",
+      "math": "Matematika",
+      "grammar": "Grammatika",
+      "general": "Umumiy"
+    }
   }
 }

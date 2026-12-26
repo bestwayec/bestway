@@ -66,15 +66,18 @@ def assert_complete(attempt, sections, answers, now):
 
 
 def band_tables():
+    key_map = {
+        'ieltsBandListening': 'listening',
+        'ieltsBandReadingAcademic': 'readingAcademic',
+        'ieltsBandReadingGeneral': 'readingGeneral',
+    }
     result = {}
-    for key, name in [('listening','ieltsBandListening'), ('readingAcademic','ieltsBandReadingAcademic'), ('readingGeneral','ieltsBandReadingGeneral')]:
-        row = Setting.objects.filter(key=name).first()
-        if row:
-            try:
-                value = json.loads(row.value) if isinstance(row.value, str) else row.value
-                result[key] = scoring.parse_band_table(value)
-            except (ValueError, TypeError):
-                pass
+    for row in Setting.objects.filter(key__in=key_map.keys()).only('key', 'value'):
+        try:
+            value = json.loads(row.value) if isinstance(row.value, str) else row.value
+            result[key_map[row.key]] = scoring.parse_band_table(value)
+        except (ValueError, TypeError):
+            pass
     return result
 
 
@@ -91,7 +94,7 @@ def submit(actor, attempt_id, skills=None, *, force=False, in_flight_answers=Non
     if force:
         if proctor_authorized:
             from apps.legacy_schema.models import MockAttempt
-            attempt = MockAttempt.objects.select_for_update().filter(id=attempt_id).first()
+            attempt = MockAttempt.objects.select_for_update().select_related('exam').filter(id=attempt_id).first()
             if attempt is None:
                 attempts.fail('MOCK_ATTEMPT_NOT_FOUND', 'Urinish topilmadi', 404)
         else:
@@ -125,10 +128,9 @@ def submit(actor, attempt_id, skills=None, *, force=False, in_flight_answers=Non
         except Exception:
             pass
     exam = attempt.exam
-    sections = mock_catalog.shape_exam(exam, True)['sections']
-    sections = scope_sections(attempt, sections)
+    all_sections = mock_catalog.shape_exam(exam, True)['sections']
+    sections = scope_sections(attempt, all_sections)
     if is_partial(attempt) and not sections:
-        all_sections = mock_catalog.shape_exam(exam, True)['sections']
         curr = getattr(attempt, 'current_skill', None)
         sections = [s for s in all_sections if s['skill'] == curr] if curr else all_sections
     rows = list(MockAnswer.objects.filter(attempt_id=attempt.id))

@@ -24,6 +24,7 @@ import { formatPhone, isSafeHref } from "@/lib/utils";
 import { ExamTrackSelector } from './exam-track-selector';
 import { ScorePredictionCard } from "@/components/dashboard/score-prediction-card";
 import { ResultsProgressCard } from "@/components/profile/results-progress-card";
+import { WeakAreasAnalyticsCard } from "@/components/profile/weak-areas-analytics-card";
 import { isFinished } from "@/lib/results-progress";
 import { AttemptScoreSummary } from "@/components/mock/attempt-score-summary";
 
@@ -166,6 +167,7 @@ export function ProfileView() {
           )}
           <ScorePredictionCard attempts={attempts} />
           <ResultsProgressCard attempts={attempts} loading={attemptsQ.isLoading} />
+          <WeakAreasAnalyticsCard />
 
           {/* Student Stats & Recent Mock Results */}
           <Card className="rounded-card border border-border bg-surface p-5 sm:p-6">

@@ -21,6 +21,7 @@ import {
   parseSatSprPreview,
 } from "@/lib/sat";
 import { objectiveOptions } from "@/lib/objective-question";
+import { loadExamDraft, saveExamDraftPosition } from "@/lib/exam-draft-sync";
 import type { MockGroup, MockQuestion, MockSection, MockSkill } from "@/lib/types";
 import { CbtAnnotatedText } from "./cbt-annotated-text";
 import { EXAM_JUMP_EVENT } from "./cbt-section-stepper";
@@ -110,7 +111,7 @@ function isChoiceSelected(
  * - Immediate solid active MCQ selection + live answered counter (e.g. 1/22), Previous/Next,
  *   clickable 1..N question numbers, and "Question X of N" Review Section popover.
  */
-export function SatBluebookRunner({
+export const SatBluebookRunner = React.memo(function SatBluebookRunner({
   attemptId,
   skill,
   sectionTitle,
@@ -154,11 +155,20 @@ export function SatBluebookRunner({
   }, [groups]);
 
   const posKey = `bw_sat_pos_${attemptId}_${skill}`;
+  const draftPosScope = `sat:${attemptId}:${skill}`;
   const elimKey = `bw_sat_eliminated_${attemptId}`;
 
   const [activeIndex, setActiveIndex] = React.useState<number>(() => {
     if (typeof window === "undefined") return 0;
     try {
+      const draft = loadExamDraft(draftPosScope);
+      if (draft?.position?.questionId) {
+        const byId = items.findIndex((item) => item.question.id === draft.position.questionId);
+        if (byId >= 0) return byId;
+      }
+      if (typeof draft?.position?.questionIndex === "number" && draft.position.questionIndex >= 0 && draft.position.questionIndex < items.length) {
+        return draft.position.questionIndex;
+      }
       const savedQid = sessionStorage.getItem(posKey);
       if (savedQid) {
         const idx = items.findIndex((item) => item.question.id === savedQid);
@@ -212,16 +222,18 @@ export function SatBluebookRunner({
   const current = items[safeIndex];
 
   React.useEffect(() => {
-    if (safeIndex !== activeIndex) setActiveIndex(safeIndex);
-  }, [safeIndex, activeIndex]);
-
-  React.useEffect(() => {
     if (!current) return;
     onActiveQuestionChange?.(current.displayNumber);
+    saveExamDraftPosition(draftPosScope, {
+      sectionSkill: skill,
+      questionId: current.question.id,
+      questionIndex: safeIndex,
+      questionNumber: current.displayNumber,
+    });
     try {
       sessionStorage.setItem(posKey, current.question.id);
     } catch {}
-  }, [current, onActiveQuestionChange, posKey]);
+  }, [current, draftPosScope, onActiveQuestionChange, posKey, safeIndex, skill]);
 
   // Keep active pill scrolled into view in the bottom number strip
   React.useEffect(() => {
@@ -888,4 +900,4 @@ export function SatBluebookRunner({
       )}
     </div>
   );
-}
+});

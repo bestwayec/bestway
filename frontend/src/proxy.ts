@@ -35,6 +35,7 @@ const PROTECTED_PREFIXES = [
   "/settings",
   "/audit",
   "/profile",
+  "/results",
   "/my",
   "/children",
   "/tests",

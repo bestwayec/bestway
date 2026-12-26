@@ -316,6 +316,15 @@ def entry_exam_override_view(request, exam_id: str, attempt_id: str):
 
 
 @api_view(['GET'])
+@permission_classes([Authenticated])
+def student_exam_analytics_view(request):
+    """Aggregate student accuracy by question type / skill and top 3 weakest areas (zero N+1)."""
+    from . import student_exam_analytics
+
+    return success(student_exam_analytics.get_student_exam_analytics(request.user))
+
+
+@api_view(['GET'])
 @permission_classes([roles('teacher', 'admin', 'super_admin')])
 def entry_exam_results_view(request, exam_id: str):
     """Return Entry Exam results table data for Teacher/Admin (403 for students, zero N+1)."""

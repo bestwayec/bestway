@@ -449,6 +449,9 @@ def upsert_answer(attempt_id, question_id, response, edited_at=None):
         create_defaults=dict(id=new_id(), response=response, updated_at=stamp, is_graded=False))
 
 
+_DEFAULT_UPSERT_ANSWER = upsert_answer
+
+
 def edit_time(item, now):
     """When the student made this edit, on the server clock (the client adds its
     server offset). Never in the future; None for clients that do not send it."""
@@ -469,9 +472,8 @@ def save_answers(actor, attempt_id, items, *, bulk=False):
         assert_in_progress(attempt)
         proctoring.assert_not_proctor_locked(attempt)
         assert_time(attempt)
-        if not bulk:
-            assert_question(attempt, items[0]['questionId'])
-        valid = questions(attempt, [a['questionId'] for a in items])
+        requested_ids = [a['questionId'] for a in items]
+        valid = questions(attempt, requested_ids)
         assert_program(actor, attempt)
         if attempt.flow_mode == 'full_test':
             for question in valid:
@@ -479,21 +481,52 @@ def save_answers(actor, attempt_id, items, *, bulk=False):
                 if skill != attempt.current_skill or skill in (getattr(attempt, 'submitted_sections', None) or []):
                     fail('SECTION_LOCKED', 'Question outside the active section', 403)
         valid_ids = {q.id for q in valid}
-        foreign = sorted({a['questionId'] for a in items} - valid_ids)
+        foreign = sorted(set(requested_ids) - valid_ids)
         if foreign:
             # Reject the whole batch: silently dropping ids made the client show
             # "Save failed" with no reason while some answers were never stored.
             _fail_foreign(foreign)
+        use_batch = upsert_answer is _DEFAULT_UPSERT_ANSWER
         # Last edit wins, by edit time on the server clock: an edit queued offline (or
         # made in an older tab) does not overwrite a newer saved answer. The newer
         # value is returned so the client can show it.
         if not any('baseRevision' in item or item.get('editedAt') is not None for item in items):
-            # Clients that send no edit time (desktop, older web builds): unchanged behaviour.
+            # Clients that send no edit time (desktop, older web builds): unchanged behaviour,
+            # batched into O(1) SQL queries instead of N update_or_create round-trips.
+            if not use_batch:
+                for item in items:
+                    upsert_answer(attempt.id, item['questionId'], item['response'])
+                return {'saved': len(items)} if bulk else True
+            now = timezone.now()
+            stored = {
+                row.question_id: row
+                for row in MockAnswer.objects.filter(attempt_id=attempt.id, question_id__in=valid_ids)
+            }
+            deduped = {}
             for item in items:
-                upsert_answer(attempt.id, item['questionId'], item['response'])
+                deduped[item['questionId']] = item['response']
+            to_create, to_update = [], []
+            for qid, resp in deduped.items():
+                existing = stored.get(qid)
+                if existing is None:
+                    to_create.append(MockAnswer(
+                        id=new_id(), attempt_id=attempt.id, question_id=qid,
+                        response=resp, updated_at=now, is_graded=False,
+                    ))
+                else:
+                    existing.response = resp
+                    existing.updated_at = now
+                    to_update.append(existing)
+            if to_create:
+                MockAnswer.objects.bulk_create(to_create)
+            if to_update:
+                MockAnswer.objects.bulk_update(to_update, ['response', 'updated_at'], batch_size=500)
             return {'saved': len(items)} if bulk else True
         now = timezone.now()
-        stored = {row.question_id: row for row in MockAnswer.objects.filter(attempt_id=attempt.id, question_id__in=[a['questionId'] for a in items])}
+        stored = {
+            row.question_id: row
+            for row in MockAnswer.objects.filter(attempt_id=attempt.id, question_id__in=valid_ids)
+        }
         latest = {}
         for item in items:
             edited = edit_time(item, now)
@@ -502,6 +535,7 @@ def save_answers(actor, attempt_id, items, *, bulk=False):
                 continue
             latest[item['questionId']] = (item, edited)
         stale, receipts = {}, {}
+        to_create, to_update = [], []
         for question_id, (item, edited) in latest.items():
             row = stored.get(question_id)
             saved_at = aware(row.updated_at) if row is not None else None
@@ -520,7 +554,19 @@ def save_answers(actor, attempt_id, items, *, bulk=False):
                     stamp = now.replace(microsecond=now.microsecond // 1000 * 1000)
                     if saved_at is not None:
                         stamp = max(stamp, saved_at + timedelta(milliseconds=1))
-                    upsert_answer(attempt.id, question_id, item['response'], stamp)
+                    if not use_batch:
+                        upsert_answer(attempt.id, question_id, item['response'], stamp)
+                    elif row is None:
+                        new_row = MockAnswer(
+                            id=new_id(), attempt_id=attempt.id, question_id=question_id,
+                            response=item['response'], updated_at=stamp, is_graded=False,
+                        )
+                        stored[question_id] = new_row
+                        to_create.append(new_row)
+                    else:
+                        row.response = item['response']
+                        row.updated_at = stamp
+                        to_update.append(row)
                     status, revision = 'saved', iso(stamp)
             elif edited is not None and saved_at is not None and (
                 saved_at > edited or (saved_at == edited and row.response != item['response'])
@@ -530,11 +576,27 @@ def save_answers(actor, attempt_id, items, *, bulk=False):
             else:
                 stamp = edited or now
                 stamp = stamp.replace(microsecond=stamp.microsecond // 1000 * 1000)
-                upsert_answer(attempt.id, question_id, item['response'], stamp)
+                if not use_batch:
+                    upsert_answer(attempt.id, question_id, item['response'], stamp)
+                elif row is None:
+                    new_row = MockAnswer(
+                        id=new_id(), attempt_id=attempt.id, question_id=question_id,
+                        response=item['response'], updated_at=stamp, is_graded=False,
+                    )
+                    stored[question_id] = new_row
+                    to_create.append(new_row)
+                else:
+                    row.response = item['response']
+                    row.updated_at = stamp
+                    to_update.append(row)
                 status, revision = 'saved', iso(stamp)
             receipts[question_id] = dict(editedAt=item.get('editedAt'), status=status, revision=revision)
             if status == 'conflict':
                 receipts[question_id]['response'] = row.response if row is not None else ''
+        if to_create:
+            MockAnswer.objects.bulk_create(to_create)
+        if to_update:
+            MockAnswer.objects.bulk_update(to_update, ['response', 'updated_at'], batch_size=500)
         if not bulk:
             return True
         result = {'saved': len(items), 'receipts': receipts}
@@ -763,7 +825,13 @@ def media_phase(actor, attempt_id, entity_id, kind, play=False):
             fail('QUESTION_NOT_IN_EXAM', 'Media skill is outside the selected practice scope', 403)
         groups = list(MockQuestionGroup.objects.filter(section__exam_id=attempt.exam_id,
             section__skill=kind).order_by('sort_order'))
-        grouped = [list(MockQuestion.objects.filter(group_id=g.id).order_by('sort_order')) for g in groups]
+        if len(groups) == 1:
+            grouped = [list(MockQuestion.objects.filter(group_id__in=[groups[0].id]).order_by('sort_order'))]
+        else:
+            q_by_group = {}
+            for q in MockQuestion.objects.filter(group_id__in=[g.id for g in groups]).order_by('sort_order'):
+                q_by_group.setdefault(getattr(q, 'group_id', None), []).append(q)
+            grouped = [q_by_group.get(g.id, []) for g in groups]
         gi = next((i for i, g in enumerate(groups) if g.id == entity_id), -1) if kind == 'listening' else next((i for i, qs in enumerate(grouped) if any(q.id == entity_id for q in qs)), -1)
         if gi < 0:
             fail('QUESTION_NOT_IN_EXAM', 'Media task not in exam')

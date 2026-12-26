@@ -25,6 +25,9 @@ import { Card } from "@/components/ui/card";
 import { Input, Textarea } from "@/components/ui/input";
 import { ExamLocker } from "@/components/mock/exam-locker";
 import { ExamProgressBar } from "@/components/mock/exam-response-progress";
+import { ExamSyncPill } from "@/components/mock/exam-sync-pill";
+import { IsolatedCountdownTimer } from "@/components/mock/isolated-exam-timer";
+import { loadExamDraft, useExamDraftSync } from "@/lib/exam-draft-sync";
 import { api } from "@/lib/api-client";
 import {
   DEFAULT_GENERAL_ENGLISH_EXAM,
@@ -51,11 +54,8 @@ export interface GeneralEnglishExamRunnerProps {
   autoStart?: boolean;
 }
 
-function formatSeconds(sec: number): string {
-  const safe = Math.max(0, Math.floor(sec));
-  const mins = Math.floor(safe / 60);
-  const rem = safe % 60;
-  return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+function isGeExamPart(val: unknown): val is GeExamPart {
+  return val === "grammar" || val === "reading" || val === "writing";
 }
 
 /**
@@ -80,15 +80,54 @@ export function GeneralEnglishExamRunner({
   const isEntry = isEntryExamSpec(rawSpec);
   const spec = isEntry ? DEFAULT_GENERAL_ENGLISH_EXAM : rawSpec;
 
+  const draftKey = `ge:${selectedExamId || "default"}`;
+  const [initialDraft] = React.useState(() => loadExamDraft(draftKey));
+
   const [started, setStarted] = React.useState(autoStart);
-  const [activePart, setActivePart] = React.useState<GeExamPart>("grammar");
-  const [answers, setAnswers] = React.useState<Record<string, string>>({});
+  const [activePart, setActivePart] = React.useState<GeExamPart>(() =>
+    isGeExamPart(initialDraft?.position?.partId) ? initialDraft.position.partId : "grammar",
+  );
+  const [answers, setAnswers] = React.useState<Record<string, string>>(() => initialDraft?.answers ?? {});
+  const answersRef = React.useRef(answers);
+  React.useEffect(() => {
+    answersRef.current = answers;
+  }, [answers]);
   const [violations, setViolations] = React.useState<Array<{ event: string; at: string }>>([]);
   const [submitting, setSubmitting] = React.useState(false);
   const [result, setResult] = React.useState<GeExamEvaluationResult | null>(null);
   const defaultSeconds = (spec.durationMinutes || 45) * 60;
-  const [secondsLeft, setSecondsLeft] = React.useState(defaultSeconds);
+  const [timerInitialSeconds, setTimerInitialSeconds] = React.useState<number>(() =>
+    typeof initialDraft?.secondsLeft === "number" && initialDraft.secondsLeft > 0
+      ? initialDraft.secondsLeft
+      : defaultSeconds,
+  );
+  const [timerKey, setTimerKey] = React.useState(0);
   const [sessionId, setSessionId] = React.useState(() => `ge-exam-${Date.now()}`);
+
+  const draftSync = useExamDraftSync({
+    scopeKey: draftKey,
+    enabled: started && !result && !isEntry,
+  });
+
+  const updateAnswer = React.useCallback(
+    (qid: string, value: string) => {
+      setAnswers((prev) => {
+        const next = { ...prev, [qid]: value };
+        answersRef.current = next;
+        draftSync.persistAnswers(next);
+        return next;
+      });
+    },
+    [draftSync],
+  );
+
+  const selectPart = React.useCallback(
+    (part: GeExamPart) => {
+      setActivePart(part);
+      draftSync.persistPosition({ partId: part });
+    },
+    [draftSync],
+  );
 
   const totalQuestions =
     spec.parts.grammar.length + spec.parts.reading.questions.length + spec.parts.writing.length;
@@ -100,15 +139,6 @@ export function GeneralEnglishExamRunner({
     ];
     return ids.filter((id) => (answers[id] ?? "").trim().length > 0).length;
   }, [spec, answers]);
-
-  // Countdown timer while exam is active
-  React.useEffect(() => {
-    if (!started || result) return;
-    const id = window.setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [started, result]);
 
   const violationCountRef = React.useRef(0);
 
@@ -145,41 +175,52 @@ export function GeneralEnglishExamRunner({
   );
 
   const handleStartExam = () => {
+    draftSync.clearDraft();
     setSessionId(`ge-exam-${Date.now()}`);
     violationCountRef.current = 0;
     setAnswers({});
+    answersRef.current = {};
     setViolations([]);
     setResult(null);
     setActivePart("grammar");
-    setSecondsLeft((spec.durationMinutes || 45) * 60);
+    setTimerInitialSeconds((spec.durationMinutes || 45) * 60);
+    setTimerKey((k) => k + 1);
     setStarted(true);
   };
 
-  const handleSubmitExam = async () => {
-    if (submitting) return;
+  const submittingRef = React.useRef(false);
+  const handleSubmitExam = React.useCallback(async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     try {
+      await draftSync.flushPending();
+      const latestAnswers = answersRef.current;
       if (!disableRemoteEval) {
         const remote = await api.post<GeExamEvaluationResult>("/general-english/evaluate-exam", {
           examId: selectedExamId || undefined,
           examSpec: selectedExamId ? undefined : spec,
-          answers,
+          answers: latestAnswers,
           violations: violations.map((v) => v.event),
           useAiFallback: true,
         });
         if (remote && remote.cefrLevel) {
+          draftSync.clearDraft();
           setResult(remote);
           return;
         }
       }
-      setResult(evaluateGeneralEnglishExamLocal(spec, answers, violations.length));
+      draftSync.clearDraft();
+      setResult(evaluateGeneralEnglishExamLocal(spec, latestAnswers, violations.length));
     } catch {
       // Never crash offline — deterministic fallback produces exact CEFR & IELTS readiness
-      setResult(evaluateGeneralEnglishExamLocal(spec, answers, violations.length));
+      draftSync.clearDraft();
+      setResult(evaluateGeneralEnglishExamLocal(spec, answersRef.current, violations.length));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
-  };
+  }, [disableRemoteEval, draftSync, selectedExamId, spec, violations]);
 
   if (isEntry) {
     return (
@@ -444,7 +485,11 @@ export function GeneralEnglishExamRunner({
             <Badge variant="brand" size="sm">{t("proctoredBadge")}</Badge>
             <h2 className="truncate text-sm font-bold text-fg">{spec.title}</h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ExamSyncPill
+              status={draftSync.status}
+              onRetry={() => void draftSync.flushPending()}
+            />
             <span
               data-testid="ge-violation-count"
               className={cn(
@@ -457,13 +502,14 @@ export function GeneralEnglishExamRunner({
               <ShieldAlert className="size-3.5" aria-hidden />
               {t("violationsShort", { count: violations.length })}
             </span>
-            <span
-              data-testid="ge-exam-timer"
-              className="inline-flex items-center gap-1 rounded-full border border-border bg-bg-subtle px-2.5 py-0.5 text-xs font-bold tabular-nums text-fg"
-            >
-              <Clock className="size-3.5 text-brand" aria-hidden />
-              {formatSeconds(secondsLeft)}
-            </span>
+            <IsolatedCountdownTimer
+              key={timerKey}
+              active={started && !result}
+              initialSeconds={timerInitialSeconds}
+              testId="ge-exam-timer"
+              onExpire={() => void handleSubmitExam()}
+              onSnapshot={draftSync.persistTimerSnapshot}
+            />
             <Button
               type="button"
               size="sm"
@@ -499,7 +545,7 @@ export function GeneralEnglishExamRunner({
               role="tab"
               aria-selected={activePart === id}
               data-testid={`ge-exam-tab-${id}`}
-              onClick={() => setActivePart(id)}
+              onClick={() => selectPart(id)}
               className={cn(
                 "inline-flex min-h-9 items-center gap-1.5 rounded-field px-3 text-xs font-semibold transition-colors sm:text-sm",
                 activePart === id
@@ -543,7 +589,7 @@ export function GeneralEnglishExamRunner({
                               role="radio"
                               aria-checked={selected}
                               data-testid={`ge-gr-opt-${q.id}-${letter}`}
-                              onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
+                              onClick={() => updateAnswer(q.id, opt)}
                               className={cn(
                                 "flex min-h-10 items-center gap-2 rounded-field border px-3 py-2 text-left text-sm font-medium transition-colors",
                                 selected
@@ -560,7 +606,7 @@ export function GeneralEnglishExamRunner({
                     ) : (
                       <Input
                         value={val}
-                        onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                        onChange={(e) => updateAnswer(q.id, e.target.value)}
                         placeholder={q.kind === "error_correction" ? t("errorCorrectionPlaceholder") : t("gapPlaceholder")}
                         data-testid={`ge-gr-input-${q.id}`}
                         className="max-w-xl bg-surface text-sm"
@@ -604,7 +650,7 @@ export function GeneralEnglishExamRunner({
                                 role="radio"
                                 aria-checked={selected}
                                 data-testid={`ge-rd-opt-${q.id}-${letter}`}
-                                onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
+                                onClick={() => updateAnswer(q.id, opt)}
                                 className={cn(
                                   "flex w-full items-center gap-2 rounded-field border px-3 py-2 text-left text-sm font-medium transition-colors",
                                   selected
@@ -621,7 +667,7 @@ export function GeneralEnglishExamRunner({
                       ) : (
                         <Input
                           value={val}
-                          onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                          onChange={(e) => updateAnswer(q.id, e.target.value)}
                           placeholder={t("gapPlaceholder")}
                           data-testid={`ge-rd-input-${q.id}`}
                           className="max-w-xs bg-surface text-sm"
@@ -653,7 +699,7 @@ export function GeneralEnglishExamRunner({
                     {q.hint && <p className="text-xs text-fg-muted">{q.hint}</p>}
                     <Textarea
                       value={val}
-                      onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                      onChange={(e) => updateAnswer(q.id, e.target.value)}
                       placeholder={isUzToEn ? t("translationEnPlaceholder") : t("translationUzPlaceholder")}
                       data-testid={`ge-wr-input-${q.id}`}
                       rows={2}
@@ -674,7 +720,7 @@ export function GeneralEnglishExamRunner({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => setActivePart(activePart === "writing" ? "reading" : "grammar")}
+                onClick={() => selectPart(activePart === "writing" ? "reading" : "grammar")}
               >
                 {t("prevPart")}
               </Button>
@@ -685,7 +731,7 @@ export function GeneralEnglishExamRunner({
               <Button
                 type="button"
                 size="sm"
-                onClick={() => setActivePart(activePart === "grammar" ? "reading" : "writing")}
+                onClick={() => selectPart(activePart === "grammar" ? "reading" : "writing")}
                 data-testid="ge-next-part-btn"
               >
                 {t("nextPart")}

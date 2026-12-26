@@ -40,6 +40,7 @@ import { NamePromptCard } from "@/components/dashboard/name-prompt-card";
 import { LiveExamPinCard } from "@/components/mock/live-exam-pin-card";
 import { StudentAssignmentsWidget } from "@/components/dashboard/StudentAssignmentsWidget";
 import { TodayCard } from "@/components/dashboard/today-card";
+import { WeakAreasAnalyticsCard } from "@/components/profile/weak-areas-analytics-card";
 import { useGroups } from "@/hooks/use-groups";
 import { useMe } from "@/hooks/use-me";
 import { apiClient } from "@/lib/api-client";
@@ -327,6 +328,8 @@ export function StudentDashboard() {
         <StatTile label={ts("completedTests")} value={attemptsFailed ? "—" : completedCount}
           hint={attemptsFailed ? tc("unknownError") : undefined} icon={CheckCircle2} />
       </div>
+
+      <WeakAreasAnalyticsCard compact />
 
       {examsLoading ? <Skeleton className="h-32 rounded-card" /> : examsFailed ? (
         <ErrorState title={tc("unknownError")} action={<Button variant="outline" onClick={() => void refetchExams()}>{tc("retry")}</Button>} />

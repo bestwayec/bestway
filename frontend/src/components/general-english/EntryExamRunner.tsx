@@ -25,6 +25,9 @@ import { Card } from "@/components/ui/card";
 import { Input, Textarea } from "@/components/ui/input";
 import { ExamLocker } from "@/components/mock/exam-locker";
 import { ExamProgressBar } from "@/components/mock/exam-response-progress";
+import { ExamSyncPill } from "@/components/mock/exam-sync-pill";
+import { IsolatedCountdownTimer } from "@/components/mock/isolated-exam-timer";
+import { loadExamDraft, useExamDraftSync } from "@/lib/exam-draft-sync";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api-client";
 import {
@@ -45,11 +48,8 @@ export interface EntryExamRunnerProps {
   autoStart?: boolean;
 }
 
-function formatSeconds(sec: number): string {
-  const safe = Math.max(0, Math.floor(sec));
-  const mins = Math.floor(safe / 60);
-  const rem = safe % 60;
-  return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+function isEntryPartKey(val: unknown): val is EntryPartKey {
+  return val === "partA" || val === "partB" || val === "partC" || val === "partD";
 }
 
 function groupGrammarBySubsection(items: EntryExamGrammarItem[]): Array<{ key: string; label: string; items: EntryExamGrammarItem[] }> {
@@ -82,17 +82,58 @@ export function EntryExamRunner({
   autoStart = false,
 }: EntryExamRunnerProps) {
   const t = useTranslations("generalEnglish");
+  const tSync = useTranslations("examSync");
   const maxScores = React.useMemo(() => computeEntryExamMaxScores(spec), [spec]);
   const grammarGroups = React.useMemo(() => groupGrammarBySubsection(spec.parts.partC), [spec.parts.partC]);
 
+  const draftKey = `entry:${examId || "preview"}`;
+  const [initialDraft] = React.useState(() => loadExamDraft(draftKey));
+
   const [started, setStarted] = React.useState(autoStart);
-  const [activePart, setActivePart] = React.useState<EntryPartKey>("partA");
-  const [answers, setAnswers] = React.useState<Record<string, string>>({});
+  const [activePart, setActivePart] = React.useState<EntryPartKey>(() =>
+    isEntryPartKey(initialDraft?.position?.partId) ? initialDraft.position.partId : "partA",
+  );
+  const [answers, setAnswers] = React.useState<Record<string, string>>(() => initialDraft?.answers ?? {});
+  const answersRef = React.useRef(answers);
+  React.useEffect(() => {
+    answersRef.current = answers;
+  }, [answers]);
   const [violations, setViolations] = React.useState<Array<{ event: string; at: string }>>([]);
   const [submitting, setSubmitting] = React.useState(false);
   const [result, setResult] = React.useState<EntryExamAttemptResult | null>(null);
-  const [secondsLeft, setSecondsLeft] = React.useState(() => (spec.durationMinutes || 60) * 60);
+  const defaultSeconds = (spec.durationMinutes || 60) * 60;
+  const [timerInitialSeconds, setTimerInitialSeconds] = React.useState<number>(() =>
+    typeof initialDraft?.secondsLeft === "number" && initialDraft.secondsLeft > 0
+      ? initialDraft.secondsLeft
+      : defaultSeconds,
+  );
+  const [timerKey, setTimerKey] = React.useState(0);
   const [sessionId, setSessionId] = React.useState(() => `entry-exam-${Date.now()}`);
+
+  const draftSync = useExamDraftSync({
+    scopeKey: draftKey,
+    enabled: started && !result,
+  });
+
+  const updateAnswer = React.useCallback(
+    (qid: string, value: string) => {
+      setAnswers((prev) => {
+        const next = { ...prev, [qid]: value };
+        answersRef.current = next;
+        draftSync.persistAnswers(next);
+        return next;
+      });
+    },
+    [draftSync],
+  );
+
+  const selectPart = React.useCallback(
+    (part: EntryPartKey) => {
+      setActivePart(part);
+      draftSync.persistPosition({ partId: part });
+    },
+    [draftSync],
+  );
 
   const totalItems =
     spec.parts.partA.length +
@@ -120,14 +161,6 @@ export function EntryExamRunner({
     }
     return count;
   }, [spec, answers]);
-
-  React.useEffect(() => {
-    if (!started || result) return;
-    const id = window.setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [started, result]);
 
   // Poll while background AI translation grading is PENDING / PROCESSING
   React.useEffect(() => {
@@ -181,34 +214,47 @@ export function EntryExamRunner({
   );
 
   const handleStart = () => {
+    draftSync.clearDraft();
     setSessionId(`entry-exam-${Date.now()}`);
     violationCountRef.current = 0;
     setAnswers({});
+    answersRef.current = {};
     setViolations([]);
     setResult(null);
     setActivePart("partA");
-    setSecondsLeft((spec.durationMinutes || 60) * 60);
+    setTimerInitialSeconds((spec.durationMinutes || 60) * 60);
+    setTimerKey((k) => k + 1);
     setStarted(true);
   };
 
-  const handleSubmit = async () => {
-    if (submitting) return;
+  const submittingRef = React.useRef(false);
+  const handleSubmit = React.useCallback(async () => {
+    if (submittingRef.current) return;
+    if (!disableRemoteEval && examId && typeof navigator !== "undefined" && navigator.onLine === false) {
+      toast.warning(tSync("offlineSubmitQueued"));
+      return;
+    }
+    submittingRef.current = true;
     setSubmitting(true);
     try {
+      await draftSync.flushPending();
+      const latestAnswers = answersRef.current;
       if (!disableRemoteEval && examId) {
         const submitted = await api.post<EntryExamAttemptResult>(
           `/exams/${encodeURIComponent(examId)}/entry-submit`,
           {
-            answers,
+            answers: latestAnswers,
             violations: violations.map((v) => v.event),
           },
         );
         if (submitted) {
+          draftSync.clearDraft();
           setResult(submitted);
           return;
         }
       }
       // Local preview fallback when examId is not persisted
+      draftSync.clearDraft();
       setResult({
         examTitle: spec.title,
         status: "completed",
@@ -237,9 +283,10 @@ export function EntryExamRunner({
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : t("examLoadFailed"));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
-  };
+  }, [disableRemoteEval, draftSync, examId, maxScores, spec.passingScorePercent, spec.title, t, tSync, violations]);
 
   const partOrder: EntryPartKey[] = ["partA", "partB", "partC", "partD"];
   const partIdx = partOrder.indexOf(activePart);
@@ -483,15 +530,23 @@ export function EntryExamRunner({
             <Badge variant="brand" size="sm">{t("entryExamBadge")}</Badge>
             <h2 className="truncate text-sm font-bold text-fg">{spec.title}</h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ExamSyncPill
+              status={draftSync.status}
+              onRetry={() => void draftSync.flushPending()}
+            />
             <span className="inline-flex items-center gap-1 rounded-full border border-border bg-bg-subtle px-2.5 py-0.5 text-xs font-semibold tabular-nums text-fg-muted">
               <ShieldAlert className="size-3.5" aria-hidden />
               {t("violationsShort", { count: violations.length })}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-border bg-bg-subtle px-2.5 py-0.5 text-xs font-bold tabular-nums text-fg">
-              <Clock className="size-3.5 text-brand" aria-hidden />
-              {formatSeconds(secondsLeft)}
-            </span>
+            <IsolatedCountdownTimer
+              key={timerKey}
+              active={started && !result}
+              initialSeconds={timerInitialSeconds}
+              testId="entry-exam-timer"
+              onExpire={() => void handleSubmit()}
+              onSnapshot={draftSync.persistTimerSnapshot}
+            />
             <Button type="button" size="sm" loading={submitting} onClick={() => void handleSubmit()} data-testid="entry-submit-exam-btn">
               {submitting ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Send className="size-3.5" aria-hidden />}
               {t("submitExam")}
@@ -516,7 +571,7 @@ export function EntryExamRunner({
               role="tab"
               aria-selected={activePart === id}
               data-testid={`entry-tab-${id}`}
-              onClick={() => setActivePart(id)}
+              onClick={() => selectPart(id)}
               className={cn(
                 "inline-flex min-h-9 items-center gap-1.5 rounded-field px-3 text-xs font-semibold transition-colors sm:text-sm",
                 activePart === id ? "bg-brand text-brand-fg shadow-xs" : "bg-surface text-fg-muted hover:text-fg",
@@ -544,7 +599,7 @@ export function EntryExamRunner({
                   {q.hint && <p className="text-xs text-fg-muted">{q.hint}</p>}
                   <Textarea
                     value={answers[q.id] ?? ""}
-                    onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                    onChange={(e) => updateAnswer(q.id, e.target.value)}
                     placeholder={t("translationEnPlaceholder")}
                     rows={2}
                     className="bg-surface text-sm"
@@ -577,7 +632,7 @@ export function EntryExamRunner({
                                 <span>{g.label || `Gap ${gIdx + 1}`}</span>
                                 <Input
                                   value={answers[g.id] ?? ""}
-                                  onChange={(e) => setAnswers((prev) => ({ ...prev, [g.id]: e.target.value }))}
+                                  onChange={(e) => updateAnswer(g.id, e.target.value)}
                                   placeholder={t("gapPlaceholder")}
                                   className="bg-surface text-sm"
                                 />
@@ -595,7 +650,7 @@ export function EntryExamRunner({
                                   type="button"
                                   role="radio"
                                   aria-checked={selected}
-                                  onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
+                                  onClick={() => updateAnswer(q.id, opt)}
                                   className={cn(
                                     "flex min-h-10 items-center gap-2 rounded-field border px-3 py-2 text-left text-sm font-medium transition-colors",
                                     selected ? "border-brand bg-brand text-brand-fg" : "border-border bg-surface text-fg hover:border-brand/60",
@@ -610,7 +665,7 @@ export function EntryExamRunner({
                         ) : (
                           <Input
                             value={val}
-                            onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                            onChange={(e) => updateAnswer(q.id, e.target.value)}
                             placeholder={t("gapPlaceholder")}
                             className="max-w-xl bg-surface text-sm"
                           />
@@ -654,7 +709,7 @@ export function EntryExamRunner({
                                 type="button"
                                 role="radio"
                                 aria-checked={selected}
-                                onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
+                                onClick={() => updateAnswer(q.id, opt)}
                                 className={cn(
                                   "inline-flex min-h-9 items-center gap-1.5 rounded-field border px-3 py-1.5 text-xs font-bold transition-colors",
                                   selected ? "border-brand bg-brand text-brand-fg" : "border-border bg-surface text-fg hover:border-brand/60",
@@ -669,7 +724,7 @@ export function EntryExamRunner({
                       ) : (
                         <Input
                           value={val}
-                          onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                          onChange={(e) => updateAnswer(q.id, e.target.value)}
                           placeholder={t("gapPlaceholder")}
                           className="max-w-xs bg-surface text-sm"
                         />
@@ -685,14 +740,14 @@ export function EntryExamRunner({
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 py-2.5">
           <div>
             {partIdx > 0 && (
-              <Button type="button" size="sm" variant="outline" onClick={() => setActivePart(partOrder[partIdx - 1])}>
+              <Button type="button" size="sm" variant="outline" onClick={() => selectPart(partOrder[partIdx - 1])}>
                 {t("prevPart")}
               </Button>
             )}
           </div>
           <div>
             {partIdx < partOrder.length - 1 ? (
-              <Button type="button" size="sm" onClick={() => setActivePart(partOrder[partIdx + 1])}>
+              <Button type="button" size="sm" onClick={() => selectPart(partOrder[partIdx + 1])}>
                 {t("nextPart")}
               </Button>
             ) : (
