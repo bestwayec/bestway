@@ -25,7 +25,8 @@ import { Card } from "@/components/ui/card";
 import { Input, Textarea } from "@/components/ui/input";
 import { ExamLocker } from "@/components/mock/exam-locker";
 import { ExamProgressBar } from "@/components/mock/exam-response-progress";
-import { api } from "@/lib/api-client";
+import { toast } from "sonner";
+import { api, ApiError } from "@/lib/api-client";
 import {
   computeEntryExamMaxScores,
   ENTRY_EXAM_GRAMMAR_SUBSECTION_LABELS,
@@ -233,6 +234,8 @@ export function EntryExamRunner({
           partD: { score: 0, maxScore: maxScores.partD, items: [] },
         },
       });
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : t("examLoadFailed"));
     } finally {
       setSubmitting(false);
     }

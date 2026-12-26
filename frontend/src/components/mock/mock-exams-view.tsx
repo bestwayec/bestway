@@ -794,7 +794,7 @@ const GeneralEnglishExamCard = React.memo(function GeneralEnglishExamCard({
       {/* Unified bottom CTA */}
       <div className="mt-5">
         <Link
-          href={`/tests?tab=ge_exam&examId=${encodeURIComponent(exam.id)}`}
+          href={`/mock/general-english/${encodeURIComponent(exam.id)}`}
           data-testid={`mock-ge-start-${exam.id}`}
           className={cn(
             buttonVariants({ variant: "primary" }),

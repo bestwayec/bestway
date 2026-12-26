@@ -100,7 +100,11 @@ export function StudentTestsView() {
         geExamsLoading && initialGeExamId ? (
           <Skeleton className="h-64 rounded-card" />
         ) : (
-          <GeneralEnglishExamRunner availableExams={geExams} examId={initialGeExamId} />
+          <GeneralEnglishExamRunner
+            availableExams={geExams}
+            examId={initialGeExamId}
+            autoStart={Boolean(initialGeExamId)}
+          />
         )
       ) : tab === "available" ? (
         scope.needsProgramSelection ? (

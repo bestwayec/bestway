@@ -5770,7 +5770,10 @@
     "entryAiGradingInProgress": "AI tarjimalarni baholamoqda…",
     "entryPassed": "O'tgan",
     "entryFailed": "O'tmagan",
-    "entryPendingShort": "Tekshirilmoqda…"
+    "entryPendingShort": "Tekshirilmoqda…",
+    "backToExams": "Imtihonlarga qaytish",
+    "examNotFound": "Imtihon topilmadi yoki hali nashr qilinmagan.",
+    "examLoadFailed": "Imtihonni yuklab bo‘lmadi."
   },
   "entryExamResults": {
     "loading": "Kirish imtihoni natijalari yuklanmoqda…",
