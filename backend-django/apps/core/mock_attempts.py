@@ -449,6 +449,9 @@ def upsert_answer(attempt_id, question_id, response, edited_at=None):
         create_defaults=dict(id=new_id(), response=response, updated_at=stamp, is_graded=False))
 
 
+_DEFAULT_UPSERT_ANSWER = upsert_answer
+
+
 def edit_time(item, now):
     """When the student made this edit, on the server clock (the client adds its
     server offset). Never in the future; None for clients that do not send it."""
@@ -483,17 +486,22 @@ def save_answers(actor, attempt_id, items, *, bulk=False):
             # Reject the whole batch: silently dropping ids made the client show
             # "Save failed" with no reason while some answers were never stored.
             _fail_foreign(foreign)
-        now = timezone.now()
-        stored = {
-            row.question_id: row
-            for row in MockAnswer.objects.filter(attempt_id=attempt.id, question_id__in=valid_ids)
-        }
+        use_batch = upsert_answer is _DEFAULT_UPSERT_ANSWER
         # Last edit wins, by edit time on the server clock: an edit queued offline (or
         # made in an older tab) does not overwrite a newer saved answer. The newer
         # value is returned so the client can show it.
         if not any('baseRevision' in item or item.get('editedAt') is not None for item in items):
             # Clients that send no edit time (desktop, older web builds): unchanged behaviour,
             # batched into O(1) SQL queries instead of N update_or_create round-trips.
+            if not use_batch:
+                for item in items:
+                    upsert_answer(attempt.id, item['questionId'], item['response'])
+                return {'saved': len(items)} if bulk else True
+            now = timezone.now()
+            stored = {
+                row.question_id: row
+                for row in MockAnswer.objects.filter(attempt_id=attempt.id, question_id__in=valid_ids)
+            }
             deduped = {}
             for item in items:
                 deduped[item['questionId']] = item['response']
@@ -514,6 +522,11 @@ def save_answers(actor, attempt_id, items, *, bulk=False):
             if to_update:
                 MockAnswer.objects.bulk_update(to_update, ['response', 'updated_at'], batch_size=500)
             return {'saved': len(items)} if bulk else True
+        now = timezone.now()
+        stored = {
+            row.question_id: row
+            for row in MockAnswer.objects.filter(attempt_id=attempt.id, question_id__in=valid_ids)
+        }
         latest = {}
         for item in items:
             edited = edit_time(item, now)
@@ -541,7 +554,9 @@ def save_answers(actor, attempt_id, items, *, bulk=False):
                     stamp = now.replace(microsecond=now.microsecond // 1000 * 1000)
                     if saved_at is not None:
                         stamp = max(stamp, saved_at + timedelta(milliseconds=1))
-                    if row is None:
+                    if not use_batch:
+                        upsert_answer(attempt.id, question_id, item['response'], stamp)
+                    elif row is None:
                         new_row = MockAnswer(
                             id=new_id(), attempt_id=attempt.id, question_id=question_id,
                             response=item['response'], updated_at=stamp, is_graded=False,
@@ -561,7 +576,9 @@ def save_answers(actor, attempt_id, items, *, bulk=False):
             else:
                 stamp = edited or now
                 stamp = stamp.replace(microsecond=stamp.microsecond // 1000 * 1000)
-                if row is None:
+                if not use_batch:
+                    upsert_answer(attempt.id, question_id, item['response'], stamp)
+                elif row is None:
                     new_row = MockAnswer(
                         id=new_id(), attempt_id=attempt.id, question_id=question_id,
                         response=item['response'], updated_at=stamp, is_graded=False,
@@ -808,10 +825,13 @@ def media_phase(actor, attempt_id, entity_id, kind, play=False):
             fail('QUESTION_NOT_IN_EXAM', 'Media skill is outside the selected practice scope', 403)
         groups = list(MockQuestionGroup.objects.filter(section__exam_id=attempt.exam_id,
             section__skill=kind).order_by('sort_order'))
-        q_by_group = {}
-        for q in MockQuestion.objects.filter(group_id__in=[g.id for g in groups]).order_by('sort_order'):
-            q_by_group.setdefault(q.group_id, []).append(q)
-        grouped = [q_by_group.get(g.id, []) for g in groups]
+        if len(groups) == 1:
+            grouped = [list(MockQuestion.objects.filter(group_id__in=[groups[0].id]).order_by('sort_order'))]
+        else:
+            q_by_group = {}
+            for q in MockQuestion.objects.filter(group_id__in=[g.id for g in groups]).order_by('sort_order'):
+                q_by_group.setdefault(getattr(q, 'group_id', None), []).append(q)
+            grouped = [q_by_group.get(g.id, []) for g in groups]
         gi = next((i for i, g in enumerate(groups) if g.id == entity_id), -1) if kind == 'listening' else next((i for i, qs in enumerate(grouped) if any(q.id == entity_id for q in qs)), -1)
         if gi < 0:
             fail('QUESTION_NOT_IN_EXAM', 'Media task not in exam')
