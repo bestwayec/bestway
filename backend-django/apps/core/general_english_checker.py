@@ -982,7 +982,7 @@ def general_english_template() -> dict[str, Any]:
         "description": "3-part proctored General English assessment covering Grammar, Reading, and EN↔UZ Translation to determine CEFR level and IELTS readiness.",
         "targetLevel": "A1-C1",
         "durationMinutes": 45,
-        "publish": True,
+        "publish": False,
         "parts": {
             "grammar": [
                 {

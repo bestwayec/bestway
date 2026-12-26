@@ -573,6 +573,7 @@
     "ieltsName": "IELTS",
     "multilevelName": "Multi-Level (CEFR)",
     "satName": "Digital SAT",
+    "generalEnglishName": "General English",
     "currentTrack": "Hozir shu yo'nalishdasiz",
     "switchTo": "{program} ga o'tish",
     "activeBadge": "Faol yo'nalish: {program}"
@@ -2267,7 +2268,14 @@
       "startFullExam": "To'liq imtihonni boshlash",
       "viewLastResult": "Oxirgi natijani ko'rish",
       "firstAttemptResult": "1-urinish natijasi: {score}",
-      "firstAttemptBand": "Band {band}"
+      "firstAttemptBand": "Band {band}",
+      "resetFilters": "Filtrlarni tozalash",
+      "noGeneralEnglish": "Hozircha nashr qilingan General English imtihonlari yo'q.",
+      "entryMaxScore": "{score} ball",
+      "examTracksLabel": "Imtihon yo'nalishlari",
+      "satFamily": "Digital SAT",
+      "startEntryExam": "Kirish imtihonini boshlash",
+      "strictProctoring": "Qat'iy nazorat"
     },
     "deviceCheck": {
       "intro": "Boshlashdan oldin ushbu qurilmada tizimga kirish, internet, ovoz va (Speaking uchun) mikrofonni tekshiring. Tekshiruv imtihonni boshlamaydi va imtihon audiosini ijro etmaydi.",

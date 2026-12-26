@@ -1072,7 +1072,7 @@ export const DEFAULT_GENERAL_ENGLISH_EXAM: GeneralEnglishExamSpec = {
     "3-part proctored General English assessment covering Grammar, Reading, and EN↔UZ Translation to determine CEFR level and IELTS readiness.",
   targetLevel: "A1-C1",
   durationMinutes: 45,
-  publish: true,
+  publish: false,
   parts: {
     grammar: [
       {

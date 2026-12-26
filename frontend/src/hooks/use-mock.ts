@@ -26,12 +26,25 @@ import type {
 
 /* ── Exams ─────────────────────────────────────────────────────────────── */
 
-export function useMockExams(type?: MockExamType, practiceLevel?: 'A1' | 'A2' | 'B1' | 'B2' | 'C1') {
+export function useMockExams(
+  type?: MockExamType,
+  practiceLevel?: 'A1' | 'A2' | 'B1' | 'B2' | 'C1',
+  options?: { acrossPrograms?: boolean },
+) {
   const scope = useStudentProgramScope();
+  const acrossPrograms = Boolean(options?.acrossPrograms);
+  const program = acrossPrograms ? undefined : scope.program;
   return useQuery({
-    queryKey: ["mock-exams", scope.owner, scope.program ?? 'all', type ?? "all", practiceLevel ?? 'all'],
-    queryFn: () => api.get<MockExamListItem[]>("/mock/exams", { type, program: scope.program, practiceLevel }),
-    enabled: scope.ready,
+    queryKey: [
+      "mock-exams",
+      scope.owner,
+      acrossPrograms ? "all-programs" : (program ?? "all"),
+      type ?? "all",
+      practiceLevel ?? "all",
+    ],
+    queryFn: () => api.get<MockExamListItem[]>("/mock/exams", { type, program, practiceLevel }),
+    enabled: acrossPrograms ? true : scope.ready,
+    staleTime: acrossPrograms ? 60_000 : undefined,
   });
 }
 
@@ -167,7 +180,8 @@ function useMyAttemptHistoryQuery(status?: MockAttemptStatus, acrossPrograms = f
             cursor,
           }),
         ),
-      enabled: scope.student && scope.ready,
+      enabled: scope.student && (acrossPrograms ? true : scope.ready),
+      staleTime: acrossPrograms ? 30_000 : undefined,
     },
   };
 }

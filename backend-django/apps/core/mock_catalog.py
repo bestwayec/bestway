@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 import re
 
+from django.db.models import Q
+
 from apps.legacy_schema.models import (
     MockExam,
     MockPurchase,
@@ -16,8 +18,6 @@ from apps.legacy_schema.models import (
     MockSection,
 )
 from common.api.exceptions import ContractAPIException
-
-from .exam_programs import state
 
 STAFF = {"teacher", "instructor", "admin", "super_admin"}
 
@@ -43,28 +43,28 @@ def _student_question_payload(question, group) -> dict:
     return _student_question_payload(question, group)
 
 
+def _filter_by_program(rows, program: str | None):
+    if program == "MULTILEVEL":
+        return rows.filter(type="multilevel")
+    if program == "SAT":
+        return rows.filter(type="sat")
+    if program == "IELTS":
+        return rows.filter(type__in=["ielts_academic", "ielts_general"])
+    return rows
+
+
 def catalogue_queryset(user, program: str | None, exam_type: str | None, practice_level: str | None):
     rows = MockExam.objects.all().order_by("-created_at")
     if exam_type: rows = rows.filter(type=exam_type)
     if is_staff(user):
-        if program == "MULTILEVEL": rows = rows.filter(type="multilevel")
-        elif program == "SAT": rows = rows.filter(type="sat")
-        elif program == "IELTS": rows = rows.filter(type__in=["ielts_academic", "ielts_general"])
+        rows = _filter_by_program(rows, program)
         return rows
     if user and user.role == "student":
-        with __import__("django.db", fromlist=["connection"]).connection.cursor() as cursor:
-            track = state(cursor, user.id)
-        if program and program != track["activeProgram"]:
-            raise ContractAPIException("PROGRAM_CHANGED", "Your exam track changed. Refresh and try again.", 409)
-        allowed = (
-            ["multilevel"] if track["activeProgram"] == "MULTILEVEL"
-            else ["sat"] if track["activeProgram"] == "SAT"
-            else ["ielts_academic", "ielts_general"] if track["activeProgram"] == "IELTS"
-            else []
-        )
-        rows = rows.filter(type__in=allowed).filter(is_published=True) | rows.filter(type__in=allowed).filter(is_demo=True)
+        # Open access across all tracks: any authenticated student may view
+        # published/demo exams for IELTS, Multi-Level (CEFR), and Digital SAT.
+        rows = _filter_by_program(rows, program).filter(Q(is_published=True) | Q(is_demo=True))
     else:
-        rows = rows.filter(is_demo=True)
+        rows = _filter_by_program(rows, program).filter(is_demo=True)
     if practice_level:
         rows = rows.filter(practice_level=practice_level, type="multilevel")
     return rows.order_by("-created_at")
@@ -72,11 +72,8 @@ def catalogue_queryset(user, program: str | None, exam_type: str | None, practic
 
 def access_for(user, exam) -> str:
     if is_staff(user): return "granted"
-    if user and user.role == "student":
-        with __import__("django.db", fromlist=["connection"]).connection.cursor() as cursor:
-            track = state(cursor, user.id)
-        if track.get("accessPolicy") == "STAFF_ASSIGNED" and program_for_type(exam.type) not in track["availablePrograms"]: return "locked"
-    elif exam.type == "multilevel": return "locked"
+    if not (user and user.role == "student") and exam.type == "multilevel":
+        return "locked"
     if exam.is_demo or exam.price == 0: return "granted"
     if not user or user.role != "student": return "locked"
     if user.id and _approved(user.id) and exam.is_free_for_approved: return "granted"

@@ -573,6 +573,7 @@
     "ieltsName": "IELTS",
     "multilevelName": "Multi-Level (CEFR)",
     "satName": "Digital SAT",
+    "generalEnglishName": "General English",
     "currentTrack": "This is your current track",
     "switchTo": "Switch to {program}",
     "activeBadge": "Active track: {program}"
@@ -2267,7 +2268,14 @@
       "startFullExam": "Start full exam",
       "viewLastResult": "View last result",
       "firstAttemptResult": "First attempt: {score}",
-      "firstAttemptBand": "Band {band}"
+      "firstAttemptBand": "Band {band}",
+      "resetFilters": "Reset filters",
+      "noGeneralEnglish": "No General English exams published yet.",
+      "entryMaxScore": "{score} marks",
+      "examTracksLabel": "Exam categories",
+      "satFamily": "Digital SAT",
+      "startEntryExam": "Start Entry Exam",
+      "strictProctoring": "Strict Proctoring"
     },
     "deviceCheck": {
       "intro": "Check your sign-in, connection, sound and (for Speaking) microphone on this device before you start. The check never starts the exam or plays exam audio.",

@@ -111,11 +111,8 @@ def own(actor, attempt_id, *, lock=False):
 
 
 def assert_program(actor, attempt):
-    if versioned(attempt):
-        with connection.cursor() as cursor:
-            programs = exam_programs.state(cursor, actor.id)['availablePrograms']
-        if 'MULTILEVEL' not in programs:
-            fail('PROGRAM_NOT_ENROLLED', 'Not enrolled in Multilevel', 403)
+    # Open track access: any authenticated student may access attempts across all tracks.
+    return None
 
 
 def questions(attempt, ids):
@@ -242,7 +239,7 @@ def start(actor, exam_id, data):
                 code = unique_link_code(cursor)
                 cursor.execute(
                     'INSERT INTO "StudentProfile" ("userId","availablePrograms","activeProgram","isApproved","currentPoints","linkCode","createdAt","gameQualified") '
-                    'VALUES (%s,ARRAY[\'IELTS\',\'MULTILEVEL\']::"ExamProgram"[],\'MULTILEVEL\'::"ExamProgram",true,%s,%s,NOW(),false) '
+                    'VALUES (%s,ARRAY[\'IELTS\',\'MULTILEVEL\',\'SAT\']::"ExamProgram"[],\'IELTS\'::"ExamProgram",true,%s,%s,NOW(),false) '
                     'ON CONFLICT ("userId") DO NOTHING',
                     [actor.id, pts, code],
                 )
@@ -291,10 +288,6 @@ def start(actor, exam_id, data):
             fail('ASSIGNMENT_NOT_OPEN', 'The exam has not opened yet', 409)
     if not exam.is_published and not exam.is_demo:
         fail('MOCK_EXAM_NOT_PUBLISHED', 'Bu imtihon hali ochilmagan')
-    with connection.cursor() as cursor:
-        programs = exam_programs.state(cursor, actor.id)['availablePrograms']
-    if mock_catalog.program_for_type(exam.type) not in programs and not mock_catalog.is_staff(actor):
-        fail('PROGRAM_NOT_ENROLLED', 'Not enrolled in this exam track', 403)
     access = mock_catalog.access_for(actor, exam)
     if access == 'pending':
         fail('MOCK_PURCHASE_PENDING', 'Xaridingiz tasdiqlanishini kuting', 402)
@@ -945,10 +938,6 @@ def summary(attempt, *, detail=False):
 
 
 def my_attempts(actor, query):
-    with connection.cursor() as cursor:
-        track = exam_programs.state(cursor, actor.id)
-    if query.get('program') and query['program'] != track['activeProgram']:
-        fail('PROGRAM_CHANGED', 'Your exam track changed. Refresh and try again.', 409)
     req_program = query.get('program')
     if req_program == 'MULTILEVEL':
         types = ['multilevel']

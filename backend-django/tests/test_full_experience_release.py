@@ -376,8 +376,11 @@ def test_general_english_template_and_import_permissions_and_validation(pg_table
     )
     assert bad_resp.status_code == 400
 
-    # Valid payload -> 201 and stored exam appears in /exams (sanitized for students)
-    import_resp = t_client.post("/api/v1/general-english/import", tpl, format="json")
+    # Sample template defaults to draft-only so dummy diagnostic templates are never auto-published
+    assert tpl["publish"] is False
+
+    # Valid payload (explicitly published) -> 201 and stored exam appears in /exams (sanitized for students)
+    import_resp = t_client.post("/api/v1/general-english/import", {**tpl, "publish": True}, format="json")
     assert import_resp.status_code == 201
     created = import_resp.json()["data"]
     assert created["counts"]["grammar"] == len(tpl["parts"]["grammar"])

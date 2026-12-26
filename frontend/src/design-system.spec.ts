@@ -32,6 +32,7 @@ const MIGRATED: Record<string, { neutralOnly?: boolean }> = {
   "src/components/teacher/live-exam-room-panel.tsx": {},
   "src/components/profile/exam-track-selector.tsx": {},
   "src/components/mock/exam-resume-modal.tsx": {},
+  "src/components/mock/mock-exams-view.tsx": {},
   "src/components/mock/mock-result-view.tsx": {},
   "src/components/mock/attempt-score-summary.tsx": {},
   "src/components/mock/assessment-panel.tsx": {},
