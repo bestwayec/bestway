@@ -73,6 +73,8 @@ const MIGRATED: Record<string, { neutralOnly?: boolean }> = {
   "src/components/general-english/GeneralEnglishExamRunner.tsx": {},
   "src/components/general-english/GeneralEnglishExamPageView.tsx": {},
   "src/components/general-english/EntryExamRunner.tsx": {},
+  "src/components/general-english/ExamQuestionNavigator.tsx": {},
+  "src/components/general-english/ExamResultsReview.tsx": {},
   "src/components/general-english/GeneralEnglishImportModal.tsx": {},
   // Exam Builder, vocabulary, teacher workspace
   "src/components/exam-builder/BulkQuestionImporterModal.tsx": {},

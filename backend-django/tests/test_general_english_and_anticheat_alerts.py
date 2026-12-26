@@ -554,3 +554,85 @@ def test_open_track_access_allows_any_student_across_all_four_exam_tracks(legacy
     assert ge_res.status_code == 200
     assert any(e["id"] == entry_id for e in ge_res.json()["data"]["exams"])
 
+
+def test_student_exam_payloads_strip_hints_and_auto_submit_violation_forces_teacher_alert(legacy_tables):
+    """Students must NEVER receive hint, explanation, or answer keys in General English / Entry Exam payloads,
+    while staff keeps full specs. Auto-submit max-violation reports must bypass dedupe throttling."""
+    admin = _make_user("admin", "Admin")
+    teacher = _make_user("teacher", "Teacher Kamola")
+    student = _make_user("student", "Student Jasur")
+
+    group = Group.objects.create(
+        id=str(uuid4()), name="GE B1 Strict", teacher=teacher, created_at=timezone.now()
+    )
+    groups.add_student(admin, group.id, student.id)
+
+    tc = _auth(teacher)
+    sc = _auth(student)
+
+    # Import both a 3-part General English exam and a 4-part Entry Exam (both contain hints in template)
+    ge_tpl = tc.get("/v1/general-english/template").json()["data"]
+    ge_tpl["publish"] = True
+    ge_id = tc.post("/v1/general-english/import", ge_tpl, format="json").json()["data"]["id"]
+
+    entry_tpl = tc.get("/v1/general-english/entry-template").json()["data"]
+    entry_tpl["publish"] = True
+    entry_id = tc.post("/v1/general-english/import", entry_tpl, format="json").json()["data"]["id"]
+
+    # Student payload: zero hints and zero answers/explanations in BOTH exams
+    student_exams = {e["id"]: e for e in sc.get("/v1/general-english/exams").json()["data"]["exams"]}
+    student_ge = student_exams[ge_id]["examSpec"]
+    for item in student_ge["parts"]["writing"]:
+        assert "hint" not in item
+        assert "referenceAnswers" not in item
+        assert "explanation" not in item
+    for item in student_ge["parts"]["grammar"]:
+        assert "hint" not in item
+        assert "correctAnswers" not in item
+        assert "explanation" not in item
+    for item in student_ge["parts"]["reading"]["questions"]:
+        assert "hint" not in item
+        assert "correctAnswers" not in item
+        assert "explanation" not in item
+
+    student_entry = student_exams[entry_id]["examSpec"]
+    for part_key in ("partA", "partB"):
+        for item in student_entry["parts"][part_key]:
+            assert "hint" not in item
+            assert "referenceAnswers" not in item
+    for item in student_entry["parts"]["partC"]:
+        assert "hint" not in item
+        assert "correctAnswers" not in item
+        assert "explanation" not in item
+    for item in student_entry["parts"]["partD"]["questions"]:
+        assert "hint" not in item
+        assert "correctAnswers" not in item
+        assert "explanation" not in item
+
+    # Staff payload: hints & answer keys are preserved for exam builder
+    staff_exams = {e["id"]: e for e in tc.get("/v1/general-english/exams").json()["data"]["exams"]}
+    assert any(item.get("hint") for item in staff_exams[ge_id]["examSpec"]["parts"]["writing"])
+    assert any(item.get("hint") for item in staff_exams[entry_id]["examSpec"]["parts"]["partA"])
+
+    # Violation reporting: strike 1 notifies teacher, rapid strike 5 with autoSubmitted=True bypasses throttle
+    v1 = sc.post(
+        "/v1/general-english/violation",
+        {"examId": ge_id, "event": "exit_fullscreen", "count": 1, "maxViolations": 5, "autoSubmitted": False},
+        format="json",
+    )
+    assert v1.status_code == 201
+    assert v1.json()["data"]["teacherNotified"] is True
+    assert v1.json()["data"]["autoSubmitted"] is False
+
+    v5 = sc.post(
+        "/v1/general-english/violation",
+        {"examId": ge_id, "event": "window_blur", "count": 5, "maxViolations": 5, "autoSubmitted": True},
+        format="json",
+    )
+    assert v5.status_code == 201
+    assert v5.json()["data"]["autoSubmitted"] is True
+    assert v5.json()["data"]["teacherNotified"] is True
+    assert v5.json()["data"]["throttled"] is False
+    assert Notification.objects.filter(user_id=teacher.id).count() == 2
+
+

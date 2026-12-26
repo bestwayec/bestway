@@ -1272,7 +1272,7 @@ def validate_entry_exam_report(payload: Any) -> dict[str, Any]:
 
 
 def strip_entry_exam_answers(spec: dict[str, Any]) -> dict[str, Any]:
-    """Strip reference answers and answer keys from a 4-part Entry Exam before returning to students."""
+    """Strip reference answers, answer keys, explanations, and hints from a 4-part Entry Exam before returning to students."""
     parts = spec.get("parts") or {}
     part_d = parts.get("partD") or {}
     return {
@@ -1292,7 +1292,6 @@ def strip_entry_exam_answers(spec: dict[str, Any]) -> dict[str, Any]:
                     "direction": q.get("direction", "uz_to_en"),
                     "maxScore": q.get("maxScore", 2),
                     "sourceText": q["sourceText"],
-                    "hint": q.get("hint", ""),
                 }
                 for q in (parts.get("partA") or [])
             ],
@@ -1303,7 +1302,6 @@ def strip_entry_exam_answers(spec: dict[str, Any]) -> dict[str, Any]:
                     "direction": q.get("direction", "uz_to_en"),
                     "maxScore": q.get("maxScore", 2),
                     "sourceText": q["sourceText"],
-                    "hint": q.get("hint", ""),
                 }
                 for q in (parts.get("partB") or [])
             ],

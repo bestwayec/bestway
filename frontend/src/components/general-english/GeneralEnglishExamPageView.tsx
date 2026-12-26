@@ -45,20 +45,25 @@ export function GeneralEnglishExamPageView({
     [examsQ.data, examId],
   );
 
+  const [isExamActive, setIsExamActive] = React.useState(autoStart);
+
   const backHref = "/mock?track=general_english";
+  const showBackLink = !exam || !isExamActive;
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 py-3" data-testid="ge-exam-page">
-      <div className="flex items-center justify-between gap-2">
-        <Link
-          href={backHref}
-          data-testid="ge-back-to-exams"
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-field border border-border bg-surface px-3 text-xs font-medium text-fg-muted transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-fg"
-        >
-          <ArrowLeft className="size-3.5 shrink-0" aria-hidden />
-          <span>{tGe("backToExams")}</span>
-        </Link>
-      </div>
+      {showBackLink && (
+        <div className="flex items-center justify-between gap-2">
+          <Link
+            href={backHref}
+            data-testid="ge-back-to-exams"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-field border border-border bg-surface px-3 text-xs font-medium text-fg-muted transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-fg"
+          >
+            <ArrowLeft className="size-3.5 shrink-0" aria-hidden />
+            <span>{tGe("backToExams")}</span>
+          </Link>
+        </div>
+      )}
 
       {examsQ.isPending ? (
         <div className="space-y-3" data-testid="ge-exam-loading">
@@ -96,6 +101,7 @@ export function GeneralEnglishExamPageView({
           examSpec={exam.examSpec}
           autoStart={autoStart}
           disableRemoteEval={disableRemoteEval}
+          onExamActiveChange={setIsExamActive}
         />
       )}
     </div>

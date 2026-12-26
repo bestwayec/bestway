@@ -8,6 +8,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Grid2X2,
   Languages,
   Loader2,
   PenLine,
@@ -37,6 +38,8 @@ import {
   type EntryExamGrammarItem,
   type EntryExamSpec,
 } from "@/lib/entry-exam";
+import { ExamQuestionNavigator, type NavigatorSection } from "./ExamQuestionNavigator";
+import { ExamResultsReview, type ReviewItemViewModel } from "./ExamResultsReview";
 import { cn } from "@/lib/utils";
 
 type EntryPartKey = "partA" | "partB" | "partC" | "partD";
@@ -46,13 +49,36 @@ export interface EntryExamRunnerProps {
   examId?: string | null;
   disableRemoteEval?: boolean;
   autoStart?: boolean;
+  /** Max anti-cheat violations before automatic exam submission (default 5). */
+  maxViolations?: number;
+  /** Reports whether the exam is currently active (started and not yet submitted). */
+  onExamActiveChange?: (isActive: boolean) => void;
 }
 
 function isEntryPartKey(val: unknown): val is EntryPartKey {
   return val === "partA" || val === "partB" || val === "partC" || val === "partD";
 }
 
-function groupGrammarBySubsection(items: EntryExamGrammarItem[]): Array<{ key: string; label: string; items: EntryExamGrammarItem[] }> {
+function requestDocumentFullscreenSafe(): void {
+  if (typeof document === "undefined") return;
+  const el = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  try {
+    if (document.fullscreenElement) return;
+    if (typeof el.requestFullscreen === "function") {
+      void Promise.resolve(el.requestFullscreen()).catch(() => {});
+    } else if (typeof el.webkitRequestFullscreen === "function") {
+      void Promise.resolve(el.webkitRequestFullscreen()).catch(() => {});
+    }
+  } catch {
+    // Browser requires direct gesture or fullscreen unavailable
+  }
+}
+
+function groupGrammarBySubsection(
+  items: EntryExamGrammarItem[],
+): Array<{ key: string; label: string; items: EntryExamGrammarItem[] }> {
   const order: string[] = [];
   const map = new Map<string, { key: string; label: string; items: EntryExamGrammarItem[] }>();
   for (const item of items) {
@@ -67,22 +93,33 @@ function groupGrammarBySubsection(items: EntryExamGrammarItem[]): Array<{ key: s
   return order.map((k) => map.get(k)!);
 }
 
+function formatAnswerValue(val: string | string[]): string {
+  if (Array.isArray(val)) {
+    return val.filter((v) => v.trim().length > 0).join(" / ");
+  }
+  return val || "";
+}
+
 /**
  * 4-Part Proctored IELTS Entry Exam Runner (Fundamental -> IELTS):
  * - Part A: Writing Task 1 Translation (15 UZ -> EN sentences, 30 marks)
  * - Part B: Writing Task 2 Translation (15 UZ -> EN essay sentences, 30 marks)
  * - Part C: Grammar (40 marks across 8 grouped sub-sections, including multi-gap items)
  * - Part D: Reading Comprehension (Passage + TRUE / FALSE / NOT GIVEN, 5 marks)
- * - Strict ExamLocker anti-cheat enabled by default.
+ * - Zero hints during active exam, strict fullscreen lockdown anti-cheat,
+ *   Question Navigator palette, and full filterable Results review.
  */
 export function EntryExamRunner({
   spec,
   examId = null,
   disableRemoteEval = false,
   autoStart = false,
+  maxViolations = 5,
+  onExamActiveChange,
 }: EntryExamRunnerProps) {
   const t = useTranslations("generalEnglish");
   const tSync = useTranslations("examSync");
+  const tLocker = useTranslations("mock.locker");
   const maxScores = React.useMemo(() => computeEntryExamMaxScores(spec), [spec]);
   const grammarGroups = React.useMemo(() => groupGrammarBySubsection(spec.parts.partC), [spec.parts.partC]);
 
@@ -99,6 +136,8 @@ export function EntryExamRunner({
     answersRef.current = answers;
   }, [answers]);
   const [violations, setViolations] = React.useState<Array<{ event: string; at: string }>>([]);
+  const violationsRef = React.useRef<Array<{ event: string; at: string }>>([]);
+  const [autoSubmittedByViolations, setAutoSubmittedByViolations] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [result, setResult] = React.useState<EntryExamAttemptResult | null>(null);
   const defaultSeconds = (spec.durationMinutes || 60) * 60;
@@ -109,10 +148,18 @@ export function EntryExamRunner({
   );
   const [timerKey, setTimerKey] = React.useState(0);
   const [sessionId, setSessionId] = React.useState(() => `entry-exam-${Date.now()}`);
+  const [navOpen, setNavOpen] = React.useState(true);
+  const [focusedQuestionId, setFocusedQuestionId] = React.useState<string | null>(null);
+
+  const isExamActive = started && !result;
+
+  React.useEffect(() => {
+    onExamActiveChange?.(isExamActive);
+  }, [isExamActive, onExamActiveChange]);
 
   const draftSync = useExamDraftSync({
     scopeKey: draftKey,
-    enabled: started && !result,
+    enabled: isExamActive,
   });
 
   const updateAnswer = React.useCallback(
@@ -141,6 +188,16 @@ export function EntryExamRunner({
     spec.parts.partC.length +
     spec.parts.partD.questions.length;
 
+  const isGrammarAnswered = React.useCallback(
+    (q: EntryExamGrammarItem) => {
+      if (q.kind === "multi_gap" && q.gaps?.length) {
+        return q.gaps.every((g) => (answers[g.id] ?? "").trim().length > 0);
+      }
+      return (answers[q.id] ?? "").trim().length > 0;
+    },
+    [answers],
+  );
+
   const answeredCount = React.useMemo(() => {
     let count = 0;
     for (const q of spec.parts.partA) {
@@ -150,17 +207,65 @@ export function EntryExamRunner({
       if ((answers[q.id] ?? "").trim()) count += 1;
     }
     for (const q of spec.parts.partC) {
-      if (q.kind === "multi_gap" && q.gaps?.length) {
-        if (q.gaps.every((g) => (answers[g.id] ?? "").trim())) count += 1;
-      } else if ((answers[q.id] ?? "").trim()) {
-        count += 1;
-      }
+      if (isGrammarAnswered(q)) count += 1;
     }
     for (const q of spec.parts.partD.questions) {
       if ((answers[q.id] ?? "").trim()) count += 1;
     }
     return count;
-  }, [spec, answers]);
+  }, [spec, answers, isGrammarAnswered]);
+
+  // Global 1..N numbering map for consistent card numbers & Question Navigator
+  const { navigatorSections, globalNumberById } = React.useMemo(() => {
+    let num = 1;
+    const map = new Map<string, number>();
+    const partAItems = spec.parts.partA.map((q) => {
+      const n = num++;
+      map.set(q.id, n);
+      return { id: q.id, globalNumber: n, answered: (answers[q.id] ?? "").trim().length > 0 };
+    });
+    const partBItems = spec.parts.partB.map((q) => {
+      const n = num++;
+      map.set(q.id, n);
+      return { id: q.id, globalNumber: n, answered: (answers[q.id] ?? "").trim().length > 0 };
+    });
+    const partCItems: NavigatorSection["items"] = [];
+    for (const group of grammarGroups) {
+      for (const q of group.items) {
+        const n = num++;
+        map.set(q.id, n);
+        partCItems.push({ id: q.id, globalNumber: n, answered: isGrammarAnswered(q) });
+      }
+    }
+    const partDItems = spec.parts.partD.questions.map((q) => {
+      const n = num++;
+      map.set(q.id, n);
+      return { id: q.id, globalNumber: n, answered: (answers[q.id] ?? "").trim().length > 0 };
+    });
+    const sections: NavigatorSection[] = [
+      { id: "partA", label: t("entryPartA"), items: partAItems },
+      { id: "partB", label: t("entryPartB"), items: partBItems },
+      { id: "partC", label: t("entryPartC"), items: partCItems },
+      { id: "partD", label: t("entryPartD"), items: partDItems },
+    ];
+    return { navigatorSections: sections, globalNumberById: map };
+  }, [spec, grammarGroups, answers, isGrammarAnswered, t]);
+
+  const handleJumpToQuestion = React.useCallback(
+    (partId: string, questionId: string) => {
+      if (isEntryPartKey(partId)) {
+        selectPart(partId);
+      }
+      setFocusedQuestionId(questionId);
+      window.setTimeout(() => {
+        const el = document.getElementById(`entry-q-${questionId}`);
+        if (el && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 0);
+    },
+    [selectPart],
+  );
 
   // Poll while background AI translation grading is PENDING / PROCESSING
   React.useEffect(() => {
@@ -179,13 +284,127 @@ export function EntryExamRunner({
     return () => window.clearInterval(id);
   }, [disableRemoteEval, examId, result?.attemptId, result?.gradingStatus]);
 
-  const violationCountRef = React.useRef(0);
+  const submittingRef = React.useRef(false);
+  const handleSubmit = React.useCallback(
+    async (forceAutoSubmit = false) => {
+      if (submittingRef.current) return;
+      if (
+        !forceAutoSubmit &&
+        !disableRemoteEval &&
+        examId &&
+        typeof navigator !== "undefined" &&
+        navigator.onLine === false
+      ) {
+        if (typeof toast.warning === "function") {
+          toast.warning(tSync("offlineSubmitQueued"));
+        }
+        return;
+      }
+      submittingRef.current = true;
+      setSubmitting(true);
+      try {
+        await draftSync.flushPending();
+        const latestAnswers = answersRef.current;
+        const latestViolations = violationsRef.current;
+        if (!disableRemoteEval && examId) {
+          const submitted = await api.post<EntryExamAttemptResult>(
+            `/exams/${encodeURIComponent(examId)}/entry-submit`,
+            {
+              answers: latestAnswers,
+              violations: latestViolations.map((v) => v.event),
+            },
+          );
+          if (submitted) {
+            draftSync.clearDraft();
+            setResult(submitted);
+            return;
+          }
+        }
+        // Local preview fallback when examId is not persisted
+        draftSync.clearDraft();
+        setResult({
+          examTitle: spec.title,
+          status: "completed",
+          gradingStatus: "COMPLETED",
+          passingScorePercent: spec.passingScorePercent || 70,
+          partAScore: 0,
+          partAMax: maxScores.partA,
+          partBScore: 0,
+          partBMax: maxScores.partB,
+          partCScore: 0,
+          partCMax: maxScores.partC,
+          partDScore: 0,
+          partDMax: maxScores.partD,
+          totalScore: 0,
+          maxScore: maxScores.total,
+          percent: 0,
+          passed: false,
+          violationsCount: latestViolations.length,
+          parts: {
+            partA: { score: 0, maxScore: maxScores.partA, items: [] },
+            partB: { score: 0, maxScore: maxScores.partB, items: [] },
+            partC: { score: 0, maxScore: maxScores.partC, items: [] },
+            partD: { score: 0, maxScore: maxScores.partD, items: [] },
+          },
+        });
+      } catch (e) {
+        if (forceAutoSubmit) {
+          draftSync.clearDraft();
+          setResult({
+            examTitle: spec.title,
+            status: "completed",
+            gradingStatus: "COMPLETED",
+            passingScorePercent: spec.passingScorePercent || 70,
+            partAScore: 0,
+            partAMax: maxScores.partA,
+            partBScore: 0,
+            partBMax: maxScores.partB,
+            partCScore: 0,
+            partCMax: maxScores.partC,
+            partDScore: 0,
+            partDMax: maxScores.partD,
+            totalScore: 0,
+            maxScore: maxScores.total,
+            percent: 0,
+            passed: false,
+            violationsCount: violationsRef.current.length,
+            parts: {
+              partA: { score: 0, maxScore: maxScores.partA, items: [] },
+              partB: { score: 0, maxScore: maxScores.partB, items: [] },
+              partC: { score: 0, maxScore: maxScores.partC, items: [] },
+              partD: { score: 0, maxScore: maxScores.partD, items: [] },
+            },
+          });
+        } else {
+          toast.error(e instanceof ApiError ? e.message : t("examLoadFailed"));
+        }
+      } finally {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
+    },
+    [disableRemoteEval, draftSync, examId, maxScores, spec.passingScorePercent, spec.title, t, tSync],
+  );
 
   const handleViolation = React.useCallback(
     (event: string) => {
-      const nextCount = violationCountRef.current + 1;
-      violationCountRef.current = nextCount;
-      setViolations((prev) => [...prev, { event, at: new Date().toISOString() }]);
+      const nextEntry = { event, at: new Date().toISOString() };
+      const nextList = [...violationsRef.current, nextEntry];
+      violationsRef.current = nextList;
+      const nextCount = nextList.length;
+      setViolations(nextList);
+
+      const exceeded = maxViolations > 0 && nextCount >= maxViolations;
+      if (exceeded) {
+        setAutoSubmittedByViolations(true);
+      }
+
+      if (typeof toast.warning === "function") {
+        toast.warning(t("violationToast", { count: nextCount, max: maxViolations }));
+      } else if (typeof toast.info === "function") {
+        toast.info(t("violationToast", { count: nextCount, max: maxViolations }));
+      }
+
       if (!disableRemoteEval) {
         void api
           .post(
@@ -195,98 +414,45 @@ export function EntryExamRunner({
               examTitle: spec.title,
               event,
               count: nextCount,
+              maxViolations,
+              autoSubmitted: exceeded,
             },
             { keepalive: true },
           )
           .catch(() => {});
       }
+
+      if (exceeded) {
+        void handleSubmit(true);
+      }
     },
-    [disableRemoteEval, examId, spec.title],
+    [disableRemoteEval, examId, spec.title, maxViolations, handleSubmit, t],
   );
 
-  const blockClipboard = React.useCallback(
-    (e: React.ClipboardEvent | React.MouseEvent) => {
-      if (!started || result) return;
-      e.preventDefault();
-      handleViolation(`clipboard_${e.type}`);
-    },
-    [started, result, handleViolation],
-  );
+  const handleNavigationBlocked = React.useCallback(() => {
+    if (typeof toast.warning === "function") {
+      toast.warning(tLocker("navigationBlockedNotice"));
+    } else if (typeof toast.info === "function") {
+      toast.info(tLocker("navigationBlockedNotice"));
+    }
+  }, [tLocker]);
 
   const handleStart = () => {
+    requestDocumentFullscreenSafe();
     draftSync.clearDraft();
     setSessionId(`entry-exam-${Date.now()}`);
-    violationCountRef.current = 0;
+    violationsRef.current = [];
     setAnswers({});
     answersRef.current = {};
     setViolations([]);
+    setAutoSubmittedByViolations(false);
     setResult(null);
     setActivePart("partA");
+    setFocusedQuestionId(null);
     setTimerInitialSeconds((spec.durationMinutes || 60) * 60);
     setTimerKey((k) => k + 1);
     setStarted(true);
   };
-
-  const submittingRef = React.useRef(false);
-  const handleSubmit = React.useCallback(async () => {
-    if (submittingRef.current) return;
-    if (!disableRemoteEval && examId && typeof navigator !== "undefined" && navigator.onLine === false) {
-      toast.warning(tSync("offlineSubmitQueued"));
-      return;
-    }
-    submittingRef.current = true;
-    setSubmitting(true);
-    try {
-      await draftSync.flushPending();
-      const latestAnswers = answersRef.current;
-      if (!disableRemoteEval && examId) {
-        const submitted = await api.post<EntryExamAttemptResult>(
-          `/exams/${encodeURIComponent(examId)}/entry-submit`,
-          {
-            answers: latestAnswers,
-            violations: violations.map((v) => v.event),
-          },
-        );
-        if (submitted) {
-          draftSync.clearDraft();
-          setResult(submitted);
-          return;
-        }
-      }
-      // Local preview fallback when examId is not persisted
-      draftSync.clearDraft();
-      setResult({
-        examTitle: spec.title,
-        status: "completed",
-        gradingStatus: "COMPLETED",
-        passingScorePercent: spec.passingScorePercent || 70,
-        partAScore: 0,
-        partAMax: maxScores.partA,
-        partBScore: 0,
-        partBMax: maxScores.partB,
-        partCScore: 0,
-        partCMax: maxScores.partC,
-        partDScore: 0,
-        partDMax: maxScores.partD,
-        totalScore: 0,
-        maxScore: maxScores.total,
-        percent: 0,
-        passed: false,
-        violationsCount: violations.length,
-        parts: {
-          partA: { score: 0, maxScore: maxScores.partA, items: [] },
-          partB: { score: 0, maxScore: maxScores.partB, items: [] },
-          partC: { score: 0, maxScore: maxScores.partC, items: [] },
-          partD: { score: 0, maxScore: maxScores.partD, items: [] },
-        },
-      });
-    } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : t("examLoadFailed"));
-    } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
-    }
-  }, [disableRemoteEval, draftSync, examId, maxScores, spec.passingScorePercent, spec.title, t, tSync, violations]);
 
   const partOrder: EntryPartKey[] = ["partA", "partB", "partC", "partD"];
   const partIdx = partOrder.indexOf(activePart);
@@ -341,7 +507,7 @@ export function EntryExamRunner({
 
         <div className="flex items-start gap-2.5 rounded-field border border-warning-border bg-warning-bg p-3 text-xs text-warning">
           <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <p>{t("examProctorNotice")}</p>
+          <p>{t("examProctorStrictNotice", { max: maxViolations })}</p>
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -356,8 +522,92 @@ export function EntryExamRunner({
 
   if (result) {
     const isPendingAi = result.gradingStatus === "PENDING" || result.gradingStatus === "PROCESSING";
+    let reviewNum = 1;
+    const reviewItems: ReviewItemViewModel[] = [
+      ...(result.parts.partA?.items ?? []).map((item) => ({
+        id: item.id,
+        number: reviewNum++,
+        partKey: "partA",
+        partLabel: t("entryPartA"),
+        badgeText: "UZ → EN",
+        prompt: item.sourceText,
+        userAnswer: item.userAnswer,
+        modelAnswer: item.modelTranslation,
+        status: item.verdict,
+        scoreText: item.verdict === "pending" ? t("entryPendingShort") : `${item.score}/${item.maxScore}`,
+        explanation: item.feedback,
+        isTranslation: true,
+        errorHighlights: item.errorHighlights,
+      })),
+      ...(result.parts.partB?.items ?? []).map((item) => ({
+        id: item.id,
+        number: reviewNum++,
+        partKey: "partB",
+        partLabel: t("entryPartB"),
+        badgeText: "UZ → EN",
+        prompt: item.sourceText,
+        userAnswer: item.userAnswer,
+        modelAnswer: item.modelTranslation,
+        status: item.verdict,
+        scoreText: item.verdict === "pending" ? t("entryPendingShort") : `${item.score}/${item.maxScore}`,
+        explanation: item.feedback,
+        isTranslation: true,
+        errorHighlights: item.errorHighlights,
+      })),
+      ...(result.parts.partC?.items ?? []).map((item) => ({
+        id: item.id,
+        number: reviewNum++,
+        partKey: "partC",
+        partLabel: t("entryPartC"),
+        badgeText: item.subsectionLabel || item.kind.replace("_", " "),
+        prompt: item.prompt,
+        userAnswer: formatAnswerValue(item.userAnswer),
+        modelAnswer: formatAnswerValue(item.correctAnswer),
+        status: item.isCorrect
+          ? ("correct" as const)
+          : item.score > 0
+            ? ("partial" as const)
+            : ("incorrect" as const),
+        scoreText: `${item.score}/${item.maxScore}`,
+        explanation: item.explanation,
+      })),
+      ...(result.parts.partD?.items ?? []).map((item) => ({
+        id: item.id,
+        number: reviewNum++,
+        partKey: "partD",
+        partLabel: t("entryPartD"),
+        badgeText: item.kind.toUpperCase(),
+        prompt: item.prompt,
+        userAnswer: item.userAnswer,
+        modelAnswer: item.correctAnswer,
+        status: (item.isCorrect ? "correct" : "incorrect") as "correct" | "incorrect",
+        scoreText: `${item.score}/${item.maxScore}`,
+        explanation: item.explanation,
+      })),
+    ];
+
+    const reviewParts = [
+      { key: "partA", label: t("entryPartA") },
+      { key: "partB", label: t("entryPartB") },
+      { key: "partC", label: t("entryPartC") },
+      { key: "partD", label: t("entryPartD") },
+    ];
+
     return (
       <div className="space-y-4" data-testid="entry-exam-results">
+        {autoSubmittedByViolations && (
+          <div
+            role="alert"
+            data-testid="entry-auto-submitted-banner"
+            className="flex items-start gap-2.5 rounded-card border border-danger-border bg-danger-bg p-4 text-sm font-medium text-danger"
+          >
+            <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>
+              {t("autoSubmittedByViolations", { count: Math.max(result.violationsCount, maxViolations), max: maxViolations })}
+            </span>
+          </div>
+        )}
+
         <Card className="space-y-4 border-brand/30 p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -393,6 +643,7 @@ export function EntryExamRunner({
               onClick={() => {
                 setStarted(false);
                 setResult(null);
+                setAutoSubmittedByViolations(false);
               }}
             >
               <RotateCcw className="size-3.5" aria-hidden />
@@ -427,7 +678,7 @@ export function EntryExamRunner({
             })}
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-fg-muted">
+          <div className="flex items-center gap-2 text-xs text-fg-muted" data-testid="entry-result-integrity">
             {result.violationsCount === 0 ? (
               <ShieldCheck className="size-4 text-success" aria-hidden />
             ) : (
@@ -437,213 +688,266 @@ export function EntryExamRunner({
           </div>
         </Card>
 
-        {(["partA", "partB"] as const).map((pk) => {
-          const items = result.parts[pk]?.items ?? [];
-          if (!items.length) return null;
-          return (
-            <Card key={pk} className="space-y-3 p-5">
-              <h3 className="text-sm font-bold text-fg">{pk === "partA" ? t("entryPartA") : t("entryPartB")}</h3>
-              <div className="space-y-2.5">
-                {items.map((item) => (
-                  <div
-                    key={item.id}
-                    className={cn(
-                      "rounded-field border p-3 text-sm",
-                      item.verdict === "correct"
-                        ? "border-success-border bg-success-bg/35"
-                        : item.verdict === "partial"
-                          ? "border-warning-border bg-warning-bg/35"
-                          : item.verdict === "pending"
-                            ? "border-border bg-bg-subtle"
-                            : "border-danger-border bg-danger-bg/30",
-                    )}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium text-fg">{item.sourceText}</span>
-                      <Badge
-                        variant={
-                          item.verdict === "correct"
-                            ? "success"
-                            : item.verdict === "partial"
-                              ? "warning"
-                              : item.verdict === "pending"
-                                ? "neutral"
-                                : "danger"
-                        }
-                      >
-                        {item.verdict === "pending" ? t("entryPendingShort") : `${item.score}/${item.maxScore}`}
-                      </Badge>
-                    </div>
-                    <p className="mt-1 text-xs text-fg-muted">
-                      {t("yourTranslation")}: <span className="font-semibold text-fg">{item.userAnswer || t("noAnswer")}</span>
-                    </p>
-                    {item.modelTranslation && (
-                      <p className="mt-0.5 text-xs font-semibold text-success">
-                        {t("modelTranslation")}: {item.modelTranslation}
-                      </p>
-                    )}
-                    {item.feedback && <p className="mt-1 text-xs text-fg-muted">{item.feedback}</p>}
-                    {item.errorHighlights?.length > 0 && (
-                      <ul className="mt-1.5 space-y-1">
-                        {item.errorHighlights.map((h, i) => (
-                          <li key={i} className="flex flex-wrap items-center gap-1.5 text-xs">
-                            <span className="rounded-chip border border-danger-border bg-danger-bg px-1.5 py-0.5 text-danger line-through">
-                              {h.original}
-                            </span>
-                            <span className="text-fg-subtle">→</span>
-                            <span className="rounded-chip border border-success-border bg-success-bg px-1.5 py-0.5 font-semibold text-success">
-                              {h.corrected}
-                            </span>
-                            {h.reason && <span className="text-fg-muted">({h.reason})</span>}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Card>
-          );
-        })}
+        {/* Full Filterable Review: All / Incorrect / Correct across Part A, Part B, Part C Grammar, Part D Reading */}
+        <ExamResultsReview items={reviewItems} parts={reviewParts} testIdPrefix="entry" />
       </div>
     );
   }
 
+  const highViolationRisk = violations.length >= Math.max(1, maxViolations - 1);
+
   return (
     <ExamLocker
-      active={started && !result}
-      strictV2={spec.strictProctoring !== false}
+      active={isExamActive}
+      clientLockdown
+      maxViolations={maxViolations}
+      violationCount={violations.length}
+      onMaxViolations={() => {
+        setAutoSubmittedByViolations(true);
+        void handleSubmit(true);
+      }}
+      onNavigationBlocked={handleNavigationBlocked}
       attemptId={sessionId}
       currentSkill={activePart}
       onAnomaly={handleViolation}
     >
       <div
         data-testid="entry-proctored-exam"
-        className="flex min-h-[calc(100dvh-10rem)] flex-col overflow-hidden rounded-card border border-border bg-surface"
-        onCopy={blockClipboard}
-        onCut={blockClipboard}
-        onPaste={blockClipboard}
-        onContextMenu={blockClipboard}
+        className="flex min-h-[calc(100dvh-4rem)] flex-col rounded-card border border-border bg-surface"
       >
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <Badge variant="brand" size="sm">{t("entryExamBadge")}</Badge>
-            <h2 className="truncate text-sm font-bold text-fg">{spec.title}</h2>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <ExamSyncPill
-              status={draftSync.status}
-              onRetry={() => void draftSync.flushPending()}
-            />
-            <span className="inline-flex items-center gap-1 rounded-full border border-border bg-bg-subtle px-2.5 py-0.5 text-xs font-semibold tabular-nums text-fg-muted">
-              <ShieldAlert className="size-3.5" aria-hidden />
-              {t("violationsShort", { count: violations.length })}
-            </span>
-            <IsolatedCountdownTimer
-              key={timerKey}
-              active={started && !result}
-              initialSeconds={timerInitialSeconds}
-              testId="entry-exam-timer"
-              onExpire={() => void handleSubmit()}
-              onSnapshot={draftSync.persistTimerSnapshot}
-            />
-            <Button type="button" size="sm" loading={submitting} onClick={() => void handleSubmit()} data-testid="entry-submit-exam-btn">
-              {submitting ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Send className="size-3.5" aria-hidden />}
-              {t("submitExam")}
-            </Button>
-          </div>
-        </header>
+        {/* Sticky Proctored Header + Progress + Part Stepper */}
+        <div className="sticky top-0 z-30 rounded-t-card bg-surface/95 shadow-xs backdrop-blur-sm">
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Badge variant="brand" size="sm">{t("entryExamBadge")}</Badge>
+              <h2 className="truncate text-sm font-bold text-fg">{spec.title}</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ExamSyncPill
+                status={draftSync.status}
+                onRetry={() => void draftSync.flushPending()}
+              />
+              <span
+                data-testid="entry-violation-count"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums",
+                  highViolationRisk
+                    ? "border-danger-border bg-danger-bg text-danger"
+                    : violations.length > 0
+                      ? "border-warning-border bg-warning-bg text-warning"
+                      : "border-border bg-bg-subtle text-fg-muted",
+                )}
+              >
+                <ShieldAlert className="size-3.5" aria-hidden />
+                {t("violationsFraction", { count: violations.length, max: maxViolations })}
+              </span>
+              <IsolatedCountdownTimer
+                key={timerKey}
+                active={isExamActive}
+                initialSeconds={timerInitialSeconds}
+                testId="entry-exam-timer"
+                onExpire={() => void handleSubmit(true)}
+                onSnapshot={draftSync.persistTimerSnapshot}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setNavOpen((prev) => !prev)}
+                aria-expanded={navOpen}
+                data-testid="entry-nav-toggle"
+              >
+                <Grid2X2 className="size-3.5" aria-hidden />
+                <span className="hidden sm:inline">{t("toggleNavigator")}</span>
+              </Button>
+              <Button type="button" size="sm" loading={submitting} onClick={() => void handleSubmit()} data-testid="entry-submit-exam-btn">
+                {submitting ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Send className="size-3.5" aria-hidden />}
+                {t("submitExam")}
+              </Button>
+            </div>
+          </header>
 
-        <ExamProgressBar answered={answeredCount} total={totalItems} className="lg:mx-0" />
+          <ExamProgressBar answered={answeredCount} total={totalItems} className="lg:mx-0" />
 
-        <div role="tablist" aria-label={spec.title} className="flex flex-wrap gap-1.5 border-b border-border bg-bg-subtle px-4 py-2">
-          {(
-            [
-              { id: "partA", label: t("entryPartA"), icon: Languages, count: spec.parts.partA.length },
-              { id: "partB", label: t("entryPartB"), icon: Languages, count: spec.parts.partB.length },
-              { id: "partC", label: t("entryPartC"), icon: PenLine, count: spec.parts.partC.length },
-              { id: "partD", label: t("entryPartD"), icon: BookOpenText, count: spec.parts.partD.questions.length },
-            ] as const
-          ).map(({ id, label, icon: Icon, count }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={activePart === id}
-              data-testid={`entry-tab-${id}`}
-              onClick={() => selectPart(id)}
-              className={cn(
-                "inline-flex min-h-9 items-center gap-1.5 rounded-field px-3 text-xs font-semibold transition-colors sm:text-sm",
-                activePart === id ? "bg-brand text-brand-fg shadow-xs" : "bg-surface text-fg-muted hover:text-fg",
-              )}
-            >
-              <Icon className="size-3.5 shrink-0" aria-hidden />
-              <span>{label}</span>
-              <span className="rounded-full bg-bg-subtle/30 px-1.5 text-[11px] tabular-nums">{count}</span>
-            </button>
-          ))}
+          <div role="tablist" aria-label={spec.title} className="flex flex-wrap gap-1.5 border-b border-border bg-bg-subtle px-4 py-2">
+            {(
+              [
+                { id: "partA", label: t("entryPartA"), icon: Languages, count: spec.parts.partA.length },
+                { id: "partB", label: t("entryPartB"), icon: Languages, count: spec.parts.partB.length },
+                { id: "partC", label: t("entryPartC"), icon: PenLine, count: spec.parts.partC.length },
+                { id: "partD", label: t("entryPartD"), icon: BookOpenText, count: spec.parts.partD.questions.length },
+              ] as const
+            ).map(({ id, label, icon: Icon, count }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={activePart === id}
+                data-testid={`entry-tab-${id}`}
+                onClick={() => selectPart(id)}
+                className={cn(
+                  "inline-flex min-h-9 items-center gap-1.5 rounded-field px-3 text-xs font-semibold transition-colors sm:text-sm",
+                  activePart === id ? "bg-brand text-brand-fg shadow-xs" : "bg-surface text-fg-muted hover:text-fg",
+                )}
+              >
+                <Icon className="size-3.5 shrink-0" aria-hidden />
+                <span>{label}</span>
+                <span className="rounded-full bg-bg-subtle/30 px-1.5 text-[11px] tabular-nums">{count}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-10 sm:p-5 scrollbar-thin">
-          {(activePart === "partA" || activePart === "partB") && (
-            <div className="space-y-4" data-testid={`entry-section-${activePart}`}>
-              {spec.parts[activePart].map((q, idx) => (
-                <div key={q.id} className="space-y-2 rounded-field border border-border bg-bg-subtle/40 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wide text-fg-muted">
-                      #{idx + 1} · {t("translateUzToEn")}
-                    </span>
-                    <Badge variant="outline" size="sm">{q.maxScore}m</Badge>
-                  </div>
-                  <p className="text-base font-semibold text-fg">{q.sourceText}</p>
-                  {q.hint && <p className="text-xs text-fg-muted">{q.hint}</p>}
-                  <Textarea
-                    value={answers[q.id] ?? ""}
-                    onChange={(e) => updateAnswer(q.id, e.target.value)}
-                    placeholder={t("translationEnPlaceholder")}
-                    rows={2}
-                    className="bg-surface text-sm"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
+        {/* Body + Collapsible Question Navigator Palette */}
+        <div className="flex min-h-0 flex-1 flex-col-reverse lg:flex-row">
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-10 sm:p-5 scroll-pt-36 scrollbar-thin">
+            {(activePart === "partA" || activePart === "partB") && (
+              <div className="space-y-4" data-testid={`entry-section-${activePart}`}>
+                {spec.parts[activePart].map((q, idx) => {
+                  const globalNum = globalNumberById.get(q.id) ?? idx + 1;
+                  const isFocused = focusedQuestionId === q.id;
+                  return (
+                    <div
+                      key={q.id}
+                      id={`entry-q-${q.id}`}
+                      className={cn(
+                        "scroll-mt-36 space-y-2 rounded-field border bg-bg-subtle/40 p-4 transition-shadow",
+                        isFocused ? "border-brand ring-2 ring-brand/30" : "border-border",
+                      )}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wide text-fg-muted">
+                          #{globalNum} · {t("translateUzToEn")}
+                        </span>
+                        <Badge variant="outline" size="sm">{q.maxScore}m</Badge>
+                      </div>
+                      <p className="text-base font-semibold text-fg">{q.sourceText}</p>
+                      <Textarea
+                        value={answers[q.id] ?? ""}
+                        onChange={(e) => updateAnswer(q.id, e.target.value)}
+                        placeholder={t("translationEnPlaceholder")}
+                        data-testid={`entry-tr-input-${q.id}`}
+                        rows={2}
+                        className="bg-surface text-sm"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
-          {activePart === "partC" && (
-            <div className="space-y-6" data-testid="entry-section-partC">
-              {grammarGroups.map((group) => (
-                <section key={group.key} className="space-y-3">
-                  <div className="flex items-center justify-between border-b border-border pb-1.5">
-                    <h3 className="text-sm font-bold text-fg">{group.label}</h3>
-                    <Badge variant="neutral" size="sm">{group.items.length}</Badge>
+            {activePart === "partC" && (
+              <div className="space-y-6" data-testid="entry-section-partC">
+                {grammarGroups.map((group) => (
+                  <section key={group.key} className="space-y-3">
+                    <div className="flex items-center justify-between border-b border-border pb-1.5">
+                      <h3 className="text-sm font-bold text-fg">{group.label}</h3>
+                      <Badge variant="neutral" size="sm">{group.items.length}</Badge>
+                    </div>
+                    {group.items.map((q, idx) => {
+                      const val = answers[q.id] ?? "";
+                      const globalNum = globalNumberById.get(q.id) ?? idx + 1;
+                      const isFocused = focusedQuestionId === q.id;
+                      return (
+                        <div
+                          key={q.id}
+                          id={`entry-q-${q.id}`}
+                          className={cn(
+                            "scroll-mt-36 space-y-2.5 rounded-field border bg-bg-subtle/40 p-4 transition-shadow",
+                            isFocused ? "border-brand ring-2 ring-brand/30" : "border-border",
+                          )}
+                        >
+                          <p className="text-sm font-medium text-fg">
+                            <span className="mr-1.5 font-bold tabular-nums text-fg-muted">{globalNum}.</span>
+                            {q.prompt}
+                          </p>
+                          {q.kind === "multi_gap" && q.gaps?.length ? (
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {q.gaps.map((g, gIdx) => (
+                                <label key={g.id} className="grid gap-1 text-xs font-medium text-fg-muted">
+                                  <span>{g.label || `Gap ${gIdx + 1}`}</span>
+                                  <Input
+                                    value={answers[g.id] ?? ""}
+                                    onChange={(e) => updateAnswer(g.id, e.target.value)}
+                                    placeholder={t("gapPlaceholder")}
+                                    className="bg-surface text-sm"
+                                  />
+                                </label>
+                              ))}
+                            </div>
+                          ) : q.kind === "mcq" && q.options ? (
+                            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={q.prompt}>
+                              {q.options.map((opt, optIdx) => {
+                                const selected = val === opt;
+                                const letter = String.fromCharCode(65 + optIdx);
+                                return (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={selected}
+                                    onClick={() => updateAnswer(q.id, opt)}
+                                    className={cn(
+                                      "flex min-h-10 items-center gap-2 rounded-field border px-3 py-2 text-left text-sm font-medium transition-colors",
+                                      selected ? "border-brand bg-brand text-brand-fg" : "border-border bg-surface text-fg hover:border-brand/60",
+                                    )}
+                                  >
+                                    <span className="font-bold">{letter}.</span>
+                                    <span>{opt}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <Input
+                              value={val}
+                              onChange={(e) => updateAnswer(q.id, e.target.value)}
+                              placeholder={t("gapPlaceholder")}
+                              className="max-w-xl bg-surface text-sm"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </section>
+                ))}
+              </div>
+            )}
+
+            {activePart === "partD" && (
+              <div className="grid gap-4 lg:grid-cols-2" data-testid="entry-section-partD">
+                <div className="space-y-3 rounded-field border border-border bg-bg-subtle/40 p-4">
+                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+                    <h3 className="text-base font-bold text-fg">{spec.parts.partD.title}</h3>
+                    {spec.parts.partD.level && <Badge variant="brand">{spec.parts.partD.level}</Badge>}
                   </div>
-                  {group.items.map((q, idx) => {
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-fg sm:text-[15px]">
+                    {spec.parts.partD.passage}
+                  </p>
+                </div>
+                <div className="space-y-3">
+                  {spec.parts.partD.questions.map((q, idx) => {
                     const val = answers[q.id] ?? "";
+                    const opts = q.options ?? (q.kind === "tfng" ? ["TRUE", "FALSE", "NOT GIVEN"] : null);
+                    const globalNum = globalNumberById.get(q.id) ?? idx + 1;
+                    const isFocused = focusedQuestionId === q.id;
                     return (
-                      <div key={q.id} className="space-y-2.5 rounded-field border border-border bg-bg-subtle/40 p-4">
+                      <div
+                        key={q.id}
+                        id={`entry-q-${q.id}`}
+                        className={cn(
+                          "scroll-mt-36 space-y-2.5 rounded-field border bg-bg-subtle/40 p-4 transition-shadow",
+                          isFocused ? "border-brand ring-2 ring-brand/30" : "border-border",
+                        )}
+                      >
                         <p className="text-sm font-medium text-fg">
-                          <span className="mr-1.5 font-bold tabular-nums text-fg-muted">{idx + 1}.</span>
+                          <span className="mr-1.5 font-bold tabular-nums text-fg-muted">{globalNum}.</span>
                           {q.prompt}
                         </p>
-                        {q.kind === "multi_gap" && q.gaps?.length ? (
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            {q.gaps.map((g, gIdx) => (
-                              <label key={g.id} className="grid gap-1 text-xs font-medium text-fg-muted">
-                                <span>{g.label || `Gap ${gIdx + 1}`}</span>
-                                <Input
-                                  value={answers[g.id] ?? ""}
-                                  onChange={(e) => updateAnswer(g.id, e.target.value)}
-                                  placeholder={t("gapPlaceholder")}
-                                  className="bg-surface text-sm"
-                                />
-                              </label>
-                            ))}
-                          </div>
-                        ) : q.kind === "mcq" && q.options ? (
-                          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={q.prompt}>
-                            {q.options.map((opt, optIdx) => {
+                        {opts ? (
+                          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={q.prompt}>
+                            {opts.map((opt) => {
                               const selected = val === opt;
-                              const letter = String.fromCharCode(65 + optIdx);
                               return (
                                 <button
                                   key={opt}
@@ -652,11 +956,11 @@ export function EntryExamRunner({
                                   aria-checked={selected}
                                   onClick={() => updateAnswer(q.id, opt)}
                                   className={cn(
-                                    "flex min-h-10 items-center gap-2 rounded-field border px-3 py-2 text-left text-sm font-medium transition-colors",
+                                    "inline-flex min-h-9 items-center gap-1.5 rounded-field border px-3 py-1.5 text-xs font-bold transition-colors",
                                     selected ? "border-brand bg-brand text-brand-fg" : "border-border bg-surface text-fg hover:border-brand/60",
                                   )}
                                 >
-                                  <span className="font-bold">{letter}.</span>
+                                  {selected ? <Check className="size-3.5" aria-hidden /> : <X className="hidden" aria-hidden />}
                                   <span>{opt}</span>
                                 </button>
                               );
@@ -667,74 +971,27 @@ export function EntryExamRunner({
                             value={val}
                             onChange={(e) => updateAnswer(q.id, e.target.value)}
                             placeholder={t("gapPlaceholder")}
-                            className="max-w-xl bg-surface text-sm"
+                            className="max-w-xs bg-surface text-sm"
                           />
                         )}
                       </div>
                     );
                   })}
-                </section>
-              ))}
-            </div>
-          )}
-
-          {activePart === "partD" && (
-            <div className="grid gap-4 lg:grid-cols-2" data-testid="entry-section-partD">
-              <div className="space-y-3 rounded-field border border-border bg-bg-subtle/40 p-4">
-                <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
-                  <h3 className="text-base font-bold text-fg">{spec.parts.partD.title}</h3>
-                  {spec.parts.partD.level && <Badge variant="brand">{spec.parts.partD.level}</Badge>}
                 </div>
-                <p className="whitespace-pre-line text-sm leading-relaxed text-fg sm:text-[15px]">
-                  {spec.parts.partD.passage}
-                </p>
               </div>
-              <div className="space-y-3">
-                {spec.parts.partD.questions.map((q, idx) => {
-                  const val = answers[q.id] ?? "";
-                  const opts = q.options ?? (q.kind === "tfng" ? ["TRUE", "FALSE", "NOT GIVEN"] : null);
-                  return (
-                    <div key={q.id} className="space-y-2.5 rounded-field border border-border bg-bg-subtle/40 p-4">
-                      <p className="text-sm font-medium text-fg">
-                        <span className="mr-1.5 font-bold tabular-nums text-fg-muted">{idx + 1}.</span>
-                        {q.prompt}
-                      </p>
-                      {opts ? (
-                        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={q.prompt}>
-                          {opts.map((opt) => {
-                            const selected = val === opt;
-                            return (
-                              <button
-                                key={opt}
-                                type="button"
-                                role="radio"
-                                aria-checked={selected}
-                                onClick={() => updateAnswer(q.id, opt)}
-                                className={cn(
-                                  "inline-flex min-h-9 items-center gap-1.5 rounded-field border px-3 py-1.5 text-xs font-bold transition-colors",
-                                  selected ? "border-brand bg-brand text-brand-fg" : "border-border bg-surface text-fg hover:border-brand/60",
-                                )}
-                              >
-                                {selected ? <Check className="size-3.5" aria-hidden /> : <X className="hidden" aria-hidden />}
-                                <span>{opt}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <Input
-                          value={val}
-                          onChange={(e) => updateAnswer(q.id, e.target.value)}
-                          placeholder={t("gapPlaceholder")}
-                          className="max-w-xs bg-surface text-sm"
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+            )}
+          </div>
+
+          {/* Collapsible Question Navigator Palette (1..75) */}
+          <ExamQuestionNavigator
+            sections={navigatorSections}
+            activePartId={activePart}
+            activeQuestionId={focusedQuestionId}
+            onJumpToQuestion={handleJumpToQuestion}
+            open={navOpen}
+            onClose={() => setNavOpen(false)}
+            testIdPrefix="entry"
+          />
         </div>
 
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 py-2.5">

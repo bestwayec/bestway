@@ -116,6 +116,28 @@ class TestEntryExamEndToEnd:
         assert patch_res.status_code == 200
         assert patch_res.json()["data"]["passingScorePercent"] == 75.0
 
+    def test_strip_entry_exam_answers_removes_all_hints_and_keys(self):
+        tpl = entry_exam.entry_exam_template()
+        assert any(item.get("hint") for item in tpl["parts"]["partA"])
+        assert any(item.get("hint") for item in tpl["parts"]["partB"])
+
+        stripped = entry_exam.strip_entry_exam_answers(tpl)
+        for part_key in ("partA", "partB"):
+            assert len(stripped["parts"][part_key]) == 15
+            for item in stripped["parts"][part_key]:
+                assert "hint" not in item
+                assert "referenceAnswers" not in item
+        for item in stripped["parts"]["partC"]:
+            assert "hint" not in item
+            assert "correctAnswers" not in item
+            assert "explanation" not in item
+            for gap in item.get("gaps") or []:
+                assert "correctAnswers" not in gap
+        for item in stripped["parts"]["partD"]["questions"]:
+            assert "hint" not in item
+            assert "correctAnswers" not in item
+            assert "explanation" not in item
+
     def test_deterministic_part_c_multi_gap_contractions_and_part_d_tfng(self):
         tpl = entry_exam.entry_exam_template()
         answers = {
