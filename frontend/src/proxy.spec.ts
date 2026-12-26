@@ -76,3 +76,34 @@ describe("teacher workspace routing", () => {
     expect(destination(proxy(request("/en/teacher"))).pathname).toBe("/en/login");
   });
 });
+
+describe("General English & Entry Exam routing", () => {
+  it("routes /tests?tab=ge_exam&examId=<id> directly to /mock/general-english/<id> instead of bouncing to /mock", () => {
+    const enResult = destination(proxy(request("/en/tests?tab=ge_exam&examId=ge-uuid-123", "student")));
+    expect(enResult.pathname).toBe("/en/mock/general-english/ge-uuid-123");
+    expect(enResult.search).toBe("");
+
+    const defaultLocaleResult = destination(proxy(request("/tests?tab=ge_exam&examId=entry-uuid-456", "teacher")));
+    expect(defaultLocaleResult.pathname).toBe("/mock/general-english/entry-uuid-456");
+    expect(defaultLocaleResult.search).toBe("");
+  });
+
+  it("routes /tests?tab=ge_exam without examId to /mock?track=general_english and legacy /tests to /mock", () => {
+    const tabOnly = destination(proxy(request("/en/tests?tab=ge_exam", "student")));
+    expect(tabOnly.pathname).toBe("/en/mock");
+    expect(tabOnly.search).toBe("?track=general_english");
+
+    const legacy = destination(proxy(request("/en/tests", "student")));
+    expect(legacy.pathname).toBe("/en/mock");
+    expect(legacy.search).toBe("");
+  });
+
+  it("allows student, teacher, admin, and super_admin into /mock/general-english/[id] and sends signed-out users to login", () => {
+    for (const role of ["student", "teacher", "admin", "super_admin"] as Role[]) {
+      expect(proxy(request("/en/mock/general-english/ge-uuid-123", role)).headers.get("x-intl")).toBe("pass");
+    }
+    const anon = destination(proxy(request("/en/mock/general-english/ge-uuid-123")));
+    expect(anon.pathname).toBe("/en/login");
+    expect(anon.searchParams.get("next")).toBe("/en/mock/general-english/ge-uuid-123");
+  });
+});

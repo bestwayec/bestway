@@ -336,7 +336,7 @@ export function ExamBuilderList() {
   }
 
   return (
-    <div>
+    <div className="min-w-0 w-full">
       <PageHeader
         title={tx(t, "examsTitle", "Exams")}
         description={tx(
@@ -708,18 +708,35 @@ export function ExamBuilderList() {
             </article>
           ))}
         </div>
-        <div className="hidden overflow-x-auto rounded-card border border-border md:block">
-          <table className="w-full min-w-[860px] border-collapse bg-surface text-left text-sm">
-            <thead className="sticky top-0 bg-surface">
-              <tr className="border-b border-border text-xs uppercase tracking-wide text-fg-subtle">
-                <th scope="col" className="min-w-[260px] max-w-[340px] px-4 py-3 font-semibold">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label={tx(t, "examsTitle", "Exams")}
+          data-testid="exam-builder-table-wrapper"
+          className="hidden w-full max-w-full overflow-x-auto overscroll-x-contain rounded-card border border-border bg-surface md:block"
+        >
+          <table className="w-full min-w-[740px] border-separate border-spacing-0 bg-surface text-left text-sm">
+            <thead className="sticky top-0 z-20 bg-surface">
+              <tr className="text-xs uppercase tracking-wide text-fg-subtle">
+                <th
+                  scope="col"
+                  className="sticky left-0 z-30 min-w-[200px] max-w-[280px] border-b border-border bg-surface py-3 pl-5 pr-3 font-semibold"
+                >
                   {tx(t, "colTitle", "Exam title")}
                 </th>
-                <th scope="col" className="px-4 py-3 font-semibold">{tx(t, "colType", "Type")}</th>
-                <th scope="col" className="px-4 py-3 font-semibold">{tx(t, "colLevel", "Level")}</th>
-                <th scope="col" className="px-4 py-3 font-semibold">{tx(t, "colStatus", "Status")}</th>
-                <th scope="col" className="px-4 py-3 font-semibold">{tx(t, "colSummary", "Summary")}</th>
-                <th scope="col" className="px-4 py-3 font-semibold">
+                <th scope="col" className="border-b border-border bg-surface px-3 py-3 font-semibold">
+                  {tx(t, "colType", "Type")}
+                </th>
+                <th scope="col" className="border-b border-border bg-surface px-3 py-3 font-semibold">
+                  {tx(t, "colLevel", "Level")}
+                </th>
+                <th scope="col" className="border-b border-border bg-surface px-3 py-3 font-semibold">
+                  {tx(t, "colStatus", "Status")}
+                </th>
+                <th scope="col" className="border-b border-border bg-surface px-3 py-3 font-semibold">
+                  {tx(t, "colSummary", "Summary")}
+                </th>
+                <th scope="col" className="border-b border-border bg-surface py-3 pl-3 pr-4 font-semibold">
                   <span className="sr-only">{tx(t, "colActions", "Actions")}</span>
                 </th>
               </tr>
@@ -731,9 +748,9 @@ export function ExamBuilderList() {
                   <tr
                     key={`ge-${ge.id}`}
                     data-testid={`ge-builder-row-${ge.id}`}
-                    className="border-b border-border/60 transition-colors last:border-0 hover:bg-surface-hover"
+                    className="group transition-colors hover:bg-surface-hover"
                   >
-                    <td className="min-w-[260px] max-w-[340px] px-4 py-3">
+                    <td className="sticky left-0 z-10 min-w-[200px] max-w-[280px] border-b border-border/60 bg-surface py-3 pl-5 pr-3 transition-colors group-hover:bg-surface-hover group-last:border-b-0">
                       <span className="block truncate font-medium text-fg" title={ge.title}>
                         {ge.title}
                       </span>
@@ -741,22 +758,22 @@ export function ExamBuilderList() {
                         ID: {ge.id}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3">
+                    <td className="whitespace-nowrap border-b border-border/60 px-3 py-3 group-last:border-b-0">
                       <Badge variant="brand">
                         {isEntry ? tx(t, "entryExamBadge", "IELTS Entry Exam") : "General English"}
                       </Badge>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-fg-muted">
+                    <td className="max-w-[130px] border-b border-border/60 px-3 py-3 text-fg-muted group-last:border-b-0">
                       {ge.targetLevel || "A1–C1"}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3">
+                    <td className="border-b border-border/60 px-3 py-3 group-last:border-b-0">
                       <Badge variant={ge.isPublished ? "success" : "warning"}>
                         {ge.isPublished ? tx(t, "tabPublished", "Published") : tx(t, "tabDrafts", "Draft")}
                       </Badge>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs text-fg-muted tabular-nums">
+                    <td className="max-w-[240px] border-b border-border/60 px-3 py-3 text-xs text-fg-muted tabular-nums group-last:border-b-0">
                       {isEntry ? (
-                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span>
                             A: {ge.counts.partA ?? 15} · B: {ge.counts.partB ?? 15} · C: {ge.counts.partC ?? 38} · D: {ge.counts.partD ?? 5} (/{ge.counts.maxScore ?? 105}) · {ge.durationMinutes} min
                           </span>
@@ -786,8 +803,8 @@ export function ExamBuilderList() {
                         </>
                       )}
                     </td>
-                    <td className="px-4 py-3">
-                      <span className="ml-auto flex max-w-[24rem] flex-wrap items-center justify-end gap-1.5">
+                    <td className="border-b border-border/60 py-3 pl-3 pr-4 group-last:border-b-0">
+                      <span className="ml-auto flex max-w-[17rem] flex-wrap items-center justify-end gap-1.5 xl:max-w-[21rem]">
                         {isEntry && (
                           <Link href={`/exam-builder/${ge.id}/entry-results`}>
                             <Button size="sm" variant="outline" className="text-xs" data-testid={`entry-results-link-${ge.id}`}>
@@ -836,9 +853,9 @@ export function ExamBuilderList() {
               {items.map((e) => (
                 <tr
                   key={e.id}
-                  className="border-b border-border/60 transition-colors last:border-0 hover:bg-surface-hover"
+                  className="group transition-colors hover:bg-surface-hover"
                 >
-                  <td className="min-w-[260px] max-w-[340px] px-4 py-3">
+                  <td className="sticky left-0 z-10 min-w-[200px] max-w-[280px] border-b border-border/60 bg-surface py-3 pl-5 pr-3 transition-colors group-hover:bg-surface-hover group-last:border-b-0">
                     <span className="block truncate font-medium text-fg" title={e.title}>
                       {e.title}
                     </span>
@@ -851,14 +868,14 @@ export function ExamBuilderList() {
                       </span>
                     )}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-fg-muted">
+                  <td className="whitespace-nowrap border-b border-border/60 px-3 py-3 text-fg-muted group-last:border-b-0">
                     {EXAM_TYPE_LABEL[e.type]}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-fg-muted">
+                  <td className="max-w-[130px] border-b border-border/60 px-3 py-3 text-fg-muted group-last:border-b-0">
                     {e.level?.trim() || "—"}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3">
-                    <span className="inline-flex items-center gap-1.5">
+                  <td className="border-b border-border/60 px-3 py-3 group-last:border-b-0">
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
                       <LifecycleBadge state={lifecycleOf(e)} />
                       {e.imported && (
                         <Badge variant="info" title={`${e.imported.packageId} · r${e.imported.revision}`}>
@@ -872,15 +889,15 @@ export function ExamBuilderList() {
                       )}
                     </span>
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-xs text-fg-muted tabular-nums">
+                  <td className="max-w-[240px] border-b border-border/60 px-3 py-3 text-xs text-fg-muted tabular-nums group-last:border-b-0">
                     {e.skills.length} {tx(t, "sections", "sections")} · {e.questionCount}{" "}
                     {e.questionCount === 1 ? tx(t, "questionOne", "question") : tx(t, "questions", "questions")}
                     {e.durationMinutes != null && <span> · {e.durationMinutes} min</span>}
                     <span> · {e.price > 0 ? formatMoney(e.price) : tx(t, "free", "Free")}</span>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="border-b border-border/60 py-3 pl-3 pr-4 group-last:border-b-0">
                     {/* Wraps instead of pushing the last buttons out of the table on laptop screens. */}
-                    <span className="ml-auto flex max-w-[22rem] flex-wrap items-center justify-end gap-1.5">
+                    <span className="ml-auto flex max-w-[17rem] flex-wrap items-center justify-end gap-1.5 xl:max-w-[21rem]">
                       {lifecycleActions(lifecycleOf(e)).canTogglePublish && <Button
                         size="sm"
                         variant={e.isPublished ? "outline" : "primary"}

@@ -19,6 +19,7 @@ export function AppLayoutShell({
   const pathname = usePathname() || "";
   const isExamAttempt =
     pathname.includes("/mock/attempt") ||
+    pathname.includes("/mock/general-english/") ||
     pathname.includes("/tests/attempt") ||
     pathname.includes("/demo/mock") ||
     pathname.includes("/simulator");
@@ -53,7 +54,7 @@ export function AppLayoutShell({
         <AppSidebar role={role} />
         <div className="flex min-w-0 flex-1 flex-col">
           <AppTopbar role={role} />
-          <main className="flex-1 px-4 pt-6 pb-32 sm:px-6 sm:pb-36 lg:pb-8">{children}</main>
+          <main className="min-w-0 flex-1 px-4 pt-6 pb-32 sm:px-6 sm:pb-36 lg:pb-8">{children}</main>
         </div>
         <MobileNav role={role} />
         <CommandPalette role={role} />

@@ -117,9 +117,22 @@ export default function proxy(req: NextRequest) {
     return NextResponse.redirect(url);
   }
   // Legacy "/tests" bo'limi o'chirildi — hamma imtihonlar "/mock" da (Exams).
-  // Eski bookmarklar 404 emas, Exams ga tushadi.
+  // General English / Entry Exam deep-linklari (/tests?tab=ge_exam&examId=...) to'g'ridan-to'g'ri
+  // maxsus /mock/general-english/<id> runneriga yo'naltiriladi; qolgan eski bookmarklar Exams ga tushadi.
   if (matches(path, ["/tests"])) {
     const url = req.nextUrl.clone();
+    const tab = req.nextUrl.searchParams.get("tab");
+    const examId = req.nextUrl.searchParams.get("examId")?.trim();
+    if (path === "/tests" && tab === "ge_exam") {
+      if (examId) {
+        url.pathname = withLocale(locale, `/mock/general-english/${encodeURIComponent(examId)}`);
+        url.search = "";
+        return NextResponse.redirect(url);
+      }
+      url.pathname = withLocale(locale, "/mock");
+      url.search = "?track=general_english";
+      return NextResponse.redirect(url);
+    }
     url.pathname = withLocale(locale, "/mock");
     url.search = "";
     return NextResponse.redirect(url);

@@ -283,10 +283,39 @@ describe("MockExamsView — 4-Tab Hub, Open Access & Contextual Filters", () => 
     expect(document.querySelector('[data-testid="mock-ge-card-ge-draft-dummy"]')).toBeNull();
 
     const startLink = document.querySelector<HTMLAnchorElement>('[data-testid="mock-ge-start-ge-entry-1"]');
-    expect(startLink?.getAttribute("href")).toBe("/tests?tab=ge_exam&examId=ge-entry-1");
+    expect(startLink?.getAttribute("href")).toBe("/mock/general-english/ge-entry-1");
 
     // Level filter IS shown on General English
     expect(document.querySelector('[data-testid="mock-level-filter"]')).not.toBeNull();
+  });
+
+  it("links published standard General English exams directly to /mock/general-english/[id]", async () => {
+    apiMocks.get.mockImplementation(async (url: string) => {
+      if (url === "/general-english/exams") {
+        return {
+          exams: [
+            makeGeExam({ id: "ge-entry-1" }),
+            makeGeExam({
+              id: "ge-proctored-1",
+              title: "General English B1 Placement Exam",
+              examSubtype: "general_english",
+              isPublished: true,
+              targetLevel: "B1",
+              counts: { grammar: 10, reading: 5, writing: 5, total: 20 },
+            }),
+          ],
+        };
+      }
+      return [];
+    });
+
+    navMocks.searchTrack = "general_english";
+    await renderView();
+
+    const entryStart = document.querySelector<HTMLAnchorElement>('[data-testid="mock-ge-start-ge-entry-1"]');
+    const geStart = document.querySelector<HTMLAnchorElement>('[data-testid="mock-ge-start-ge-proctored-1"]');
+    expect(entryStart?.getAttribute("href")).toBe("/mock/general-english/ge-entry-1");
+    expect(geStart?.getAttribute("href")).toBe("/mock/general-english/ge-proctored-1");
   });
 
   it("shows A1–C1 level filter on Multi-Level (CEFR), hides it on Digital SAT, and remembers filter per tab", async () => {

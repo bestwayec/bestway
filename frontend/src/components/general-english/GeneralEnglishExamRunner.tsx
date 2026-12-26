@@ -70,7 +70,11 @@ export function GeneralEnglishExamRunner({
   autoStart = false,
 }: GeneralEnglishExamRunnerProps) {
   const t = useTranslations("generalEnglish");
-  const [selectedExamId, setSelectedExamId] = React.useState<string | null>(initialExamId);
+  const [pickedExamId, setPickedExamId] = React.useState<string | null | undefined>(undefined);
+  const selectedExamId = pickedExamId === undefined ? initialExamId : pickedExamId;
+  const setSelectedExamId = React.useCallback((next: string | null) => {
+    setPickedExamId(next);
+  }, []);
   const selectedStored = availableExams.find((e) => e.id === selectedExamId) ?? null;
   const rawSpec = selectedStored?.examSpec ?? initialSpec ?? DEFAULT_GENERAL_ENGLISH_EXAM;
   const isEntry = isEntryExamSpec(rawSpec);
@@ -82,7 +86,8 @@ export function GeneralEnglishExamRunner({
   const [violations, setViolations] = React.useState<Array<{ event: string; at: string }>>([]);
   const [submitting, setSubmitting] = React.useState(false);
   const [result, setResult] = React.useState<GeExamEvaluationResult | null>(null);
-  const [secondsLeft, setSecondsLeft] = React.useState(() => (spec.durationMinutes || 45) * 60);
+  const defaultSeconds = (spec.durationMinutes || 45) * 60;
+  const [secondsLeft, setSecondsLeft] = React.useState(defaultSeconds);
   const [sessionId, setSessionId] = React.useState(() => `ge-exam-${Date.now()}`);
 
   const totalQuestions =

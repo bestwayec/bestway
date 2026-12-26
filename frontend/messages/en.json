@@ -5770,7 +5770,10 @@
     "entryAiGradingInProgress": "AI grading translations…",
     "entryPassed": "Passed",
     "entryFailed": "Failed",
-    "entryPendingShort": "Grading…"
+    "entryPendingShort": "Grading…",
+    "backToExams": "Back to Exams",
+    "examNotFound": "Exam not found or no longer published.",
+    "examLoadFailed": "Could not load the exam."
   },
   "entryExamResults": {
     "loading": "Loading Entry Exam results…",
