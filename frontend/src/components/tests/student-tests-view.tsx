@@ -41,20 +41,27 @@ export function StudentTestsView() {
     initialTab === "ge_exam" || initialTab === "practice" || initialTab === "results" ? initialTab : "available",
   );
   const [geExams, setGeExams] = React.useState<GeStoredExam[]>([]);
+  const [geExamsLoading, setGeExamsLoading] = React.useState<boolean>(
+    initialTab === "ge_exam" && Boolean(initialGeExamId),
+  );
 
   React.useEffect(() => {
     if (tab !== "ge_exam") return;
     let active = true;
+    if (initialGeExamId && geExams.length === 0) setGeExamsLoading(true);
     api
       .get<{ exams: GeStoredExam[] }>("/general-english/exams")
       .then((res) => {
         if (active && Array.isArray(res?.exams)) setGeExams(res.exams);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setGeExamsLoading(false);
+      });
     return () => {
       active = false;
     };
-  }, [tab]);
+  }, [tab, initialGeExamId, geExams.length]);
 
   const testsQ = useTests();
   const attemptsQ = useMyAttempts();
@@ -90,7 +97,11 @@ export function StudentTestsView() {
       {tab === "practice" ? (
         <SentenceGapChecker />
       ) : tab === "ge_exam" ? (
-        <GeneralEnglishExamRunner availableExams={geExams} examId={initialGeExamId} />
+        geExamsLoading && initialGeExamId ? (
+          <Skeleton className="h-64 rounded-card" />
+        ) : (
+          <GeneralEnglishExamRunner availableExams={geExams} examId={initialGeExamId} />
+        )
       ) : tab === "available" ? (
         scope.needsProgramSelection ? (
           <ExamTrackRequired />

@@ -424,3 +424,133 @@ def test_general_english_template_validate_import_publish_and_violation_alert(le
     del_res = tc.delete(f"/v1/general-english/exams/{created_id}")
     assert del_res.status_code == 200
     assert del_res.json()["data"]["deleted"] is True
+
+
+def test_open_track_access_allows_any_student_across_all_four_exam_tracks(legacy_tables):
+    """Any logged-in student (even with IELTS-only STAFF_ASSIGNED profile) can view and start
+    published IELTS, Multi-Level (CEFR), Digital SAT, and General English / Entry exams."""
+    Setting.objects.update_or_create(
+        key="examProgramAccessPolicy",
+        defaults={"value": "STAFF_ASSIGNED"},
+    )
+    teacher = _make_user("teacher", "Teacher Nilufar")
+    student = _make_user("student", "Student Bobur")
+    # Restrict StudentProfile strictly to IELTS only
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'UPDATE "StudentProfile" SET "availablePrograms"=\'{IELTS}\', "activeProgram"=\'IELTS\' WHERE "userId"=%s',
+            [student.id],
+        )
+
+    now = timezone.now()
+    ielts_exam = MockExam.objects.create(
+        id=str(uuid4()),
+        type="ielts_academic",
+        title="Open IELTS Academic 1",
+        is_published=True,
+        is_demo=False,
+        price=0,
+        is_free_for_approved=True,
+        created_at=now,
+        updated_at=now,
+        profile="practice",
+        content_version=1,
+    )
+    ml_exam = MockExam.objects.create(
+        id=str(uuid4()),
+        type="multilevel",
+        title="Open Multi-Level B2",
+        level="B2",
+        is_published=True,
+        is_demo=False,
+        price=0,
+        is_free_for_approved=True,
+        created_at=now,
+        updated_at=now,
+        profile="practice",
+        content_version=1,
+    )
+    sat_exam = MockExam.objects.create(
+        id=str(uuid4()),
+        type="sat",
+        title="Open Digital SAT 1",
+        is_published=True,
+        is_demo=False,
+        price=0,
+        is_free_for_approved=True,
+        created_at=now,
+        updated_at=now,
+        profile="practice",
+        content_version=1,
+    )
+    sat_sec = MockSection.objects.create(
+        id=str(uuid4()),
+        exam=sat_exam,
+        skill="rw_module_1",
+        title="R&W Module 1",
+        sort_order=0,
+        duration_minutes=32,
+    )
+    sat_grp = MockQuestionGroup.objects.create(
+        id=str(uuid4()),
+        section=sat_sec,
+        title="Module 1",
+        sort_order=0,
+        audio_play_limit=1,
+        created_at=now,
+    )
+    MockQuestion.objects.create(
+        id=str(uuid4()),
+        group=sat_grp,
+        number=1,
+        sort_order=0,
+        type="multiple_choice",
+        prompt="Which choice best completes the text?",
+        options=["A", "B", "C", "D"],
+        correct_answers=["A"],
+        points=1,
+        created_at=now,
+    )
+
+    tc = _auth(teacher)
+    sc = _auth(student)
+
+    # 1. Sample 7-question diagnostic template defaults to draft-only (publish=False)
+    sample_tpl = tc.get("/v1/general-english/template").json()["data"]
+    assert sample_tpl["publish"] is False
+
+    # 2. Import published IELTS Entry Exam
+    entry_tpl = tc.get("/v1/general-english/entry-template").json()["data"]
+    entry_res = tc.post("/v1/general-english/import", entry_tpl, format="json")
+    assert entry_res.status_code == 201
+    entry_id = entry_res.json()["data"]["id"]
+
+    # 3. Student sees ALL 3 mock tracks in a single GET /v1/mock/exams call (no 409 / track filter)
+    all_res = sc.get("/v1/mock/exams")
+    assert all_res.status_code == 200
+    returned_ids = {item["id"] for item in all_res.json()["data"]}
+    assert {ielts_exam.id, ml_exam.id, sat_exam.id}.issubset(returned_ids)
+    by_id = {item["id"]: item for item in all_res.json()["data"]}
+    assert by_id[ielts_exam.id]["access"] == "granted"
+    assert by_id[ml_exam.id]["access"] == "granted"
+    assert by_id[sat_exam.id]["access"] == "granted"
+
+    # 4. Explicit ?program=SAT or ?program=MULTILEVEL works without 409 PROGRAM_CHANGED
+    sat_list = sc.get("/v1/mock/exams?program=SAT")
+    assert sat_list.status_code == 200
+    assert any(item["id"] == sat_exam.id for item in sat_list.json()["data"])
+
+    # 5. Student with IELTS-only profile can START a published Digital SAT exam without 403
+    start_res = sc.post(
+        f"/v1/mock/exams/{sat_exam.id}/start",
+        {"mode": "practice", "skills": ["rw_module_1"]},
+        format="json",
+    )
+    assert start_res.status_code == 201
+    assert start_res.json()["data"]["attemptId"]
+
+    # 6. Student sees published IELTS Entry Exam in GET /v1/general-english/exams
+    ge_res = sc.get("/v1/general-english/exams")
+    assert ge_res.status_code == 200
+    assert any(e["id"] == entry_id for e in ge_res.json()["data"]["exams"])
+

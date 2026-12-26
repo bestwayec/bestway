@@ -50,11 +50,9 @@ def authorize(actor,job):
     authorize_attempt(actor, job.attempt)
     if actor.role=='student':assert_program(actor,job.attempt)
 
-def assert_program(actor,attempt):
-    from .exam_programs import state
-    with connection.cursor() as cursor:value=state(cursor,actor.id)
-    if ('MULTILEVEL' if attempt.exam.type=='multilevel' else 'IELTS') not in value['availablePrograms']:
-        fail('PROGRAM_NOT_ENROLLED','Not enrolled in this exam track',403)
+def assert_program(actor, attempt):
+    # Open track access: student ownership is already enforced by authorize_attempt().
+    return None
 
 def for_attempt(actor,identifier):
     attempt=MockAttempt.objects.filter(id=identifier).select_related('exam').first()
