@@ -5,9 +5,9 @@ import {
   AlertTriangle,
   Award,
   BookOpenText,
-  Check,
   CheckCircle2,
   Clock,
+  Grid2X2,
   Languages,
   Loader2,
   PenLine,
@@ -16,9 +16,9 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
-  X,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -38,9 +38,13 @@ import {
 } from "@/lib/general-english-checker";
 import { isEntryExamSpec, type EntryExamSpec } from "@/lib/entry-exam";
 import { EntryExamRunner } from "./EntryExamRunner";
+import { ExamQuestionNavigator, type NavigatorSection } from "./ExamQuestionNavigator";
+import { ExamResultsReview, type ReviewItemViewModel } from "./ExamResultsReview";
 import { cn } from "@/lib/utils";
 
 type GeExamPart = "grammar" | "reading" | "writing";
+
+export const DEFAULT_MAX_VIOLATIONS = 5;
 
 export interface GeneralEnglishExamRunnerProps {
   /** Optional custom or imported exam spec (defaults to built-in 3-part A1–C1 exam). */
@@ -52,15 +56,37 @@ export interface GeneralEnglishExamRunnerProps {
   disableRemoteEval?: boolean;
   /** Start directly in active exam mode (useful for tests or direct exam launches). */
   autoStart?: boolean;
+  /** Max anti-cheat violations before automatic exam submission (default 5). */
+  maxViolations?: number;
+  /** Reports whether the exam is currently active (started and not yet submitted). */
+  onExamActiveChange?: (isActive: boolean) => void;
 }
 
 function isGeExamPart(val: unknown): val is GeExamPart {
   return val === "grammar" || val === "reading" || val === "writing";
 }
 
+function requestDocumentFullscreenSafe(): void {
+  if (typeof document === "undefined") return;
+  const el = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  try {
+    if (document.fullscreenElement) return;
+    if (typeof el.requestFullscreen === "function") {
+      void Promise.resolve(el.requestFullscreen()).catch(() => {});
+    } else if (typeof el.webkitRequestFullscreen === "function") {
+      void Promise.resolve(el.webkitRequestFullscreen()).catch(() => {});
+    }
+  } catch {
+    // Browser requires direct gesture or fullscreen unavailable
+  }
+}
+
 /**
  * 3-Part Proctored General English Exam Runner (A1–C1 + IELTS Readiness)
- * and 4-Part IELTS Entry Exam dispatcher.
+ * and 4-Part IELTS Entry Exam dispatcher with strict fullscreen lockdown,
+ * zero hints, Question Navigator palette, and full filterable Results review.
  */
 export function GeneralEnglishExamRunner({
   examSpec: initialSpec,
@@ -68,8 +94,11 @@ export function GeneralEnglishExamRunner({
   availableExams = [],
   disableRemoteEval = false,
   autoStart = false,
+  maxViolations = DEFAULT_MAX_VIOLATIONS,
+  onExamActiveChange,
 }: GeneralEnglishExamRunnerProps) {
   const t = useTranslations("generalEnglish");
+  const tLocker = useTranslations("mock.locker");
   const [pickedExamId, setPickedExamId] = React.useState<string | null | undefined>(undefined);
   const selectedExamId = pickedExamId === undefined ? initialExamId : pickedExamId;
   const setSelectedExamId = React.useCallback((next: string | null) => {
@@ -93,6 +122,8 @@ export function GeneralEnglishExamRunner({
     answersRef.current = answers;
   }, [answers]);
   const [violations, setViolations] = React.useState<Array<{ event: string; at: string }>>([]);
+  const violationsRef = React.useRef<Array<{ event: string; at: string }>>([]);
+  const [autoSubmittedByViolations, setAutoSubmittedByViolations] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [result, setResult] = React.useState<GeExamEvaluationResult | null>(null);
   const defaultSeconds = (spec.durationMinutes || 45) * 60;
@@ -103,10 +134,19 @@ export function GeneralEnglishExamRunner({
   );
   const [timerKey, setTimerKey] = React.useState(0);
   const [sessionId, setSessionId] = React.useState(() => `ge-exam-${Date.now()}`);
+  const [navOpen, setNavOpen] = React.useState(true);
+  const [focusedQuestionId, setFocusedQuestionId] = React.useState<string | null>(null);
+
+  const isExamActive = started && !result;
+
+  React.useEffect(() => {
+    if (isEntry) return;
+    onExamActiveChange?.(isExamActive);
+  }, [isEntry, isExamActive, onExamActiveChange]);
 
   const draftSync = useExamDraftSync({
     scopeKey: draftKey,
-    enabled: started && !result && !isEntry,
+    enabled: isExamActive && !isEntry,
   });
 
   const updateAnswer = React.useCallback(
@@ -140,53 +180,45 @@ export function GeneralEnglishExamRunner({
     return ids.filter((id) => (answers[id] ?? "").trim().length > 0).length;
   }, [spec, answers]);
 
-  const violationCountRef = React.useRef(0);
+  const navigatorSections = React.useMemo<NavigatorSection[]>(() => {
+    let num = 1;
+    const grammarItems = spec.parts.grammar.map((q) => ({
+      id: q.id,
+      globalNumber: num++,
+      answered: (answers[q.id] ?? "").trim().length > 0,
+    }));
+    const readingItems = spec.parts.reading.questions.map((q) => ({
+      id: q.id,
+      globalNumber: num++,
+      answered: (answers[q.id] ?? "").trim().length > 0,
+    }));
+    const writingItems = spec.parts.writing.map((q) => ({
+      id: q.id,
+      globalNumber: num++,
+      answered: (answers[q.id] ?? "").trim().length > 0,
+    }));
+    return [
+      { id: "grammar", label: t("partGrammar"), items: grammarItems },
+      { id: "reading", label: t("partReading"), items: readingItems },
+      { id: "writing", label: t("partWriting"), items: writingItems },
+    ];
+  }, [spec, answers, t]);
 
-  const handleViolation = React.useCallback(
-    (event: string) => {
-      const nextCount = violationCountRef.current + 1;
-      violationCountRef.current = nextCount;
-      setViolations((prev) => [...prev, { event, at: new Date().toISOString() }]);
-      if (!disableRemoteEval) {
-        void api
-          .post(
-            "/general-english/violation",
-            {
-              examId: selectedExamId || undefined,
-              examTitle: spec.title,
-              event,
-              count: nextCount,
-            },
-            { keepalive: true },
-          )
-          .catch(() => {});
+  const handleJumpToQuestion = React.useCallback(
+    (partId: string, questionId: string) => {
+      if (isGeExamPart(partId)) {
+        selectPart(partId);
       }
+      setFocusedQuestionId(questionId);
+      window.setTimeout(() => {
+        const el = document.getElementById(`ge-q-${questionId}`);
+        if (el && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 0);
     },
-    [disableRemoteEval, selectedExamId, spec.title],
+    [selectPart],
   );
-
-  const blockClipboard = React.useCallback(
-    (e: React.ClipboardEvent | React.MouseEvent) => {
-      if (!started || result) return;
-      e.preventDefault();
-      handleViolation(`clipboard_${e.type}`);
-    },
-    [started, result, handleViolation],
-  );
-
-  const handleStartExam = () => {
-    draftSync.clearDraft();
-    setSessionId(`ge-exam-${Date.now()}`);
-    violationCountRef.current = 0;
-    setAnswers({});
-    answersRef.current = {};
-    setViolations([]);
-    setResult(null);
-    setActivePart("grammar");
-    setTimerInitialSeconds((spec.durationMinutes || 45) * 60);
-    setTimerKey((k) => k + 1);
-    setStarted(true);
-  };
 
   const submittingRef = React.useRef(false);
   const handleSubmitExam = React.useCallback(async () => {
@@ -196,12 +228,13 @@ export function GeneralEnglishExamRunner({
     try {
       await draftSync.flushPending();
       const latestAnswers = answersRef.current;
+      const latestViolations = violationsRef.current;
       if (!disableRemoteEval) {
         const remote = await api.post<GeExamEvaluationResult>("/general-english/evaluate-exam", {
           examId: selectedExamId || undefined,
           examSpec: selectedExamId ? undefined : spec,
           answers: latestAnswers,
-          violations: violations.map((v) => v.event),
+          violations: latestViolations.map((v) => v.event),
           useAiFallback: true,
         });
         if (remote && remote.cefrLevel) {
@@ -211,16 +244,84 @@ export function GeneralEnglishExamRunner({
         }
       }
       draftSync.clearDraft();
-      setResult(evaluateGeneralEnglishExamLocal(spec, latestAnswers, violations.length));
+      setResult(evaluateGeneralEnglishExamLocal(spec, latestAnswers, latestViolations.length));
     } catch {
       // Never crash offline — deterministic fallback produces exact CEFR & IELTS readiness
       draftSync.clearDraft();
-      setResult(evaluateGeneralEnglishExamLocal(spec, answersRef.current, violations.length));
+      setResult(evaluateGeneralEnglishExamLocal(spec, answersRef.current, violationsRef.current.length));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [disableRemoteEval, draftSync, selectedExamId, spec, violations]);
+  }, [disableRemoteEval, draftSync, selectedExamId, spec]);
+
+  const handleViolation = React.useCallback(
+    (event: string) => {
+      const nextEntry = { event, at: new Date().toISOString() };
+      const nextList = [...violationsRef.current, nextEntry];
+      violationsRef.current = nextList;
+      const nextCount = nextList.length;
+      setViolations(nextList);
+
+      const exceeded = maxViolations > 0 && nextCount >= maxViolations;
+      if (exceeded) {
+        setAutoSubmittedByViolations(true);
+      }
+
+      if (typeof toast.warning === "function") {
+        toast.warning(t("violationToast", { count: nextCount, max: maxViolations }));
+      } else if (typeof toast.info === "function") {
+        toast.info(t("violationToast", { count: nextCount, max: maxViolations }));
+      }
+
+      if (!disableRemoteEval) {
+        void api
+          .post(
+            "/general-english/violation",
+            {
+              examId: selectedExamId || undefined,
+              examTitle: spec.title,
+              event,
+              count: nextCount,
+              maxViolations,
+              autoSubmitted: exceeded,
+            },
+            { keepalive: true },
+          )
+          .catch(() => {});
+      }
+
+      if (exceeded) {
+        void handleSubmitExam();
+      }
+    },
+    [disableRemoteEval, selectedExamId, spec.title, maxViolations, handleSubmitExam, t],
+  );
+
+  const handleNavigationBlocked = React.useCallback(() => {
+    if (typeof toast.warning === "function") {
+      toast.warning(tLocker("navigationBlockedNotice"));
+    } else if (typeof toast.info === "function") {
+      toast.info(tLocker("navigationBlockedNotice"));
+    }
+  }, [tLocker]);
+
+  const handleStartExam = () => {
+    requestDocumentFullscreenSafe();
+    draftSync.clearDraft();
+    setSessionId(`ge-exam-${Date.now()}`);
+    violationsRef.current = [];
+    setAnswers({});
+    answersRef.current = {};
+    setViolations([]);
+    setAutoSubmittedByViolations(false);
+    setResult(null);
+    setActivePart("grammar");
+    setFocusedQuestionId(null);
+    setTimerInitialSeconds((spec.durationMinutes || 45) * 60);
+    setTimerKey((k) => k + 1);
+    setStarted(true);
+  };
 
   if (isEntry) {
     return (
@@ -251,6 +352,8 @@ export function GeneralEnglishExamRunner({
           examId={selectedExamId}
           disableRemoteEval={disableRemoteEval}
           autoStart={autoStart}
+          maxViolations={maxViolations}
+          onExamActiveChange={onExamActiveChange}
         />
       </div>
     );
@@ -320,7 +423,7 @@ export function GeneralEnglishExamRunner({
 
         <div className="flex items-start gap-2.5 rounded-field border border-warning-border bg-warning-bg p-3 text-xs text-warning">
           <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <p>{t("examProctorNotice")}</p>
+          <p>{t("examProctorStrictNotice", { max: maxViolations })}</p>
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -333,11 +436,71 @@ export function GeneralEnglishExamRunner({
     );
   }
 
-  // Results Screen: CEFR Level (A1-C1) + IELTS Readiness Verdict + Detailed Breakdown
+  // Results Screen: CEFR Level (A1-C1) + IELTS Readiness Verdict + Full Filterable Review (Grammar + Reading + Translation)
   if (result) {
     const isReady = result.ieltsReadiness.ready;
+    let reviewNum = 1;
+    const reviewItems: ReviewItemViewModel[] = [
+      ...result.parts.grammar.items.map((item) => ({
+        id: item.id,
+        number: reviewNum++,
+        partKey: "grammar",
+        partLabel: t("reviewPartGrammar"),
+        badgeText: item.kind.replace("_", " ").toUpperCase(),
+        prompt: item.prompt,
+        userAnswer: item.userAnswer,
+        modelAnswer: item.correctAnswer,
+        status: (item.isCorrect ? "correct" : "incorrect") as "correct" | "incorrect",
+        explanation: item.explanation,
+      })),
+      ...result.parts.reading.items.map((item) => ({
+        id: item.id,
+        number: reviewNum++,
+        partKey: "reading",
+        partLabel: t("reviewPartReading"),
+        badgeText: item.kind.replace("_", " ").toUpperCase(),
+        prompt: item.prompt,
+        userAnswer: item.userAnswer,
+        modelAnswer: item.correctAnswer,
+        status: (item.isCorrect ? "correct" : "incorrect") as "correct" | "incorrect",
+        explanation: item.explanation,
+      })),
+      ...result.parts.writing.items.map((item) => ({
+        id: item.id,
+        number: reviewNum++,
+        partKey: "writing",
+        partLabel: t("reviewPartWriting"),
+        badgeText: item.direction === "uz_to_en" ? "UZ → EN" : "EN → UZ",
+        prompt: item.sourceText,
+        userAnswer: item.userAnswer,
+        modelAnswer: item.correctAnswer,
+        status: item.isCorrect ? ("correct" as const) : item.status === "partial" ? ("partial" as const) : ("incorrect" as const),
+        explanation: item.explanation,
+        isTranslation: true,
+      })),
+    ];
+
+    const reviewParts = [
+      { key: "grammar", label: t("reviewPartGrammar") },
+      { key: "reading", label: t("reviewPartReading") },
+      { key: "writing", label: t("reviewPartWriting") },
+    ];
+
     return (
       <div className="space-y-4" data-testid="ge-exam-results">
+        {autoSubmittedByViolations && (
+          <div
+            role="alert"
+            data-testid="ge-auto-submitted-banner"
+            className="flex items-start gap-2.5 rounded-card border border-danger-border bg-danger-bg p-4 text-sm font-medium text-danger"
+          >
+            <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>
+              {t("autoSubmittedByViolations", { count: Math.max(result.violationsCount, maxViolations), max: maxViolations })}
+            </span>
+          </div>
+        )}
+
         <Card className="space-y-4 border-brand/30 p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -370,6 +533,7 @@ export function GeneralEnglishExamRunner({
               onClick={() => {
                 setStarted(false);
                 setResult(null);
+                setAutoSubmittedByViolations(false);
               }}
               data-testid="ge-retake-btn"
             >
@@ -415,231 +579,163 @@ export function GeneralEnglishExamRunner({
           </div>
         </Card>
 
-        {/* Detailed Translation & Section Feedback */}
-        <Card className="space-y-3 p-5">
-          <h3 className="text-sm font-bold text-fg">{t("writingReviewHeading")}</h3>
-          <div className="space-y-2.5">
-            {result.parts.writing.items.map((item) => (
-              <div
-                key={item.id}
-                data-testid={`ge-result-writing-${item.id}`}
-                className={cn(
-                  "rounded-field border p-3 text-sm",
-                  item.isCorrect
-                    ? "border-success-border bg-success-bg/35"
-                    : "border-danger-border bg-danger-bg/30",
-                )}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Badge variant="outline" className="text-[11px]">
-                    {item.direction === "uz_to_en" ? "UZ → EN" : "EN → UZ"}
-                  </Badge>
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 text-xs font-bold",
-                      item.isCorrect ? "text-success" : "text-danger",
-                    )}
-                  >
-                    {item.isCorrect ? <Check className="size-3.5" /> : <X className="size-3.5" />}
-                    {item.isCorrect ? t("correct") : t("incorrect")}
-                  </span>
-                </div>
-                <p className="mt-1.5 font-medium text-fg">{item.sourceText}</p>
-                <p className="mt-1 text-xs text-fg-muted">
-                  {t("yourTranslation")}: <span className="font-semibold text-fg">{item.userAnswer || t("noAnswer")}</span>
-                </p>
-                {!item.isCorrect && item.correctAnswer && (
-                  <p className="mt-0.5 text-xs font-semibold text-success">
-                    {t("modelTranslation")}: {item.correctAnswer}
-                  </p>
-                )}
-                {item.explanation && <p className="mt-1 text-xs text-fg-muted">{item.explanation}</p>}
-              </div>
-            ))}
-          </div>
-        </Card>
+        {/* Full Filterable Review: All / Incorrect / Correct across Part 1 Grammar, Part 2 Reading, Part 3 Translation AI Review */}
+        <ExamResultsReview items={reviewItems} parts={reviewParts} testIdPrefix="ge" />
       </div>
     );
   }
 
-  // Active Proctored Exam Workspace wrapped in ExamLocker
+  const grammarOffset = 0;
+  const readingOffset = spec.parts.grammar.length;
+  const writingOffset = readingOffset + spec.parts.reading.questions.length;
+  const highViolationRisk = violations.length >= Math.max(1, maxViolations - 1);
+
+  // Active Proctored Exam Workspace wrapped in Strict Lockdown ExamLocker
   return (
     <ExamLocker
-      active={started && !result}
-      strictV2={false}
+      active={isExamActive}
+      clientLockdown
+      maxViolations={maxViolations}
+      violationCount={violations.length}
+      onMaxViolations={() => {
+        setAutoSubmittedByViolations(true);
+        void handleSubmitExam();
+      }}
+      onNavigationBlocked={handleNavigationBlocked}
       attemptId={sessionId}
       currentSkill={activePart}
       onAnomaly={handleViolation}
     >
       <div
         data-testid="ge-proctored-exam"
-        className="flex min-h-[calc(100dvh-10rem)] flex-col overflow-hidden rounded-card border border-border bg-surface"
-        onCopy={blockClipboard}
-        onCut={blockClipboard}
-        onPaste={blockClipboard}
-        onContextMenu={blockClipboard}
+        className="flex min-h-[calc(100dvh-4rem)] flex-col rounded-card border border-border bg-surface"
       >
-        {/* Proctored Header */}
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <Badge variant="brand" size="sm">{t("proctoredBadge")}</Badge>
-            <h2 className="truncate text-sm font-bold text-fg">{spec.title}</h2>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <ExamSyncPill
-              status={draftSync.status}
-              onRetry={() => void draftSync.flushPending()}
-            />
-            <span
-              data-testid="ge-violation-count"
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums",
-                violations.length > 0
-                  ? "border-warning-border bg-warning-bg text-warning"
-                  : "border-border bg-bg-subtle text-fg-muted",
-              )}
-            >
-              <ShieldAlert className="size-3.5" aria-hidden />
-              {t("violationsShort", { count: violations.length })}
-            </span>
-            <IsolatedCountdownTimer
-              key={timerKey}
-              active={started && !result}
-              initialSeconds={timerInitialSeconds}
-              testId="ge-exam-timer"
-              onExpire={() => void handleSubmitExam()}
-              onSnapshot={draftSync.persistTimerSnapshot}
-            />
-            <Button
-              type="button"
-              size="sm"
-              loading={submitting}
-              onClick={() => void handleSubmitExam()}
-              data-testid="ge-submit-exam-btn"
-            >
-              {submitting ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Send className="size-3.5" aria-hidden />}
-              {t("submitExam")}
-            </Button>
-          </div>
-        </header>
+        {/* Sticky Proctored Header + Progress + Part Stepper */}
+        <div className="sticky top-0 z-30 rounded-t-card bg-surface/95 shadow-xs backdrop-blur-sm">
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Badge variant="brand" size="sm">{t("proctoredBadge")}</Badge>
+              <h2 className="truncate text-sm font-bold text-fg">{spec.title}</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ExamSyncPill
+                status={draftSync.status}
+                onRetry={() => void draftSync.flushPending()}
+              />
+              <span
+                data-testid="ge-violation-count"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums",
+                  highViolationRisk
+                    ? "border-danger-border bg-danger-bg text-danger"
+                    : violations.length > 0
+                      ? "border-warning-border bg-warning-bg text-warning"
+                      : "border-border bg-bg-subtle text-fg-muted",
+                )}
+              >
+                <ShieldAlert className="size-3.5" aria-hidden />
+                {t("violationsFraction", { count: violations.length, max: maxViolations })}
+              </span>
+              <IsolatedCountdownTimer
+                key={timerKey}
+                active={isExamActive}
+                initialSeconds={timerInitialSeconds}
+                testId="ge-exam-timer"
+                onExpire={() => void handleSubmitExam()}
+                onSnapshot={draftSync.persistTimerSnapshot}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setNavOpen((prev) => !prev)}
+                aria-expanded={navOpen}
+                data-testid="ge-nav-toggle"
+              >
+                <Grid2X2 className="size-3.5" aria-hidden />
+                <span className="hidden sm:inline">{t("toggleNavigator")}</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                loading={submitting}
+                onClick={() => void handleSubmitExam()}
+                data-testid="ge-submit-exam-btn"
+              >
+                {submitting ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Send className="size-3.5" aria-hidden />}
+                {t("submitExam")}
+              </Button>
+            </div>
+          </header>
 
-        {/* Live Slim Progress Bar */}
-        <ExamProgressBar answered={answeredCount} total={totalQuestions} className="lg:mx-0" />
+          {/* Live Slim Progress Bar */}
+          <ExamProgressBar answered={answeredCount} total={totalQuestions} className="lg:mx-0" />
 
-        {/* 3-Part Stepper Tabs */}
-        <div
-          role="tablist"
-          aria-label={spec.title}
-          className="flex flex-wrap gap-1.5 border-b border-border bg-bg-subtle px-4 py-2"
-        >
-          {(
-            [
-              { id: "grammar", label: t("partGrammar"), icon: PenLine, count: spec.parts.grammar.length },
-              { id: "reading", label: t("partReading"), icon: BookOpenText, count: spec.parts.reading.questions.length },
-              { id: "writing", label: t("partWriting"), icon: Languages, count: spec.parts.writing.length },
-            ] as const
-          ).map(({ id, label, icon: Icon, count }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={activePart === id}
-              data-testid={`ge-exam-tab-${id}`}
-              onClick={() => selectPart(id)}
-              className={cn(
-                "inline-flex min-h-9 items-center gap-1.5 rounded-field px-3 text-xs font-semibold transition-colors sm:text-sm",
-                activePart === id
-                  ? "bg-brand text-brand-fg shadow-xs"
-                  : "bg-surface text-fg-muted hover:text-fg",
-              )}
-            >
-              <Icon className="size-3.5 shrink-0" aria-hidden />
-              <span>{label}</span>
-              <span className="rounded-full bg-bg-subtle/30 px-1.5 text-[11px] tabular-nums">{count}</span>
-            </button>
-          ))}
+          {/* 3-Part Stepper Tabs */}
+          <div
+            role="tablist"
+            aria-label={spec.title}
+            className="flex flex-wrap gap-1.5 border-b border-border bg-bg-subtle px-4 py-2"
+          >
+            {(
+              [
+                { id: "grammar", label: t("partGrammar"), icon: PenLine, count: spec.parts.grammar.length },
+                { id: "reading", label: t("partReading"), icon: BookOpenText, count: spec.parts.reading.questions.length },
+                { id: "writing", label: t("partWriting"), icon: Languages, count: spec.parts.writing.length },
+              ] as const
+            ).map(({ id, label, icon: Icon, count }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={activePart === id}
+                data-testid={`ge-exam-tab-${id}`}
+                onClick={() => selectPart(id)}
+                className={cn(
+                  "inline-flex min-h-9 items-center gap-1.5 rounded-field px-3 text-xs font-semibold transition-colors sm:text-sm",
+                  activePart === id
+                    ? "bg-brand text-brand-fg shadow-xs"
+                    : "bg-surface text-fg-muted hover:text-fg",
+                )}
+              >
+                <Icon className="size-3.5 shrink-0" aria-hidden />
+                <span>{label}</span>
+                <span className="rounded-full bg-bg-subtle/30 px-1.5 text-[11px] tabular-nums">{count}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* Active Part Content */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-10 sm:p-5 scrollbar-thin">
-          {activePart === "grammar" && (
-            <div className="space-y-4" data-testid="ge-exam-part-grammar">
-              {spec.parts.grammar.map((q, idx) => {
-                const val = answers[q.id] ?? "";
-                return (
-                  <div key={q.id} className="space-y-2.5 rounded-field border border-border bg-bg-subtle/40 p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-medium text-fg">
-                        <span className="mr-1.5 font-bold tabular-nums text-fg-muted">{idx + 1}.</span>
-                        {q.prompt}
-                      </p>
-                      <Badge variant="outline" className="shrink-0 text-[10px] uppercase">
-                        {q.kind.replace("_", " ")}
-                      </Badge>
-                    </div>
-                    {q.kind === "mcq" && q.options ? (
-                      <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={q.prompt}>
-                        {q.options.map((opt, optIdx) => {
-                          const selected = val === opt;
-                          const letter = String.fromCharCode(65 + optIdx);
-                          return (
-                            <button
-                              key={opt}
-                              type="button"
-                              role="radio"
-                              aria-checked={selected}
-                              data-testid={`ge-gr-opt-${q.id}-${letter}`}
-                              onClick={() => updateAnswer(q.id, opt)}
-                              className={cn(
-                                "flex min-h-10 items-center gap-2 rounded-field border px-3 py-2 text-left text-sm font-medium transition-colors",
-                                selected
-                                  ? "border-brand bg-brand text-brand-fg"
-                                  : "border-border bg-surface text-fg hover:border-brand/60",
-                              )}
-                            >
-                              <span className="font-bold">{letter}.</span>
-                              <span>{opt}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <Input
-                        value={val}
-                        onChange={(e) => updateAnswer(q.id, e.target.value)}
-                        placeholder={q.kind === "error_correction" ? t("errorCorrectionPlaceholder") : t("gapPlaceholder")}
-                        data-testid={`ge-gr-input-${q.id}`}
-                        className="max-w-xl bg-surface text-sm"
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {activePart === "reading" && (
-            <div className="grid gap-4 lg:grid-cols-2" data-testid="ge-exam-part-reading">
-              <div className="space-y-3 rounded-field border border-border bg-bg-subtle/40 p-4">
-                <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
-                  <h3 className="text-base font-bold text-fg">{spec.parts.reading.title}</h3>
-                  {spec.parts.reading.level && <Badge variant="brand">{spec.parts.reading.level}</Badge>}
-                </div>
-                <p className="whitespace-pre-line text-sm leading-relaxed text-fg sm:text-[15px]">
-                  {spec.parts.reading.passage}
-                </p>
-              </div>
-              <div className="space-y-3">
-                {spec.parts.reading.questions.map((q, idx) => {
+        {/* Workspace Body + Collapsible Question Navigator Palette */}
+        <div className="flex min-h-0 flex-1 flex-col-reverse lg:flex-row">
+          {/* Active Part Content */}
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-10 sm:p-5 scroll-pt-36 scrollbar-thin">
+            {activePart === "grammar" && (
+              <div className="space-y-4" data-testid="ge-exam-part-grammar">
+                {spec.parts.grammar.map((q, idx) => {
                   const val = answers[q.id] ?? "";
+                  const globalNum = grammarOffset + idx + 1;
+                  const isFocused = focusedQuestionId === q.id;
                   return (
-                    <div key={q.id} className="space-y-2.5 rounded-field border border-border bg-bg-subtle/40 p-4">
-                      <p className="text-sm font-medium text-fg">
-                        <span className="mr-1.5 font-bold tabular-nums text-fg-muted">{idx + 1}.</span>
-                        {q.prompt}
-                      </p>
+                    <div
+                      key={q.id}
+                      id={`ge-q-${q.id}`}
+                      className={cn(
+                        "scroll-mt-36 space-y-2.5 rounded-field border bg-bg-subtle/40 p-4 transition-shadow",
+                        isFocused ? "border-brand ring-2 ring-brand/30" : "border-border",
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-medium text-fg">
+                          <span className="mr-1.5 font-bold tabular-nums text-fg-muted">{globalNum}.</span>
+                          {q.prompt}
+                        </p>
+                        <Badge variant="outline" className="shrink-0 text-[10px] uppercase">
+                          {q.kind.replace("_", " ")}
+                        </Badge>
+                      </div>
                       {q.kind === "mcq" && q.options ? (
-                        <div className="space-y-1.5" role="radiogroup" aria-label={q.prompt}>
+                        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={q.prompt}>
                           {q.options.map((opt, optIdx) => {
                             const selected = val === opt;
                             const letter = String.fromCharCode(65 + optIdx);
@@ -649,10 +745,10 @@ export function GeneralEnglishExamRunner({
                                 type="button"
                                 role="radio"
                                 aria-checked={selected}
-                                data-testid={`ge-rd-opt-${q.id}-${letter}`}
+                                data-testid={`ge-gr-opt-${q.id}-${letter}`}
                                 onClick={() => updateAnswer(q.id, opt)}
                                 className={cn(
-                                  "flex w-full items-center gap-2 rounded-field border px-3 py-2 text-left text-sm font-medium transition-colors",
+                                  "flex min-h-10 items-center gap-2 rounded-field border px-3 py-2 text-left text-sm font-medium transition-colors",
                                   selected
                                     ? "border-brand bg-brand text-brand-fg"
                                     : "border-border bg-surface text-fg hover:border-brand/60",
@@ -668,48 +764,138 @@ export function GeneralEnglishExamRunner({
                         <Input
                           value={val}
                           onChange={(e) => updateAnswer(q.id, e.target.value)}
-                          placeholder={t("gapPlaceholder")}
-                          data-testid={`ge-rd-input-${q.id}`}
-                          className="max-w-xs bg-surface text-sm"
+                          placeholder={q.kind === "error_correction" ? t("errorCorrectionPlaceholder") : t("gapPlaceholder")}
+                          data-testid={`ge-gr-input-${q.id}`}
+                          className="max-w-xl bg-surface text-sm"
                         />
                       )}
                     </div>
                   );
                 })}
               </div>
-            </div>
-          )}
+            )}
 
-          {activePart === "writing" && (
-            <div className="space-y-4" data-testid="ge-exam-part-writing">
-              {spec.parts.writing.map((q, idx) => {
-                const val = answers[q.id] ?? "";
-                const isUzToEn = q.direction === "uz_to_en";
-                return (
-                  <div key={q.id} className="space-y-2.5 rounded-field border border-border bg-bg-subtle/40 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold uppercase tracking-wide text-fg-muted">
-                        #{idx + 1} · {isUzToEn ? t("translateUzToEn") : t("translateEnToUz")}
-                      </span>
-                      <Badge variant="brand" size="sm">
-                        {isUzToEn ? "UZ → EN" : "EN → UZ"}
-                      </Badge>
-                    </div>
-                    <p className="text-base font-semibold text-fg">{q.sourceText}</p>
-                    {q.hint && <p className="text-xs text-fg-muted">{q.hint}</p>}
-                    <Textarea
-                      value={val}
-                      onChange={(e) => updateAnswer(q.id, e.target.value)}
-                      placeholder={isUzToEn ? t("translationEnPlaceholder") : t("translationUzPlaceholder")}
-                      data-testid={`ge-wr-input-${q.id}`}
-                      rows={2}
-                      className="bg-surface text-sm"
-                    />
+            {activePart === "reading" && (
+              <div className="grid gap-4 lg:grid-cols-2" data-testid="ge-exam-part-reading">
+                <div className="space-y-3 rounded-field border border-border bg-bg-subtle/40 p-4">
+                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+                    <h3 className="text-base font-bold text-fg">{spec.parts.reading.title}</h3>
+                    {spec.parts.reading.level && <Badge variant="brand">{spec.parts.reading.level}</Badge>}
                   </div>
-                );
-              })}
-            </div>
-          )}
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-fg sm:text-[15px]">
+                    {spec.parts.reading.passage}
+                  </p>
+                </div>
+                <div className="space-y-3">
+                  {spec.parts.reading.questions.map((q, idx) => {
+                    const val = answers[q.id] ?? "";
+                    const globalNum = readingOffset + idx + 1;
+                    const isFocused = focusedQuestionId === q.id;
+                    return (
+                      <div
+                        key={q.id}
+                        id={`ge-q-${q.id}`}
+                        className={cn(
+                          "scroll-mt-36 space-y-2.5 rounded-field border bg-bg-subtle/40 p-4 transition-shadow",
+                          isFocused ? "border-brand ring-2 ring-brand/30" : "border-border",
+                        )}
+                      >
+                        <p className="text-sm font-medium text-fg">
+                          <span className="mr-1.5 font-bold tabular-nums text-fg-muted">{globalNum}.</span>
+                          {q.prompt}
+                        </p>
+                        {q.kind === "mcq" && q.options ? (
+                          <div className="space-y-1.5" role="radiogroup" aria-label={q.prompt}>
+                            {q.options.map((opt, optIdx) => {
+                              const selected = val === opt;
+                              const letter = String.fromCharCode(65 + optIdx);
+                              return (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={selected}
+                                  data-testid={`ge-rd-opt-${q.id}-${letter}`}
+                                  onClick={() => updateAnswer(q.id, opt)}
+                                  className={cn(
+                                    "flex w-full items-center gap-2 rounded-field border px-3 py-2 text-left text-sm font-medium transition-colors",
+                                    selected
+                                      ? "border-brand bg-brand text-brand-fg"
+                                      : "border-border bg-surface text-fg hover:border-brand/60",
+                                  )}
+                                >
+                                  <span className="font-bold">{letter}.</span>
+                                  <span>{opt}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <Input
+                            value={val}
+                            onChange={(e) => updateAnswer(q.id, e.target.value)}
+                            placeholder={t("gapPlaceholder")}
+                            data-testid={`ge-rd-input-${q.id}`}
+                            className="max-w-xs bg-surface text-sm"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {activePart === "writing" && (
+              <div className="space-y-4" data-testid="ge-exam-part-writing">
+                {spec.parts.writing.map((q, idx) => {
+                  const val = answers[q.id] ?? "";
+                  const isUzToEn = q.direction === "uz_to_en";
+                  const globalNum = writingOffset + idx + 1;
+                  const isFocused = focusedQuestionId === q.id;
+                  return (
+                    <div
+                      key={q.id}
+                      id={`ge-q-${q.id}`}
+                      className={cn(
+                        "scroll-mt-36 space-y-2.5 rounded-field border bg-bg-subtle/40 p-4 transition-shadow",
+                        isFocused ? "border-brand ring-2 ring-brand/30" : "border-border",
+                      )}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wide text-fg-muted">
+                          #{globalNum} · {isUzToEn ? t("translateUzToEn") : t("translateEnToUz")}
+                        </span>
+                        <Badge variant="brand" size="sm">
+                          {isUzToEn ? "UZ → EN" : "EN → UZ"}
+                        </Badge>
+                      </div>
+                      <p className="text-base font-semibold text-fg">{q.sourceText}</p>
+                      <Textarea
+                        value={val}
+                        onChange={(e) => updateAnswer(q.id, e.target.value)}
+                        placeholder={isUzToEn ? t("translationEnPlaceholder") : t("translationUzPlaceholder")}
+                        data-testid={`ge-wr-input-${q.id}`}
+                        rows={2}
+                        className="bg-surface text-sm"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Question Navigator Side Panel */}
+          <ExamQuestionNavigator
+            sections={navigatorSections}
+            activePartId={activePart}
+            activeQuestionId={focusedQuestionId}
+            onJumpToQuestion={handleJumpToQuestion}
+            open={navOpen}
+            onClose={() => setNavOpen(false)}
+            testIdPrefix="ge"
+          />
         </div>
 
         {/* Bottom Part Navigation Bar */}

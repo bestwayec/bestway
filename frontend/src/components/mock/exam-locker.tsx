@@ -2,7 +2,7 @@
 
 import { clipboardDecision } from "@/lib/writing-rules";
 import * as React from "react";
-import { Maximize2, ShieldAlert } from "lucide-react";
+import { EyeOff, Loader2, Lock, Maximize2, ShieldAlert } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { FULLSCREEN_GUARD_EVENT } from "@/lib/microphone";
@@ -35,6 +35,16 @@ interface QueuedGuardEvent {
   offlineSynced: boolean;
 }
 
+type ClientLockdownReason = "required" | "fullscreen" | "tab_switch" | "window_blur" | null;
+
+function isEditableAnswerTarget(target: EventTarget | null): boolean {
+  if (!target || typeof (target as Element).closest !== "function") return false;
+  const el = target as Element;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA") return true;
+  return Boolean(el.closest("input, textarea, [contenteditable='true']"));
+}
+
 function guardQueueKey(attemptId: string): string {
   return `bw_guard_queue_${attemptId}`;
 }
@@ -65,6 +75,16 @@ export interface ExamLockerProps {
   onAnomaly: (event: string) => void;
   /** Enable Strict Mode v2 browser lockdown, blur curtain, heartbeat sync, and server lock overlay. */
   strictV2?: boolean;
+  /** Enable strict client-side lockdown (mandatory fullscreen, blocking blur overlay, full shortcut/selection/drag blocking, navigation guard, hard violation limit) without MockAttempt heartbeat endpoints. */
+  clientLockdown?: boolean;
+  /** Max violation strikes before auto-submitting in clientLockdown mode (default 5). */
+  maxViolations?: number;
+  /** Controlled violation count for clientLockdown strike display. */
+  violationCount?: number;
+  /** Invoked once when maxViolations is reached in clientLockdown mode. */
+  onMaxViolations?: () => void;
+  /** Invoked when browser back/navigation is intercepted in clientLockdown mode. */
+  onNavigationBlocked?: () => void;
   currentSkill?: string;
   currentQuestionRef?: string;
   sessionSignature?: string;
@@ -104,6 +124,11 @@ export function ExamLocker({
   attemptId,
   onAnomaly,
   strictV2 = false,
+  clientLockdown = false,
+  maxViolations = 5,
+  violationCount,
+  onMaxViolations,
+  onNavigationBlocked,
   currentSkill = "",
   currentQuestionRef = "",
   sessionSignature,
@@ -122,8 +147,31 @@ export function ExamLocker({
     return Boolean(getFullscreenElement());
   });
 
+  // iPhone Safari and some embedded browsers have no full-screen API: nothing to ask for there.
+  const [fullscreenSupported] = React.useState(() => {
+    if (typeof document === "undefined") return false;
+    const el = document.documentElement as FullscreenElement;
+    return Boolean(el.requestFullscreen || el.webkitRequestFullscreen);
+  });
+
+  const [clientLockdownReason, setClientLockdownReason] = React.useState<ClientLockdownReason>(() => {
+    if (!active || !clientLockdown) return null;
+    if (fullscreenSupported && !getFullscreenElement()) return "required";
+    return null;
+  });
+  const [internalClientViolations, setInternalClientViolations] = React.useState(0);
+
   React.useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setClientLockdownReason(null);
+      return;
+    }
+    if (clientLockdown) {
+      if (fullscreenSupported && !getFullscreenElement()) {
+        setClientLockdownReason((prev) => prev ?? "required");
+      }
+      return;
+    }
     if (strictV2) {
       setPreflightDone(Boolean(getFullscreenElement()));
       return;
@@ -134,9 +182,9 @@ export function ExamLocker({
       // storage unavailable: show the notice every time
     }
     setNoticeOpen(true);
-  }, [active, noticeKey, strictV2]);
+  }, [active, noticeKey, strictV2, clientLockdown, fullscreenSupported]);
 
-  const [isFullscreen, setIsFullscreen] = React.useState(() => Boolean(getFullscreenElement()) || !strictV2);
+  const [isFullscreen, setIsFullscreen] = React.useState(() => Boolean(getFullscreenElement()) || (!strictV2 && !clientLockdown));
   const [warningsCount, setWarningsCount] = React.useState(0);
   const [warningModalOpen, setWarningModalOpen] = React.useState(false);
   const [blurCurtainVisible, setBlurCurtainVisible] = React.useState(false);
@@ -149,13 +197,6 @@ export function ExamLocker({
   const [pendingWarning, setPendingWarning] = React.useState(initialProctorState?.pendingWarning ?? "");
   const [invalidated, setInvalidated] = React.useState(Boolean(initialProctorState?.invalidated));
 
-  // iPhone Safari and some embedded browsers have no full-screen API: nothing to ask for there.
-  const [fullscreenSupported] = React.useState(() => {
-    if (typeof document === "undefined") return false;
-    const el = document.documentElement as FullscreenElement;
-    return Boolean(el.requestFullscreen || el.webkitRequestFullscreen);
-  });
-
   // Paused while the app itself leaves full screen for a moment (microphone permission prompt).
   const guardPausedRef = React.useRef(false);
   const lastViolationTimeRef = React.useRef(0);
@@ -165,6 +206,7 @@ export function ExamLocker({
   const awayEventTypeRef = React.useRef<ProctorEventType | null>(null);
   const forceSubmitFiredRef = React.useRef(false);
   const invalidatedFiredRef = React.useRef(false);
+  const maxViolationsFiredRef = React.useRef(false);
   const beaconSentRef = React.useRef(false);
   const multiMonitorReportedRef = React.useRef(false);
   const lastSplitReportAtRef = React.useRef(0);
@@ -190,16 +232,37 @@ export function ExamLocker({
   const onForceSubmitRef = React.useRef(onForceSubmit);
   const onInvalidatedRef = React.useRef(onInvalidated);
   const onLockStateChangeRef = React.useRef(onLockStateChange);
+  const onMaxViolationsRef = React.useRef(onMaxViolations);
+  const onNavigationBlockedRef = React.useRef(onNavigationBlocked);
   React.useEffect(() => {
     onAnomalyRef.current = onAnomaly;
     onForceSubmitRef.current = onForceSubmit;
     onInvalidatedRef.current = onInvalidated;
     onLockStateChangeRef.current = onLockStateChange;
-  }, [onAnomaly, onForceSubmit, onInvalidated, onLockStateChange]);
+    onMaxViolationsRef.current = onMaxViolations;
+    onNavigationBlockedRef.current = onNavigationBlocked;
+  }, [onAnomaly, onForceSubmit, onInvalidated, onLockStateChange, onMaxViolations, onNavigationBlocked]);
+
+  const effectiveClientViolations = typeof violationCount === "number" ? violationCount : internalClientViolations;
+  const clientMaxExceeded = Boolean(
+    active && clientLockdown && maxViolations > 0 && effectiveClientViolations >= maxViolations,
+  );
 
   React.useEffect(() => {
-    onLockStateChangeRef.current?.(proctorLocked || invalidated, lockReason);
-  }, [proctorLocked, invalidated, lockReason]);
+    if (!active) {
+      maxViolationsFiredRef.current = false;
+      setInternalClientViolations(0);
+      return;
+    }
+    if (clientMaxExceeded && !maxViolationsFiredRef.current) {
+      maxViolationsFiredRef.current = true;
+      onMaxViolationsRef.current?.();
+    }
+  }, [active, clientMaxExceeded, attemptId]);
+
+  React.useEffect(() => {
+    onLockStateChangeRef.current?.(proctorLocked || invalidated || clientMaxExceeded, lockReason);
+  }, [proctorLocked, invalidated, clientMaxExceeded, lockReason]);
 
   const applyServerState = React.useCallback((state?: Partial<ProctorHeartbeatState> | null) => {
     if (!state) return;
@@ -250,7 +313,7 @@ export function ExamLocker({
   );
 
   const flushGuardQueue = React.useCallback(async () => {
-    if (!active || guardRequestInFlight.current || typeof window === "undefined" || navigator.onLine === false) return;
+    if (!active || clientLockdown || guardRequestInFlight.current || typeof window === "undefined" || navigator.onLine === false) return;
     const cutoff = Date.now() - 15 * 60_000;
     const queued = readGuardQueue(attemptId).filter((item) => Date.parse(item.observedAt) > cutoff);
     if (queued.length === 0) return;
@@ -267,17 +330,17 @@ export function ExamLocker({
     } finally {
       guardRequestInFlight.current = false;
     }
-  }, [active, attemptId]);
+  }, [active, clientLockdown, attemptId]);
 
   React.useEffect(() => {
-    if (!active || typeof window === "undefined") return;
+    if (!active || clientLockdown || typeof window === "undefined") return;
     void flushGuardQueue();
     const onOnline = () => {
       void flushGuardQueue();
     };
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
-  }, [active, flushGuardQueue]);
+  }, [active, clientLockdown, flushGuardQueue]);
 
   const emitGuardEvent = React.useCallback(
     (eventType: string) => {
@@ -290,6 +353,12 @@ export function ExamLocker({
         return;
       }
       lastGuardDispatchAtRef.current[dedupeBucket] = now;
+
+      if (clientLockdown) {
+        setInternalClientViolations((c) => c + 1);
+        onAnomalyRef.current(eventType);
+        return;
+      }
 
       if (typeof window !== "undefined" && navigator.onLine === false) {
         const queued = readGuardQueue(attemptId);
@@ -304,42 +373,42 @@ export function ExamLocker({
       }
       onAnomalyRef.current(eventType);
     },
-    [attemptId],
+    [attemptId, clientLockdown],
   );
 
   const requestFullscreenSafe = React.useCallback(async () => {
     try {
       if (getFullscreenElement()) {
         setIsFullscreen(true);
-        if (strictV2) void lockStrictKeys();
+        if (strictV2 || clientLockdown) void lockStrictKeys();
         return;
       }
       const el = document.documentElement as FullscreenElement;
       if (el.requestFullscreen) {
         await el.requestFullscreen();
         setIsFullscreen(true);
-        if (strictV2) void lockStrictKeys();
+        if (strictV2 || clientLockdown) void lockStrictKeys();
       } else if (el.webkitRequestFullscreen) {
         await el.webkitRequestFullscreen();
         setIsFullscreen(true);
-        if (strictV2) void lockStrictKeys();
+        if (strictV2 || clientLockdown) void lockStrictKeys();
       }
     } catch {
       // Browser may require direct user interaction click
       setIsFullscreen(Boolean(getFullscreenElement()));
     }
-  }, [strictV2]);
+  }, [strictV2, clientLockdown]);
 
   // Cleanup keyboard lock when exiting strict exam
   React.useEffect(() => {
-    if (!active || !strictV2) return;
+    if (!active || (!strictV2 && !clientLockdown)) return;
     if (getFullscreenElement()) {
       void lockStrictKeys();
     }
     return () => {
       unlockStrictKeys();
     };
-  }, [active, strictV2]);
+  }, [active, strictV2, clientLockdown]);
 
   // Listen to immediate HTTP 423 PROCTOR_LOCKED events from api-client
   React.useEffect(() => {
@@ -464,6 +533,12 @@ export function ExamLocker({
       const full = Boolean(getFullscreenElement());
       setIsFullscreen(full);
       if (!full) {
+        if (clientLockdown) {
+          unlockStrictKeys();
+          setClientLockdownReason("fullscreen");
+          emitGuardEvent("exit_fullscreen");
+          return;
+        }
         if (strictV2) {
           unlockStrictKeys();
           beginStrictAbsence("FULLSCREEN_EXIT");
@@ -478,6 +553,9 @@ export function ExamLocker({
           }
         }
         triggerViolation("exit_fullscreen");
+      } else if (clientLockdown) {
+        void lockStrictKeys();
+        setClientLockdownReason((prev) => (prev === "required" ? null : prev));
       } else if (strictV2) {
         void lockStrictKeys();
         setPreflightDone(true);
@@ -491,7 +569,7 @@ export function ExamLocker({
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
       document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
     };
-  }, [active, strictV2, triggerViolation, beginStrictAbsence, completeStrictAbsence, reportStrictProctorEvent]);
+  }, [active, strictV2, clientLockdown, triggerViolation, emitGuardEvent, beginStrictAbsence, completeStrictAbsence, reportStrictProctorEvent]);
 
   // 2b. Short, app-initiated full-screen exit (see requestMicrophoneStream)
   React.useEffect(() => {
@@ -519,6 +597,38 @@ export function ExamLocker({
     };
   }, [active]);
 
+  // 2c. Navigation guard (beforeunload + browser Back button popstate) in clientLockdown mode
+  React.useEffect(() => {
+    if (!active || !clientLockdown || typeof window === "undefined") return;
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+
+    try {
+      window.history.pushState({ __bwExamLock: attemptId }, "", window.location.href);
+    } catch {
+      // history API restricted
+    }
+
+    const onPopState = () => {
+      try {
+        window.history.pushState({ __bwExamLock: attemptId }, "", window.location.href);
+      } catch {
+        // history API restricted
+      }
+      onNavigationBlockedRef.current?.();
+    };
+
+    window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [active, clientLockdown, attemptId]);
+
   // 3. Tab switch, blur, focus return, split-screen, multi-monitor, and TAB_CLOSED sendBeacon
   React.useEffect(() => {
     if (!active) return;
@@ -531,6 +641,11 @@ export function ExamLocker({
 
     const handleVisibility = () => {
       if (document.visibilityState === "hidden") {
+        if (clientLockdown) {
+          setClientLockdownReason("tab_switch");
+          emitGuardEvent("tab_switch");
+          return;
+        }
         if (strictV2) beginStrictAbsence("TAB_HIDDEN");
         triggerViolation("tab_switch");
       } else if (strictV2) {
@@ -539,6 +654,15 @@ export function ExamLocker({
     };
 
     const handleBlur = () => {
+      if (clientLockdown) {
+        if (document.visibilityState === "hidden") {
+          setClientLockdownReason((prev) => prev ?? "tab_switch");
+          return;
+        }
+        setClientLockdownReason((prev) => prev ?? "window_blur");
+        emitGuardEvent("window_blur");
+        return;
+      }
       if (document.visibilityState === "hidden") return;
       if (strictV2) beginStrictAbsence("WINDOW_BLUR");
       triggerViolation("window_blur");
@@ -565,6 +689,7 @@ export function ExamLocker({
     };
 
     const handleMouseLeave = (e: MouseEvent) => {
+      if (clientLockdown) return;
       if (!e.relatedTarget && e.clientY <= 0) {
         triggerViolation("mouse_leave");
       }
@@ -605,15 +730,17 @@ export function ExamLocker({
   }, [
     active,
     strictV2,
+    clientLockdown,
     preflightDone,
     attemptId,
     triggerViolation,
+    emitGuardEvent,
     beginStrictAbsence,
     completeStrictAbsence,
     reportStrictProctorEvent,
   ]);
 
-  // 4. Clipboard, Drop, Burst-Input, DevTools & Highlight-safe Right-Click blocking
+  // 4. Clipboard, Drop, Drag, Selection, Burst-Input, DevTools & Highlight-safe Right-Click blocking
   React.useEffect(() => {
     if (!active) return;
 
@@ -633,6 +760,11 @@ export function ExamLocker({
     };
 
     const guard = (kind: "copy" | "cut" | "paste", type: string) => (e: Event) => {
+      // Strict client lockdown blocks ALL copy, cut, and paste everywhere (including inputs/textareas)
+      if (clientLockdown) {
+        blockEvent(e, type);
+        return;
+      }
       // Strict Mode v2 blocks ALL paste inside Writing editors & exam inputs and logs PASTE_ATTEMPT
       if (strictV2 && kind === "paste") {
         e.preventDefault();
@@ -651,7 +783,23 @@ export function ExamLocker({
     const onCut = guard("cut", "cut_blocked");
     const onPaste = guard("paste", "paste_blocked");
 
+    const onDragStart = (e: Event) => {
+      if (!clientLockdown) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const onSelectStart = (e: Event) => {
+      if (!clientLockdown) return;
+      if (isEditableAnswerTarget(e.target)) return;
+      e.preventDefault();
+    };
+
     const onDrop = (e: Event) => {
+      if (clientLockdown) {
+        blockEvent(e, "drop_blocked");
+        return;
+      }
       if (!strictV2) return;
       if (isInsideWritingEditor(e.target)) {
         e.preventDefault();
@@ -676,6 +824,10 @@ export function ExamLocker({
     };
 
     const onContextMenu = (e: Event) => {
+      if (clientLockdown) {
+        blockEvent(e, "contextmenu_blocked");
+        return;
+      }
       // Suppress native browser context menu WITHOUT breaking BestWay's CD-IELTS Highlight/Clear popover
       if (isInsideHighlightSurface(e.target)) {
         e.preventDefault();
@@ -686,6 +838,7 @@ export function ExamLocker({
 
     const onKeyDown = (e: KeyboardEvent) => {
       const key = e.key;
+      const upper = key.toUpperCase();
 
       // Block F12
       if (key === "F12") {
@@ -696,8 +849,8 @@ export function ExamLocker({
 
       // Block Ctrl+Shift+I / J / C (DevTools on Win/Linux) or Cmd+Opt+I/J/C (DevTools on Mac)
       if (
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && ["I", "J", "C"].includes(key.toUpperCase())) ||
-        (e.metaKey && e.altKey && ["I", "J", "C"].includes(key.toUpperCase()))
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && ["I", "J", "C"].includes(upper)) ||
+        (e.metaKey && e.altKey && ["I", "J", "C"].includes(upper))
       ) {
         blockEvent(e, "devtools_attempt");
         if (strictV2) void reportStrictProctorEvent("DEVTOOLS_ATTEMPT", { metadata: { shortcut: `DevTools+${key}` } });
@@ -705,10 +858,30 @@ export function ExamLocker({
       }
 
       // Block Ctrl+U / Cmd+U (View Source)
-      if ((e.ctrlKey || e.metaKey) && (key === "u" || key === "U")) {
+      if ((e.ctrlKey || e.metaKey) && upper === "U") {
         blockEvent(e, "view_source_attempt");
         if (strictV2) void reportStrictProctorEvent("DEVTOOLS_ATTEMPT", { metadata: { shortcut: "ViewSource" } });
         return;
+      }
+
+      // Block Ctrl/Cmd+P (Print) and Ctrl/Cmd+C/V/X in clientLockdown mode
+      if (clientLockdown && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+        if (upper === "P") {
+          blockEvent(e, "print_attempt");
+          return;
+        }
+        if (upper === "C") {
+          blockEvent(e, "copy_blocked");
+          return;
+        }
+        if (upper === "V") {
+          blockEvent(e, "paste_blocked");
+          return;
+        }
+        if (upper === "X") {
+          blockEvent(e, "cut_blocked");
+          return;
+        }
       }
     };
 
@@ -717,6 +890,11 @@ export function ExamLocker({
     document.addEventListener("paste", onPaste, { capture: true });
     document.addEventListener("contextmenu", onContextMenu, { capture: true });
     window.addEventListener("keydown", onKeyDown, { capture: true });
+    if (clientLockdown) {
+      document.addEventListener("dragstart", onDragStart, { capture: true });
+      document.addEventListener("selectstart", onSelectStart, { capture: true });
+      document.addEventListener("drop", onDrop, { capture: true });
+    }
     if (strictV2) {
       document.addEventListener("drop", onDrop, { capture: true });
       document.addEventListener("input", onInput, { capture: true });
@@ -728,14 +906,19 @@ export function ExamLocker({
       document.removeEventListener("paste", onPaste, { capture: true });
       document.removeEventListener("contextmenu", onContextMenu, { capture: true });
       window.removeEventListener("keydown", onKeyDown, { capture: true });
+      if (clientLockdown) {
+        document.removeEventListener("dragstart", onDragStart, { capture: true });
+        document.removeEventListener("selectstart", onSelectStart, { capture: true });
+        document.removeEventListener("drop", onDrop, { capture: true });
+      }
       if (strictV2) {
         document.removeEventListener("drop", onDrop, { capture: true });
         document.removeEventListener("input", onInput, { capture: true });
       }
     };
-  }, [active, strictV2, emitGuardEvent, reportStrictProctorEvent]);
+  }, [active, strictV2, clientLockdown, emitGuardEvent, reportStrictProctorEvent]);
 
-  const showNotice = active && !noticeOpen && (warningModalOpen || (!isFullscreen && fullscreenSupported));
+  const showNotice = active && !strictV2 && !clientLockdown && !noticeOpen && (warningModalOpen || (!isFullscreen && fullscreenSupported));
   const [slotCount, setSlotCount] = React.useState(0);
   const registerSlot = React.useCallback(() => {
     setSlotCount((c) => c + 1);
@@ -791,14 +974,40 @@ export function ExamLocker({
 
   const showPreflightGate = active && strictV2 && !preflightDone && !proctorLocked && !invalidated;
   const showBlurCurtain = active && strictV2 && preflightDone && blurCurtainVisible && !proctorLocked && !invalidated;
+  const showClientLockdownOverlay = active && clientLockdown && !clientMaxExceeded && clientLockdownReason !== null;
+  const clientObscured = active && clientLockdown && (clientLockdownReason !== null || clientMaxExceeded);
+  const remainingWarnings = Math.max(0, maxViolations - effectiveClientViolations);
+
+  const clientLockdownMessage =
+    clientLockdownReason === "fullscreen"
+      ? t("lockdownFullscreenReason")
+      : clientLockdownReason === "tab_switch"
+        ? t("lockdownTabSwitchReason")
+        : clientLockdownReason === "window_blur"
+          ? t("lockdownWindowBlurReason")
+          : t("lockdownRequiredReason");
 
   return (
     <ExamIntegrityContext.Provider value={ctxValue}>
       {slotCount === 0 && noticeElement}
-      {children}
+      {clientLockdown && active ? (
+        <div
+          data-exam-obscured={clientObscured ? "true" : "false"}
+          aria-hidden={clientObscured || undefined}
+          className={
+            clientObscured
+              ? "pointer-events-none select-none opacity-20 blur-xl transition-[filter,opacity] duration-150"
+              : "select-none [&_input]:select-text [&_textarea]:select-text"
+          }
+        >
+          {children}
+        </div>
+      ) : (
+        children
+      )}
 
       {/* Legacy non-strictV2 fullscreen notice (preserves existing exam-locker.spec.ts behavior) */}
-      {active && !strictV2 && noticeOpen && (
+      {active && !strictV2 && !clientLockdown && noticeOpen && (
         <div className="fixed inset-0 z-[9997] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" role="alertdialog" aria-modal="true" aria-labelledby="exam-fullscreen-notice-title" data-testid="fullscreen-notice">
           <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 text-center shadow-2xl">
             <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-2xl bg-brand-subtle text-brand-subtle-fg"><Maximize2 className="size-7" /></div>
@@ -814,6 +1023,84 @@ export function ExamLocker({
             >
               {t("startButton")}
             </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Strict Client Lockdown Blocking Overlay (General English & Entry Exam) */}
+      {showClientLockdownOverlay && (
+        <div
+          data-testid="exam-lockdown-overlay"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="client-lockdown-title"
+          className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/85 p-4 backdrop-blur-xl"
+        >
+          <div className="w-full max-w-md rounded-card border border-warning-border bg-surface p-6 text-center shadow-2xl">
+            <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-card bg-warning-bg text-warning">
+              <EyeOff className="size-7" aria-hidden />
+            </div>
+            <h2 id="client-lockdown-title" className="text-lg font-bold text-fg sm:text-xl">
+              {t("lockdownPausedTitle")}
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-fg-muted">{clientLockdownMessage}</p>
+            <div className="mt-4 flex flex-col items-center gap-1.5">
+              <span
+                data-testid="lockdown-violation-counter"
+                className="inline-flex items-center gap-1.5 rounded-full border border-warning-border bg-warning-bg px-3 py-1 text-xs font-bold tabular-nums text-warning"
+              >
+                <ShieldAlert className="size-3.5" aria-hidden />
+                {t("violationStrikeBadge", { count: effectiveClientViolations, max: maxViolations })}
+              </span>
+              {effectiveClientViolations > 0 && remainingWarnings > 0 && (
+                <p className="text-xs text-fg-muted">
+                  {t("lockdownWarningRemaining", { remaining: remainingWarnings })}
+                </p>
+              )}
+            </div>
+            <Button
+              type="button"
+              data-testid="lockdown-resume-btn"
+              className="mt-5 min-h-12 w-full bg-brand font-semibold text-brand-fg touch-manipulation"
+              onClick={() => {
+                lastViolationTimeRef.current = Date.now();
+                void requestFullscreenSafe().then(() => {
+                  if (!fullscreenSupported || Boolean(getFullscreenElement())) {
+                    setClientLockdownReason(null);
+                  }
+                });
+              }}
+            >
+              <Maximize2 className="mr-2 size-4" aria-hidden />
+              {t("lockdownReturnFullscreenBtn")}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Strict Client Lockdown Max Violations Auto-Submit Overlay */}
+      {clientMaxExceeded && (
+        <div
+          data-testid="exam-max-violations-overlay"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="client-max-violations-title"
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/90 p-4 backdrop-blur-2xl"
+        >
+          <div className="w-full max-w-md rounded-card border border-danger-border bg-surface p-6 text-center shadow-2xl">
+            <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-card bg-danger-bg text-danger">
+              <Lock className="size-7" aria-hidden />
+            </div>
+            <h2 id="client-max-violations-title" className="text-lg font-bold text-fg sm:text-xl">
+              {t("lockdownMaxViolationsTitle")}
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-fg-muted">
+              {t("lockdownMaxViolationsBody", { count: effectiveClientViolations, max: maxViolations })}
+            </p>
+            <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-danger-border bg-danger-bg px-3.5 py-1.5 text-xs font-semibold tabular-nums text-danger">
+              <Loader2 className="size-3.5 animate-spin" aria-hidden />
+              {t("violationStrikeBadge", { count: effectiveClientViolations, max: maxViolations })}
+            </div>
           </div>
         </div>
       )}

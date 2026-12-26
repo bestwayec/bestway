@@ -1331,7 +1331,7 @@ def import_general_english_exam(payload: Any, actor: Any = None) -> dict[str, An
 
 
 def _strip_exam_answers(spec: dict[str, Any]) -> dict[str, Any]:
-    """Strip answer keys from a General English exam spec before returning to students."""
+    """Strip answer keys, explanations, and hints from a General English exam spec before returning to students."""
     parts = spec.get("parts") or {}
     return {
         "schemaVersion": spec.get("schemaVersion", "general-english-1.0"),
@@ -1368,7 +1368,6 @@ def _strip_exam_answers(spec: dict[str, Any]) -> dict[str, Any]:
                     "id": q["id"],
                     "direction": q["direction"],
                     "sourceText": q["sourceText"],
-                    "hint": q.get("hint", ""),
                 }
                 for q in (parts.get("writing") or [])
             ],

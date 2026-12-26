@@ -160,6 +160,8 @@ describe("GeneralEnglishExamPageView — Direct Launch for General English & IEL
     // Launches directly in active proctored exam mode (does not redirect back to /mock)
     expect(window.location.pathname).toBe("/en/mock/general-english/ge-proctored-uuid-1");
     expect(host.querySelector('[data-testid="ge-proctored-exam"]')).not.toBeNull();
+    // Back to Exams MUST be hidden while the exam is active
+    expect(host.querySelector('[data-testid="ge-back-to-exams"]')).toBeNull();
     expect(host.querySelector('[data-testid="ge-exam-timer"]')?.textContent).toContain("45:00");
     expect(host.querySelector('[data-testid="exam-progress-bar"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="ge-exam-part-grammar"]')).not.toBeNull();
@@ -179,6 +181,8 @@ describe("GeneralEnglishExamPageView — Direct Launch for General English & IEL
     );
     expect(host.querySelector('[data-testid="ge-exam-results"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="ge-result-cefr"]')?.textContent).toContain("C1");
+    // Back to Exams reappears cleanly after submission
+    expect(host.querySelector('[data-testid="ge-back-to-exams"]')).not.toBeNull();
   });
 
   it("launches EntryExamRunner directly for ielts_entry_exam with all 4 parts and submits to /exams/[id]/entry-submit", async () => {
@@ -215,6 +219,8 @@ describe("GeneralEnglishExamPageView — Direct Launch for General English & IEL
 
     expect(window.location.pathname).toBe(`/en/mock/general-english/${STORED_ENTRY_EXAM.id}`);
     expect(host.querySelector('[data-testid="entry-proctored-exam"]')).not.toBeNull();
+    // Back to Exams MUST be hidden while the Entry Exam is active
+    expect(host.querySelector('[data-testid="ge-back-to-exams"]')).toBeNull();
     expect(host.querySelector('[data-testid="exam-progress-bar"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="entry-section-partA"]')).not.toBeNull();
 
@@ -234,6 +240,8 @@ describe("GeneralEnglishExamPageView — Direct Launch for General English & IEL
     );
     expect(host.querySelector('[data-testid="entry-exam-results"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="entry-pass-fail-badge"]')?.textContent).toContain("Passed");
+    // Back to Exams reappears cleanly after submission
+    expect(host.querySelector('[data-testid="ge-back-to-exams"]')).not.toBeNull();
   });
 
   it("shows not-found state with back link when examId does not exist", async () => {

@@ -247,6 +247,11 @@ def general_english_violation_view(request):
     except (TypeError, ValueError):
         total_count = 1
 
+    auto_submitted = bool(data.get("autoSubmitted")) or raw_event.lower() in {
+        "max_violations_exceeded",
+        "auto_submit_violations",
+    }
+
     group_id, teacher_id = resolve_teacher_for_student(request.user.id)
     notif = notify_teacher_anticheat_violation(
         student_id=request.user.id,
@@ -257,6 +262,7 @@ def general_english_violation_view(request):
         total_count=total_count,
         source="general_english",
         context_id=exam_id or exam_title,
+        force=auto_submitted,
     )
     return success(
         {
@@ -264,6 +270,7 @@ def general_english_violation_view(request):
             "event": raw_event,
             "label": humanize_violation_type(raw_event),
             "count": total_count,
+            "autoSubmitted": auto_submitted,
             "teacherNotified": notif["notified"],
             "throttled": notif["throttled"],
         },
