@@ -5826,5 +5826,42 @@
     "overrideSaved": "Score updated and totals recalculated.",
     "overrideFailed": "Failed to save override.",
     "invalidScore": "Enter a valid score within the item range."
+  },
+  "examSync": {
+    "offlineSavedLocally": "Offline — saved locally",
+    "synced": "Synced",
+    "saving": "Saving…",
+    "retrying": "Retrying…",
+    "syncError": "Sync failed",
+    "retrySync": "Retry",
+    "timeWarningFive": "5 minutes remaining",
+    "timeWarningOne": "1 minute remaining",
+    "timeUpAutoSubmit": "Time is up — submitting saved answers…",
+    "offlineSubmitQueued": "You are offline — your answers are saved locally and will submit when you reconnect."
+  },
+  "examAnalytics": {
+    "title": "Weakest Areas & Next Step",
+    "subtitle": "Top question types to focus on based on your completed exams",
+    "overallAccuracy": "Overall accuracy",
+    "attemptsAnalyzed": "{count} completed exams",
+    "answeredSummary": "{correct}/{total} correct",
+    "mistakesCount": "{count} mistakes",
+    "reviewMistakes": "Review / Retry Mistakes",
+    "retryExam": "Practice Again",
+    "viewAllResults": "Full results",
+    "emptyTitle": "No mistake analytics yet",
+    "emptyHint": "Complete any IELTS, SAT, Multilevel, or General English exam to see your weakest question types and 1-click mistake drills.",
+    "emptyCta": "Start an Exam",
+    "loadError": "Could not load exam analytics.",
+    "fromExam": "Latest: {title}",
+    "skills": {
+      "reading": "Reading",
+      "listening": "Listening",
+      "writing": "Writing",
+      "speaking": "Speaking",
+      "math": "Math",
+      "grammar": "Grammar",
+      "general": "General"
+    }
   }
 }

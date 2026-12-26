@@ -103,9 +103,18 @@ def grade(actor,attempt_id,data):
         rows=list(MockAnswer.objects.filter(attempt_id=attempt_id));answers={a.question_id:scoring_answer(a) for a in rows}
         result,projections=scoring.calculate(attempt.exam.type,scope_sections(attempt,shape_exam(attempt.exam,True)['sections']),answers,versioned=versioned(attempt),full_test=attempt.flow_mode=='full_test',tables=band_tables())
         if is_partial(attempt):result=scoring.partial_result(result)
+        now_ts = timezone.now()
+        to_update = []
         for row in rows:
             if row.question_id in projections:
-                p=projections[row.question_id];MockAnswer.objects.filter(id=row.id).update(score=p['score'],is_correct=p['isCorrect'],is_graded=True,updated_at=timezone.now())
+                p = projections[row.question_id]
+                row.score = p['score']
+                row.is_correct = p['isCorrect']
+                row.is_graded = True
+                row.updated_at = now_ts
+                to_update.append(row)
+        if to_update:
+            MockAnswer.objects.bulk_update(to_update, ['score', 'is_correct', 'is_graded', 'updated_at'], batch_size=500)
         from .assessment import record_legacy_grade
         record_legacy_grade(attempt_id,question.id)
         save_projection(attempt,result)

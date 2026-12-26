@@ -410,12 +410,27 @@ export function UnifiedListeningExamBar({
       ? t("listeningLoadingMedia")
       : t("listeningPlaying");
 
+  const nextPartSrc = parts[state.partIndex + 1]?.src ?? "";
+  const shouldPreloadNext = Boolean(
+    isPartStage && nextPartSrc && nextPartSrc !== src && !nextPartSrc.startsWith("blob:"),
+  );
+
   return (
     <div
       data-testid="unified-listening-bar"
       data-listening-stage={state.stage}
       className="mb-1.5 shrink-0 rounded-field border border-border bg-surface px-3 py-2"
     >
+      {shouldPreloadNext && (
+        <audio
+          key={`preload-${nextPartSrc}`}
+          src={nextPartSrc}
+          preload="metadata"
+          aria-hidden="true"
+          className="hidden"
+          data-testid="listening-next-part-preload"
+        />
+      )}
       {isPartStage && objectUrl && (
         <audio
           ref={audioRef}
