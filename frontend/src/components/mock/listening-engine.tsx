@@ -253,6 +253,7 @@ export function UnifiedListeningExamBar({
   const [volume, setVolume] = React.useState(() => (typeof window === "undefined" ? 1 : loadExamSettings().volume));
   const [objectUrl, setObjectUrl] = React.useState<string | null>(null);
   const [loadedSrc, setLoadedSrc] = React.useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = React.useState(0);
   const [needsGesture, setNeedsGesture] = React.useState(false);
   const [buffering, setBuffering] = React.useState(false);
   const [mediaError, setMediaError] = React.useState(false);
@@ -319,7 +320,7 @@ export function UnifiedListeningExamBar({
       alive = false;
       ctrl.abort();
     };
-  }, [src, state.stage]);
+  }, [src, state.stage, reloadNonce]);
 
   const tryPlay = React.useCallback(
     async (offsetSec: number) => {
@@ -377,10 +378,12 @@ export function UnifiedListeningExamBar({
   };
 
   const reloadMedia = () => {
+    if (src) mediaBlobCache.delete(src);
     setMediaError(false);
     setBuffering(false);
     setLoadedSrc(null);
     setObjectUrl(null);
+    setReloadNonce((n) => n + 1);
   };
 
   const isPartStage =
@@ -876,7 +879,13 @@ function PlainListeningAudio({
     const ctrl = new AbortController();
     fetchAudioBlobUrl(src, ctrl.signal)
       .then((blobUrl) => {
-        if (alive) setActiveSrc(blobUrl);
+        if (!alive) return;
+        const el = audioRef.current;
+        if (el && !el.paused && el.currentTime > 0) {
+          // Do not interrupt active playback; cached blob URL will be used on next reload/part switch.
+          return;
+        }
+        setActiveSrc(blobUrl);
       })
       .catch(() => {
         if (alive) setActiveSrc(src);

@@ -643,10 +643,12 @@ export function MockExamsView() {
               key={e.id}
               exam={e}
               isStaff={isStaff}
+              canDelete={role === "super_admin"}
               isStudent={isStudent}
               attempts={attemptsByExamId.get(e.id) ?? EMPTY_ATTEMPTS}
               progress={progressById.get(e.id)}
               buying={purchase.isPending && purchase.variables === e.id}
+              starting={start.isPending}
               onBuy={onBuy}
               onStart={onStart}
               onDelete={onDeleteExam}
@@ -812,11 +814,13 @@ const GeneralEnglishExamCard = React.memo(function GeneralEnglishExamCard({
 export interface MockExamCardProps {
   exam: MockExamListItem;
   isStaff: boolean;
+  canDelete?: boolean;
   isStudent: boolean;
   attempts: MockAttemptSummary[];
   /** Student's own progress (from their attempts); undefined -> no chip. */
   progress?: ExamProgress;
   buying: boolean;
+  starting?: boolean;
   onBuy: ((examId: string) => void) | (() => void);
   onStart?: (
     examId: string,
@@ -831,10 +835,12 @@ export interface MockExamCardProps {
 export const MockExamCard = React.memo(function MockExamCard({
   exam,
   isStaff,
+  canDelete = false,
   isStudent,
   attempts,
   progress,
   buying,
+  starting = false,
   onBuy,
   onStart,
   onDelete,
@@ -907,6 +913,13 @@ export const MockExamCard = React.memo(function MockExamCard({
   const sectionStart =
     !isStaff && !inProgress && exam.access === "granted" && Boolean(onStart) && practiceSkills.length > 0;
   const [startingSkill, setStartingSkill] = React.useState<MockSkill | null>(null);
+  const wasStartingRef = React.useRef(false);
+  React.useEffect(() => {
+    if (wasStartingRef.current && !starting) {
+      setStartingSkill(null);
+    }
+    wasStartingRef.current = starting;
+  }, [starting]);
   // A section button opens the start choice: the exam (official rules) or practice (a part, a timer).
   const [setupSkill, setSetupSkill] = React.useState<MockPracticeSkill | null>(null);
 
@@ -926,11 +939,11 @@ export const MockExamCard = React.memo(function MockExamCard({
     if (!onStart) return;
     setStartingSkill(skills[0]);
     // Ask for the microphone before the exam goes full screen (Android shows no prompt over it).
-    if (skills.includes("speaking") && (await primeMicrophonePermission()) === "denied") {
+    if (!isSat && skills.includes("speaking") && (await primeMicrophonePermission()) === "denied") {
       toast.warning(t("launcher.micDenied"));
     }
     try {
-      sessionStorage.setItem("bw_simulator_mode", "cdi");
+      sessionStorage.setItem("bw_simulator_mode", multilevel ? "dtm" : "cdi");
     } catch {
       // storage unavailable: the runner uses its default
     }
@@ -1077,43 +1090,47 @@ export const MockExamCard = React.memo(function MockExamCard({
               <ClipboardCheck className="size-4" aria-hidden />
               {t("manage")}
             </Link>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              aria-label={tCat("deleteLabel")}
-              title={tCat("deleteLabel")}
-              onClick={() => setConfirmDeleteOpen(true)}
-              className="min-h-11 min-w-11 border-danger/30 text-danger hover:bg-danger/10"
-            >
-              <Trash2 className="size-4" aria-hidden />
-            </Button>
-            <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>{tCat("deleteTitle")}</DialogTitle>
-                  <DialogDescription>
-                    {tCat("deleteBody", { title: exam.title })}
-                  </DialogDescription>
-                </DialogHeader>
-                <DialogFooter>
-                  <Button
-                    variant="outline"
-                    onClick={() => setConfirmDeleteOpen(false)}
-                    disabled={deleting}
-                  >
-                    {tc("cancel")}
-                  </Button>
-                  <Button
-                    variant="danger"
-                    loading={deleting}
-                    onClick={() => void handleConfirmDelete()}
-                  >
-                    {tc("delete")}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
+            {canDelete && onDelete && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label={tCat("deleteLabel")}
+                  title={tCat("deleteLabel")}
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="min-h-11 min-w-11 border-danger/30 text-danger hover:bg-danger/10"
+                >
+                  <Trash2 className="size-4" aria-hidden />
+                </Button>
+                <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+                  <DialogContent>
+                    <DialogHeader>
+                      <DialogTitle>{tCat("deleteTitle")}</DialogTitle>
+                      <DialogDescription>
+                        {tCat("deleteBody", { title: exam.title })}
+                      </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                      <Button
+                        variant="outline"
+                        onClick={() => setConfirmDeleteOpen(false)}
+                        disabled={deleting}
+                      >
+                        {tc("cancel")}
+                      </Button>
+                      <Button
+                        variant="danger"
+                        loading={deleting}
+                        onClick={() => void handleConfirmDelete()}
+                      >
+                        {tc("delete")}
+                      </Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
+              </>
+            )}
           </div>
         ) : multilevel && exam.ready === false && practiceSkills.length === 0 && !inProgress ? (
           <Button className="min-h-11 w-full" disabled>

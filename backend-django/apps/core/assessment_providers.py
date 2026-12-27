@@ -520,8 +520,23 @@ def _assess_single(input,role,provider=None,*,paid_model=None,free_model=None,re
         content=[record(v) for v in messages[0]['content']]
         if len(content)!=1 or content[0].get('type')!='output_text' or not isinstance(content[0]['text'],str) or not content[0]['text'].strip():raise ProviderError('PROVIDER_EMPTY_RESPONSE')
         result_text=content[0]['text']
-    try:parsed=json.loads(result_text)
-    except ValueError:raise ProviderError('PROVIDER_MALFORMED_JSON') from None
+    cleaned_text = result_text.strip()
+    if cleaned_text.startswith("```"):
+        cleaned_text = cleaned_text.split("\n", 1)[1] if "\n" in cleaned_text else cleaned_text[3:]
+        if cleaned_text.rstrip().endswith("```"):
+            cleaned_text = cleaned_text.rstrip()[:-3].strip()
+    try:
+        parsed = json.loads(cleaned_text)
+    except ValueError:
+        start_idx = cleaned_text.find("{")
+        end_idx = cleaned_text.rfind("}")
+        if start_idx != -1 and end_idx > start_idx:
+            try:
+                parsed = json.loads(cleaned_text[start_idx : end_idx + 1])
+            except ValueError:
+                raise ProviderError('PROVIDER_MALFORMED_JSON') from None
+        else:
+            raise ProviderError('PROVIDER_MALFORMED_JSON') from None
     result=validate(parsed,input)
     if any(p.get('imageKeys') for p in input['parts']):
         result['confidence']=min(result['confidence'],.79)
@@ -550,6 +565,13 @@ def assess(input, role):
     if provider == 'openrouter':
         last_error = None
         transient_codes = {'PROVIDER_RATE_LIMITED', 'PROVIDER_UNAVAILABLE', 'PROVIDER_TIMEOUT', 'PROVIDER_NETWORK_FAILURE'}
+        retryable_output_codes = {
+            'PROVIDER_MALFORMED_JSON',
+            'PROVIDER_EMPTY_RESPONSE',
+            'PROVIDER_TRUNCATED_RESULT',
+            'PROVIDER_RESPONSE_INVALID',
+            'PROVIDER_SCHEMA_INVALID',
+        }
         for index, model in enumerate(free_chain):
             has_next = index + 1 < len(free_chain)
             try:
@@ -563,6 +585,8 @@ def assess(input, role):
             except ProviderError as error:
                 last_error = error
                 if error.code in transient_codes and has_next:
+                    continue
+                if error.code in retryable_output_codes and has_next:
                     continue
                 if error.code in ('PROVIDER_MODEL_UNAVAILABLE', 'PROVIDER_REQUEST_REJECTED') and model in policy.APPROVED_PRIMARY_MODELS and has_next:
                     continue

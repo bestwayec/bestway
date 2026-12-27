@@ -14,10 +14,15 @@ from .mock_rules import normalized_map_input_mode
 
 
 def _without_answer_metadata(value):
-    """Strip grading secrets even inside nested option metadata."""
-    blocked = {'answer', 'answers', 'answerkey', 'correct', 'iscorrect',
-               'correctanswer', 'correctanswers', 'validanswers',
-               'acceptedvariants', 'solution', 'explanation'}
+    """Strip grading secrets and hints even inside nested option/guidance metadata."""
+    blocked = {
+        'answer', 'answers', 'answerkey', 'correct', 'iscorrect',
+        'correctanswer', 'correctanswers', 'validanswers',
+        'acceptedvariants', 'expectedanswer', 'expectedanswers',
+        'modelanswer', 'referenceanswer', 'referenceanswers',
+        'sampleanswer', 'solution', 'explanation', 'rationale',
+        'rubric', 'hint', 'hints',
+    }
     if isinstance(value, dict):
         return {key: _without_answer_metadata(item) for key, item in value.items()
                 if str(key).replace('_', '').lower() not in blocked}

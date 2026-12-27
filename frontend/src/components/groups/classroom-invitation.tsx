@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { useFormatter, useTranslations } from "next-intl";
+import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { usePathname } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { routing } from "@/i18n/routing";
 import { api } from "@/lib/api-client";
 
 type InvitationStatus = {
@@ -17,8 +17,8 @@ type InvitationStatus = {
 export function ClassroomInvitation({ groupId }: { groupId: string }) {
   const t = useTranslations("classroomInvitation");
   const format = useFormatter();
+  const locale = useLocale();
   const qc = useQueryClient();
-  const pathname = usePathname();
   const endpoint = `/groups/${encodeURIComponent(groupId)}/invitation`;
   const queryKey = ["group-invitation", groupId];
   const status = useQuery({ queryKey, queryFn: () => api.get<InvitationStatus>(endpoint) });
@@ -102,8 +102,8 @@ export function ClassroomInvitation({ groupId }: { groupId: string }) {
           <code className="break-all rounded-control bg-brand-subtle px-2 py-1 text-fg">{code}</code>
           <Button type="button" size="sm" variant="outline" onClick={() => void copy(code)}>{t("copyCode")}</Button>
           <Button type="button" size="sm" variant="outline" onClick={() => {
-            const locale = pathname.split("/")[1];
-            void copy(`${window.location.origin}/${locale}/dashboard#join=${encodeURIComponent(code)}`);
+            const localePrefix = locale === routing.defaultLocale ? "" : `/${locale}`;
+            void copy(`${window.location.origin}${localePrefix}/dashboard#join=${encodeURIComponent(code)}`);
           }}>{t("copyLink")}</Button>
         </div>
       )}

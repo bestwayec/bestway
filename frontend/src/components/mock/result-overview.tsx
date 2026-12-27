@@ -66,7 +66,7 @@ type TypeAccuracy = { attempts: string[]; types: Parameters<typeof familyRows>[0
  * Strong and weak question types, and the next step, from the student's own marked answers
  * (/mock/attempts/mine/type-accuracy). Nothing is shown without enough answers of a type.
  */
-export function NextSteps({ program }: { program: "IELTS" | "MULTILEVEL" }) {
+export function NextSteps({ program }: { program: "IELTS" | "MULTILEVEL" | "SAT" }) {
   const t = useTranslations("mock.resultOverview");
   const tt = useTranslations("mock.examTools");
   const q = useQuery({

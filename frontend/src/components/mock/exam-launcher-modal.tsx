@@ -92,10 +92,12 @@ export function ExamLauncherModal({
   const rawProfile = (exam as { rawProfile?: string }).rawProfile ?? exam.profile;
   const fullMockAvailable = rawProfile === "full_mock" || rawProfile === "writing_speaking";
 
+  const isSat = exam.type === "sat";
+
   async function triggerStart(mode: MockAttemptMode, skills?: MockPracticeSkill[]) {
     // Ask for the microphone now, before the exam goes full screen: Android will not show the
     // permission dialog over a full-screen page. A refusal never blocks the exam.
-    if (!skills || skills.includes("speaking")) {
+    if (!isSat && (!skills || skills.includes("speaking"))) {
       const permission = await primeMicrophonePermission();
       if (permission === "denied") toast.warning(tl("micDenied"));
     }
@@ -116,7 +118,7 @@ export function ExamLauncherModal({
         <DialogHeader className="text-left space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="text-sm">
-              {isMultilevel ? "Multi-Level CEFR" : "IELTS Academic"}
+              {isSat ? "Digital SAT" : isMultilevel ? "Multi-Level CEFR" : exam.type === "ielts_general" ? "IELTS General" : "IELTS Academic"}
             </Badge>
             {exam.durationMinutes != null && (
               <span className="flex items-center gap-1 text-sm text-fg-muted">

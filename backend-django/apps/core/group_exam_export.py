@@ -20,6 +20,7 @@ from apps.legacy_schema.models import (
     Group,
     MockAttempt,
     MockExam,
+    StudentProfile,
     User,
 )
 from common.api.exceptions import ContractAPIException
@@ -449,10 +450,11 @@ def generate_group_exam_excel(data: Dict[str, Any]) -> bytes:
     cefr_cell.font = font_meta
 
     # This report has no spreadsheet formulas. Keep authored labels and names
-    # literal in the workbook, even when a cell begins with an equals sign.
+    # literal in the workbook as string cells (no <f> formula nodes), even when a cell begins with '='.
+    formula_prefixes = ("=", "+", "-", "@", "\t", "\r")
     for row in ws.iter_rows():
         for cell in row:
-            if cell.data_type == "f":
+            if cell.data_type == "f" or (isinstance(cell.value, str) and cell.value.startswith(formula_prefixes)):
                 cell.data_type = "s"
     output = BytesIO()
     wb.save(output)
@@ -599,8 +601,8 @@ def generate_group_exam_pdf(data: Dict[str, Any]) -> bytes:
     )
     draw_text(stats_summary, 50, y, 8, "Helvetica-Bold", accent)
 
-    # 6. Official Signatures and Seal
-    sig_y = height - 110
+    # 6. Official Signatures and Seal (ReportLab origin is bottom-left: y=110 sits cleanly above footer)
+    sig_y = 110
     doc.setStrokeColor(HexColor("#94a3b8"))
     doc.line(54, sig_y, 210, sig_y)
     doc.line(width - 210, sig_y, width - 54, sig_y)

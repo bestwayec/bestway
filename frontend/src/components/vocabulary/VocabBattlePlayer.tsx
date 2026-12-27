@@ -499,8 +499,8 @@ export function VocabBattlePlayer({ initialPin = "", onClose }: VocabBattlePlaye
   return (
     <div
       className={cn(
-        "rounded-3xl border border-border bg-surface p-4 sm:p-5 text-fg shadow-2xl w-full max-w-3xl mx-auto max-h-[calc(100dvh-2rem)] flex flex-col justify-between",
-        isQuestionActive ? "overflow-hidden select-none" : "overflow-y-auto",
+        "rounded-3xl border border-border bg-surface p-4 sm:p-5 text-fg shadow-2xl w-full max-w-3xl mx-auto max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col justify-between",
+        isQuestionActive && "select-none",
         isGuardActive && "select-none",
       )}
       data-testid="vocab-battle-player-shell"

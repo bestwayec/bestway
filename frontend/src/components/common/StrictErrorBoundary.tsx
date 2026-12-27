@@ -50,17 +50,16 @@ export class StrictErrorBoundary extends Component<Props, State> {
 
       return (
         <div className="flex min-h-[400px] w-full items-center justify-center p-4 sm:p-8">
-          {/* White Box for High Visibility Diagnostic */}
-          <div className="w-full max-w-4xl rounded-2xl border-2 border-red-500 bg-white p-6 sm:p-8 text-slate-900 shadow-2xl">
-            <div className="flex items-center gap-3 border-b border-red-200 pb-4">
-              <div className="grid size-10 place-items-center rounded-xl bg-red-100 text-red-600">
+          <div className="w-full max-w-4xl rounded-card border-2 border-danger-border bg-surface p-6 sm:p-8 text-fg shadow-e3">
+            <div className="flex items-center gap-3 border-b border-danger-border pb-4">
+              <div className="grid size-10 shrink-0 place-items-center rounded-control bg-danger-bg text-danger">
                 <AlertTriangle className="size-6" />
               </div>
-              <div>
-                <h2 className="text-lg font-bold text-red-700">
+              <div className="min-w-0">
+                <h2 className="text-lg font-bold text-danger">
                   {this.props.fallbackTitle ?? "Critical Frontend Render Crash Caught"}
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-fg-muted">
                   An unhandled exception stopped this component from rendering. Diagnostic stack trace is displayed below.
                 </p>
               </div>
@@ -69,10 +68,10 @@ export class StrictErrorBoundary extends Component<Props, State> {
             <div className="mt-4 space-y-4">
               {/* Error Message */}
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                <span className="text-xs font-bold uppercase tracking-wider text-fg-muted">
                   Error Message:
                 </span>
-                <p className="mt-1 rounded-lg bg-red-50 p-3 font-mono text-sm font-semibold text-red-800 border border-red-200">
+                <p className="mt-1 rounded-field border border-danger-border bg-danger-bg p-3 font-mono text-sm font-semibold text-danger">
                   {error?.message || "Unknown error occurred"}
                 </p>
               </div>
@@ -80,10 +79,10 @@ export class StrictErrorBoundary extends Component<Props, State> {
               {/* Error Stack */}
               {error?.stack && (
                 <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <span className="text-xs font-bold uppercase tracking-wider text-fg-muted">
                     Error Stack:
                   </span>
-                  <pre className="mt-1 max-h-48 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-emerald-400 border border-slate-800 whitespace-pre-wrap select-all">
+                  <pre className="mt-1 max-h-48 overflow-auto rounded-field border border-border bg-bg-subtle p-3 font-mono text-xs text-fg whitespace-pre-wrap select-all">
                     {error.stack}
                   </pre>
                 </div>
@@ -92,10 +91,10 @@ export class StrictErrorBoundary extends Component<Props, State> {
               {/* Component Stack */}
               {errorInfo?.componentStack && (
                 <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <span className="text-xs font-bold uppercase tracking-wider text-fg-muted">
                     Component Stack Trace:
                   </span>
-                  <pre className="mt-1 max-h-36 overflow-auto rounded-lg bg-slate-900 p-3 font-mono text-xs text-slate-300 border border-slate-800 whitespace-pre-wrap select-all">
+                  <pre className="mt-1 max-h-36 overflow-auto rounded-field border border-border bg-bg-subtle p-3 font-mono text-xs text-fg-muted whitespace-pre-wrap select-all">
                     {errorInfo.componentStack}
                   </pre>
                 </div>
@@ -103,11 +102,11 @@ export class StrictErrorBoundary extends Component<Props, State> {
             </div>
 
             {/* Actions */}
-            <div className="mt-6 flex flex-wrap gap-3 border-t border-slate-200 pt-4">
+            <div className="mt-6 flex flex-wrap gap-3 border-t border-border pt-4">
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-md hover:bg-red-700 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 rounded-control bg-danger px-4 py-2 text-sm font-semibold text-brand-fg shadow-e1 hover:opacity-90 transition-opacity cursor-pointer"
               >
                 <RotateCcw className="size-4" />
                 Sahifani qayta yuklash (Reload)
@@ -115,7 +114,7 @@ export class StrictErrorBoundary extends Component<Props, State> {
               <button
                 type="button"
                 onClick={this.handleReset}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 rounded-control border border-border bg-surface px-4 py-2 text-sm font-semibold text-fg hover:bg-surface-hover transition-colors cursor-pointer"
               >
                 <RefreshCw className="size-4" />
                 Komponentni qayta tiklash (Retry)

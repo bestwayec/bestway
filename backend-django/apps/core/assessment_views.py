@@ -510,18 +510,48 @@ def live_monitoring(request, group_id):
 
     students = list(member_profiles(group_id).select_related('user').order_by('user__name', 'user__id'))
     cutoff = timezone.now() - timedelta(hours=24)
-    students_data = []
+    student_ids = [s.user_id for s in students]
 
     from .teacher_analytics import classroom_attempts as group_attempts
-    classroom_attempts = group_attempts(group_id)
-    for s in students:
-        active = classroom_attempts.filter(student_id=s.user_id, status__in=['in_progress', 'grading']).select_related('exam').order_by('-started_at').first()
-        if not active:
-            active = classroom_attempts.filter(student_id=s.user_id, status='completed', finished_at__gte=cutoff).select_related('exam').order_by('-finished_at').first()
+    active_by_student = {}
+    recent_completed_by_student = {}
+    if student_ids:
+        from django.db.models import Q
+        candidate_attempts = list(
+            group_attempts(group_id)
+            .filter(student_id__in=student_ids)
+            .filter(
+                Q(status__in=['in_progress', 'grading'])
+                | Q(status='completed', finished_at__gte=cutoff)
+            )
+            .select_related('exam')
+            .order_by('-started_at', '-finished_at')
+        )
+        for att in candidate_attempts:
+            if att.status in ('in_progress', 'grading'):
+                if att.student_id not in active_by_student:
+                    active_by_student[att.student_id] = att
+            elif att.student_id not in recent_completed_by_student:
+                recent_completed_by_student[att.student_id] = att
 
+    selected_attempts = {
+        s.user_id: active_by_student.get(s.user_id) or recent_completed_by_student.get(s.user_id)
+        for s in students
+    }
+    selected_attempt_ids = [att.id for att in selected_attempts.values() if att is not None]
+    cheat_events_by_attempt = {}
+    if selected_attempt_ids:
+        for ev in MockCheatEvent.objects.filter(attempt_id__in=selected_attempt_ids).order_by('-created_at'):
+            bucket = cheat_events_by_attempt.setdefault(ev.attempt_id, [])
+            if len(bucket) < 10:
+                bucket.append(ev)
+
+    students_data = []
+    for s in students:
+        active = selected_attempts.get(s.user_id)
         active_attempt_data = None
         if active:
-            cheat_events = list(MockCheatEvent.objects.filter(attempt_id=active.id).order_by('-created_at')[:10])
+            cheat_events = cheat_events_by_attempt.get(active.id, [])
             recent_anomalies = [
                 {
                     "id": e.id,

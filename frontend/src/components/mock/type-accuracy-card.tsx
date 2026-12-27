@@ -49,7 +49,7 @@ function Sparkline({ points, label }: { points: number[]; label: string }) {
 }
 
 /** Accuracy per question type over the student's latest released results, with the trend. Real data only. */
-export function TypeAccuracyCard({ program }: { program: "IELTS" | "MULTILEVEL" }) {
+export function TypeAccuracyCard({ program }: { program: "IELTS" | "MULTILEVEL" | "SAT" }) {
   const t = useTranslations("mock.typeAccuracy");
   const tt = useTranslations("mock.examTools");
   const q = useQuery({

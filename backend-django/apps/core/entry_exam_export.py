@@ -92,7 +92,7 @@ def get_entry_exam_results_data(
         grp = Group.objects.filter(id=clean_group_id).first()
         if grp is None:
             raise ContractAPIException("GROUP_NOT_FOUND", "Group not found.", 404)
-        if role == "teacher" and grp.teacher_id and grp.teacher_id != actor.id:
+        if role == "teacher" and grp.teacher_id != actor.id:
             raise ContractAPIException("FORBIDDEN", "You do not have access to this group.", 403)
         selected_group_name = grp.name
 
@@ -108,15 +108,22 @@ def get_entry_exam_results_data(
         owned_group_ids = list(Group.objects.filter(teacher_id=actor.id).values_list("id", flat=True))
         if owned_group_ids:
             qs = qs.filter(group_id__in=owned_group_ids)
+        else:
+            qs = qs.none()
 
     all_attempts = list(qs)
     scoped = _select_scoped_attempts(all_attempts, attempt_scope)
 
+    def _is_pending(att: EntryExamAttempt) -> bool:
+        return str(att.grading_status or "").upper() in ("PENDING", "PROCESSING")
+
     norm_status = (status_filter or "all").strip().lower()
     if norm_status in ("passed", "otgan", "o'tgan"):
-        scoped = [a for a in scoped if a.passed]
+        scoped = [a for a in scoped if not _is_pending(a) and a.passed]
     elif norm_status in ("failed", "otmagan", "o'tmagan"):
-        scoped = [a for a in scoped if not a.passed]
+        scoped = [a for a in scoped if not _is_pending(a) and not a.passed]
+    elif norm_status == "pending":
+        scoped = [a for a in scoped if _is_pending(a)]
 
     # Sort cleanly by student name then submitted_at for readable reports
     scoped.sort(key=lambda a: ((getattr(a.student, "name", "") or "").casefold(), a.submitted_at or a.started_at))
@@ -124,18 +131,26 @@ def get_entry_exam_results_data(
     rows: list[dict[str, Any]] = []
     passed_count = 0
     failed_count = 0
+    pending_count = 0
+    graded_count = 0
     score_sum = 0.0
     percent_sum = 0.0
 
     for idx, att in enumerate(scoped, start=1):
         student_name = getattr(att.student, "name", None) or att.student_id
         group_name = getattr(att.group, "name", None) or "—"
-        if att.passed:
+        if _is_pending(att):
+            pending_count += 1
+        elif att.passed:
             passed_count += 1
+            graded_count += 1
+            score_sum += float(att.total_score or 0.0)
+            percent_sum += float(att.percent or 0.0)
         else:
             failed_count += 1
-        score_sum += float(att.total_score or 0.0)
-        percent_sum += float(att.percent or 0.0)
+            graded_count += 1
+            score_sum += float(att.total_score or 0.0)
+            percent_sum += float(att.percent or 0.0)
 
         submitted_str = att.submitted_at.strftime("%Y-%m-%d %H:%M") if att.submitted_at else "—"
         rows.append(
@@ -157,8 +172,8 @@ def get_entry_exam_results_data(
                 "totalScore": round(float(att.total_score or 0.0), 1),
                 "maxScore": round(float(att.max_score or max_scores["total"]), 1),
                 "percent": round(float(att.percent or 0.0), 1),
-                "passed": bool(att.passed),
-                "statusUz": "O'tgan" if att.passed else "O'tmagan",
+                "passed": bool(att.passed) and not _is_pending(att),
+                "statusUz": "Kutilmoqda" if _is_pending(att) else ("O'tgan" if att.passed else "O'tmagan"),
                 "gradingStatus": att.grading_status,
                 "violations": int(att.violations_count or 0),
                 "submittedAt": submitted_str,
@@ -167,9 +182,9 @@ def get_entry_exam_results_data(
         )
 
     total_students = len(rows)
-    pass_rate = round((passed_count / total_students) * 100.0, 1) if total_students else 0.0
-    avg_score = round(score_sum / total_students, 1) if total_students else 0.0
-    avg_percent = round(percent_sum / total_students, 1) if total_students else 0.0
+    pass_rate = round((passed_count / graded_count) * 100.0, 1) if graded_count else 0.0
+    avg_score = round(score_sum / graded_count, 1) if graded_count else 0.0
+    avg_percent = round(percent_sum / graded_count, 1) if graded_count else 0.0
 
     # Available groups for filter dropdown (single query)
     groups_qs = Group.objects.all().order_by("name")
@@ -195,6 +210,7 @@ def get_entry_exam_results_data(
             "total": total_students,
             "passed": passed_count,
             "failed": failed_count,
+            "pending": pending_count,
             "passRate": pass_rate,
             "avgScore": avg_score,
             "avgPercent": avg_percent,
@@ -333,11 +349,15 @@ def generate_entry_exam_excel(data: dict[str, Any]) -> bytes:
         cell.border = border
         cell.alignment = align_l if c_idx == 1 else align_c
 
-    # Auto-fit column widths + formula injection protection
+    # Auto-fit column widths + formula injection protection (all rows including title/subtitle)
     col_widths: dict[int, int] = {i: len(h) + 4 for i, h in enumerate(headers, start=1)}
-    for row in ws.iter_rows(min_row=header_row, max_row=footer_row, min_col=1, max_col=12):
+    formula_prefixes = ("=", "+", "-", "@", "\t", "\r")
+    for row in ws.iter_rows(min_row=1, max_row=footer_row, min_col=1, max_col=12):
         for cell in row:
-            if cell.data_type == "f":
+            if isinstance(cell.value, str) and cell.value != "-" and cell.value.startswith(formula_prefixes):
+                cell.value = "'" + cell.value
+                cell.data_type = "s"
+            elif cell.data_type == "f":
                 cell.data_type = "s"
             text_val = str(cell.value or "")
             if cell.row > header_row and cell.row < footer_row:

@@ -425,7 +425,16 @@ export function JsonImportDialog({
     try {
       const body =
         typeof parsedPkg === "object" && parsedPkg !== null
-          ? { ...(parsedPkg as Record<string, unknown>), publish: gePublishNow }
+          ? {
+              ...(parsedPkg as Record<string, unknown>),
+              publish: gePublishNow,
+              ...(isEntryPkg
+                ? {
+                    passingScorePercent: entryPassingScore,
+                    strictProctoring: entryStrictProctoring,
+                  }
+                : {}),
+            }
           : parsedPkg;
       const created = await api.post<{
         id: string;

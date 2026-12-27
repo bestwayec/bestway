@@ -55,8 +55,21 @@ def test_legacy_question_serialization_never_uses_staff_shape():
 
 
 def test_nested_answer_metadata_is_removed_without_changing_public_options():
-    data = {'options': [{'label': 'A', 'isCorrect': True, 'nested': {'correct_answers': ['secret'], 'hint': 'public'}}], 'answerRule': 'ONE_WORD', 'answerKey': 'secret'}
-    assert cd._without_answer_metadata(data) == {'options': [{'label': 'A', 'nested': {'hint': 'public'}}], 'answerRule': 'ONE_WORD'}
+    data = {
+        'options': [
+            {
+                'label': 'A',
+                'isCorrect': True,
+                'nested': {'correct_answers': ['secret'], 'hint': 'secret-hint', 'display': 'public'},
+            }
+        ],
+        'answerRule': 'ONE_WORD',
+        'answerKey': 'secret',
+    }
+    assert cd._without_answer_metadata(data) == {
+        'options': [{'label': 'A', 'nested': {'display': 'public'}}],
+        'answerRule': 'ONE_WORD',
+    }
 
 
 @pytest.mark.parametrize('actor,published,access,expected', [

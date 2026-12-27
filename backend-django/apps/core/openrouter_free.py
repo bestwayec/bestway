@@ -471,9 +471,12 @@ def writing_system_prompt(task_type: str = "task2", *, program: str = "IELTS", m
         "lexical_resource (Lexical Resource), grammatical_range (Grammatical Range and Accuracy). "
         "Return ONLY a valid JSON object with keys: criteria (object mapping task_achievement, coherence_cohesion, "
         "lexical_resource, grammatical_range to {score: number, justification: one or two concise sentences}), "
+        "topic_relevance ('on_topic' | 'partially_off_topic' | 'off_topic'), "
         "strengths (2-3 concise bullet strings), improvements (2-3 actionable tips), "
-        "corrections (array of {original, corrected, reason} quoting the student's actual text), summary (string). "
-        "Scores must be half-band increments between 0 and 9."
+        "corrections (array of {original, corrected, reason, category} quoting the student's actual text where "
+        "category is 'grammar', 'vocabulary', 'cohesion', or 'spelling'), "
+        "upgradedVocabulary (array of 3-5 {original, upgraded, reason} Band 8+ lexical upgrades from the essay), "
+        "summary (string). Scores must be half-band increments between 0 and 9."
     )
 
 
@@ -548,6 +551,26 @@ def normalize_ielts_result(raw: dict, *, skill: str, word_count: int = 0, model:
             "lr": "lexical_resource",
             "gra": "grammatical_range",
         }
+        criteria_aliases = {
+            "ta": "task_achievement",
+            "task_achievement": "task_achievement",
+            "taskachievement": "task_achievement",
+            "task_response": "task_achievement",
+            "taskresponse": "task_achievement",
+            "task_response_achievement": "task_achievement",
+            "cc": "coherence_cohesion",
+            "coherence_cohesion": "coherence_cohesion",
+            "coherencecohesion": "coherence_cohesion",
+            "coherence_and_cohesion": "coherence_cohesion",
+            "lr": "lexical_resource",
+            "lexical_resource": "lexical_resource",
+            "lexicalresource": "lexical_resource",
+            "vocabulary": "lexical_resource",
+            "gra": "grammatical_range",
+            "grammatical_range": "grammatical_range",
+            "grammaticalrange": "grammatical_range",
+            "grammar": "grammatical_range",
+        }
     else:
         canonical_keys = ("fluency", "lexical", "grammar", "pronunciation")
         legacy_keys = {
@@ -556,10 +579,35 @@ def normalize_ielts_result(raw: dict, *, skill: str, word_count: int = 0, model:
             "grammar": "grammatical_range",
             "pronunciation": "pronunciation",
         }
+        criteria_aliases = {
+            "fluency": "fluency_coherence",
+            "fluency_coherence": "fluency_coherence",
+            "fluencycoherence": "fluency_coherence",
+            "lexical": "lexical_resource",
+            "lexical_resource": "lexical_resource",
+            "lexicalresource": "lexical_resource",
+            "vocabulary": "lexical_resource",
+            "grammar": "grammatical_range",
+            "grammatical_range": "grammatical_range",
+            "grammaticalrange": "grammatical_range",
+            "pronunciation": "pronunciation",
+        }
     scoped_raw = dict(raw)
     if isinstance(raw.get("criteria"), dict):
-        # Preserve both nested and flat shapes for the structured parser.
-        scoped_raw.setdefault("evidence", {legacy_keys[k]: v.get("justification", "") for k, v in raw["criteria"].items() if isinstance(v, dict)})
+        # Preserve both nested (full/camelCase/short keys) and flat shapes for the structured parser.
+        evidence_map = {}
+        for k, v in raw["criteria"].items():
+            if not isinstance(v, dict):
+                continue
+            norm_k = str(k).strip()
+            mapped_key = (
+                legacy_keys.get(norm_k)
+                or criteria_aliases.get(norm_k.lower())
+                or criteria_aliases.get(norm_k.lower().replace(" ", "_"))
+                or norm_k
+            )
+            evidence_map[mapped_key] = v.get("justification", "")
+        scoped_raw.setdefault("evidence", evidence_map)
     parsed = writing_rubric.structured_feedback(scoped_raw, canonical_keys)
     if parsed["improvements"]:
         tips = parsed["improvements"]

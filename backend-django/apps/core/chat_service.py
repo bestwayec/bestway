@@ -229,7 +229,7 @@ def get_thread(thread_id: str) -> ChatThread:
     return thread
 
 
-def assert_thread_access(actor, thread: ChatThread) -> ChatParticipant:
+def assert_thread_access(actor, thread: ChatThread, *, create_participant: bool = True) -> ChatParticipant | None:
     """Enforce strict RBAC for group and direct threads and return actor's ChatParticipant row."""
     assert_chat_role(actor)
 
@@ -243,13 +243,18 @@ def assert_thread_access(actor, thread: ChatThread) -> ChatParticipant:
             if group.teacher_id != actor.id:
                 fail("FORBIDDEN", "Faqat o'zingizga biriktirilgan guruh suhbatiga kira olasiz", 403)
         elif actor.role == "student":
-            if not active_enrollments(student_id=actor.id, group_id=group.id).exists():
+            if group.id not in set(student_group_ids(actor.id)):
                 fail("FORBIDDEN", "Faqat o'zingiz a'zo bo'lgan guruh suhbatiga kira olasiz", 403)
         # admin / super_admin have oversight
+        if not create_participant and actor.role in ADMIN_ROLES:
+            return ChatParticipant.objects.filter(thread=thread, user_id=actor.id).first()
         return _ensure_participant(thread, actor.id)
 
     # Direct thread
     if actor.role in ADMIN_ROLES:
+        existing = ChatParticipant.objects.filter(thread=thread, user_id=actor.id).first()
+        if existing is not None or not create_participant:
+            return existing
         return _ensure_participant(thread, actor.id)
 
     participant = ChatParticipant.objects.filter(thread=thread, user_id=actor.id).first()
@@ -314,10 +319,12 @@ def _sanitize_card_metadata(actor, kind: str, raw_meta) -> dict:
                     due_date = _iso(hw.deadline)
                 if hw.vocabulary_set_id:
                     assignment_type = "vocabulary"
-                    if vocab_activity == "runner":
+                    if vocab_activity == "quiz":
+                        default_href = f"/vocabulary/assignment/{hw.id}"
+                    elif vocab_activity in ("runner", "any"):
                         default_href = f"/vocabulary/runner?assignmentId={hw.id}"
                     else:
-                        default_href = f"/vocabulary/runner?assignmentId={hw.id}" if vocab_activity in ("runner", "any") else "/homework"
+                        default_href = f"/vocabulary/assignment/{hw.id}"
 
         if not assignment_id and not title:
             fail("VALIDATION_ERROR", "assignmentId or title is required for assignment_card", 400)
@@ -325,7 +332,11 @@ def _sanitize_card_metadata(actor, kind: str, raw_meta) -> dict:
         if not title:
             title = "Assignment"
         if assignment_id and assignment_type == "vocabulary" and default_href == "/homework":
-            default_href = f"/vocabulary/runner?assignmentId={assignment_id}"
+            default_href = (
+                f"/vocabulary/assignment/{assignment_id}"
+                if vocab_activity == "quiz"
+                else f"/vocabulary/runner?assignmentId={assignment_id}"
+            )
 
         href = _safe_href(raw_meta.get("href"), default_href)
         return {
@@ -540,15 +551,16 @@ def _serialize_threads(actor, threads: list[ChatThread]) -> list[dict]:
 
     unread_map = _unread_counts_by_thread(actor.id, thread_ids)
 
-    # Latest non-deleted message per thread (single query using order + first-seen dict)
-    latest_by_thread: dict[str, ChatMessage] = {}
-    for msg in (
-        ChatMessage.objects.filter(thread_id__in=thread_ids, deleted_at__isnull=True)
-        .select_related("sender")
-        .order_by("thread_id", "-created_at", "-id")
-    ):
-        if msg.thread_id not in latest_by_thread:
-            latest_by_thread[msg.thread_id] = msg
+    # Latest non-deleted message per thread (PostgreSQL DISTINCT ON — avoids full message history scan)
+    latest_by_thread: dict[str, ChatMessage] = {
+        msg.thread_id: msg
+        for msg in (
+            ChatMessage.objects.filter(thread_id__in=thread_ids, deleted_at__isnull=True)
+            .select_related("sender")
+            .order_by("thread_id", "-created_at", "-id")
+            .distinct("thread_id")
+        )
+    }
 
     bindings: dict[str, TelegramClassroomBinding] = {}
     group_member_ids: dict[str, set[str]] = {gid: set() for gid in group_ids}
@@ -722,7 +734,7 @@ def list_messages(
     limit: int = 30,
 ) -> dict:
     thread = get_thread(thread_id)
-    assert_thread_access(actor, thread)
+    assert_thread_access(actor, thread, create_participant=False)
     limit = max(1, min(int(limit or 30), 100))
 
     qs = ChatMessage.objects.filter(thread=thread, deleted_at__isnull=True).select_related("sender")
@@ -774,8 +786,14 @@ def list_messages(
 
 def mark_read(actor, thread_id: str) -> dict:
     thread = get_thread(thread_id)
-    participant = assert_thread_access(actor, thread)
+    participant = assert_thread_access(actor, thread, create_participant=False)
     now = timezone.now()
+    if participant is None:
+        return {
+            "threadId": thread.id,
+            "lastReadAt": _iso(now),
+            "unreadCount": 0,
+        }
     latest = (
         ChatMessage.objects.filter(thread=thread, deleted_at__isnull=True)
         .order_by("-created_at")
@@ -1232,7 +1250,14 @@ def list_shareables(actor, *, thread_id: str | None = None) -> dict:
     for hw in assignments_qs[:15]:
         is_vocab = bool(hw.vocabulary_set_id)
         activity = getattr(hw, "vocabulary_activity", "") or ""
-        href = f"/vocabulary/runner?assignmentId={hw.id}" if is_vocab else "/homework"
+        if is_vocab:
+            href = (
+                f"/vocabulary/assignment/{hw.id}"
+                if activity == "quiz"
+                else f"/vocabulary/runner?assignmentId={hw.id}"
+            )
+        else:
+            href = "/homework"
         assignments.append({
             "assignmentId": hw.id,
             "title": hw.title,

@@ -54,18 +54,20 @@ class LiveMonitoringTests(SimpleTestCase):
 
         active_attempt = SimpleNamespace(
             id='att1',
+            student_id='u1',
             exam_id='ex1',
             exam=SimpleNamespace(title='Multilevel Mock Exam 1'),
             status='in_progress',
             mode='timed',
             current_skill='writing',
             started_at=now - timedelta(minutes=30),
+            finished_at=None,
             anti_cheat_count=2,
         )
 
         cheat_events = [
-            SimpleNamespace(id='ce1', event='TAB_SWITCH', created_at=now - timedelta(minutes=10)),
-            SimpleNamespace(id='ce2', event='FULLSCREEN_EXIT', created_at=now - timedelta(minutes=5)),
+            SimpleNamespace(id='ce1', attempt_id='att1', event='TAB_SWITCH', created_at=now - timedelta(minutes=10)),
+            SimpleNamespace(id='ce2', attempt_id='att1', event='FULLSCREEN_EXIT', created_at=now - timedelta(minutes=5)),
         ]
 
         with patch('apps.legacy_schema.models.Group.objects') as groups, \
@@ -76,17 +78,13 @@ class LiveMonitoringTests(SimpleTestCase):
             groups.filter.return_value.first.return_value = group
             student_profiles.filter.return_value.select_related.return_value.order_by.return_value = [student1, student2]
 
-            def attempt_filter(**kwargs):
-                query = Mock()
-                student_id = kwargs.get('student_id')
-                status_in = kwargs.get('status__in')
-                if student_id == 'u1' and status_in:
-                    query.select_related.return_value.order_by.return_value.first.return_value = active_attempt
-                else:
-                    query.select_related.return_value.order_by.return_value.first.return_value = None
-                return query
-
-            attempts.return_value.filter.side_effect = attempt_filter
+            (
+                attempts.return_value
+                .filter.return_value
+                .filter.return_value
+                .select_related.return_value
+                .order_by.return_value
+            ) = [active_attempt]
             cheat_model.filter.return_value.order_by.return_value = cheat_events
 
             response = self.client.get('/v1/assessment/groups/g1/live-monitoring')

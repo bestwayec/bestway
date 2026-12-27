@@ -4,12 +4,14 @@ from __future__ import annotations
 from io import BytesIO
 
 from django.http import HttpResponse
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, renderer_classes
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 
 from common.auth.permissions import roles
 
 from . import exam_report, exam_report_delivery
+from .assessment_views import _PdfRenderer, _XlsxRenderer
 from .models import ExamReportState, TelegramOutbox
 
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -67,6 +69,7 @@ def exam_results_view(request, assignment_id: str):
 
 @api_view(["GET"])
 @permission_classes([roles("teacher", "admin", "super_admin")])
+@renderer_classes([JSONRenderer, _XlsxRenderer])
 def exam_results_excel_view(request, assignment_id: str):
     import openpyxl
     row = exam_report.assignment_for(request.user, assignment_id)
@@ -88,6 +91,7 @@ def exam_results_excel_view(request, assignment_id: str):
     book.save(buffer)
     response = HttpResponse(buffer.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     response["Content-Disposition"] = f'attachment; filename="exam-results-{row.id[:8]}.xlsx"'
+    response["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -119,6 +123,7 @@ def exam_results_resend_view(request, assignment_id: str):
 
 @api_view(["GET"])
 @permission_classes([roles("teacher", "admin", "super_admin")])
+@renderer_classes([JSONRenderer, _PdfRenderer])
 def exam_results_pdf_view(request, assignment_id: str):
     """A4 PDF of the same dataset as the gradebook (ReportLab, Unicode font when available)."""
     from reportlab.lib.pagesizes import A4, landscape
@@ -146,6 +151,7 @@ def exam_results_pdf_view(request, assignment_id: str):
                          styles["Normal"]), table])
     response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="exam-results-{row.id[:8]}.pdf"'
+    response["Cache-Control"] = "private, no-store"
     return response
 
 

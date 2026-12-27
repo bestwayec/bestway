@@ -211,7 +211,7 @@ function HomeworkResultsView({ kind, id }: { kind: HomeworkKind; id: string }) {
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
-      <Link href={`/teacher/results?group=${a.groupId}`} className="inline-flex items-center gap-1.5 text-sm font-medium text-fg-muted hover:text-fg">
+      <Link href={`/teacher/results?group=${a.groupId}&tab=homework`} className="inline-flex items-center gap-1.5 text-sm font-medium text-fg-muted hover:text-fg">
         <ArrowLeft className="size-4" />{t("res.backToGroup", { name: a.groupName })}
       </Link>
       <Card className="p-4">

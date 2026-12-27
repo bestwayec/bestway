@@ -1000,10 +1000,18 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
         fail('SCORE_REQUIRED', 'Baho kiritilishi shart', 400)
 
     now = timezone.now()
-    jobs = list(AssessmentJob.objects.filter(attempt_id=attempt_id))
+    all_jobs = list(
+        AssessmentJob.objects.filter(attempt_id=attempt_id)
+        .order_by('-generation', '-created_at', '-id')
+    )
+    latest_by_skill = {}
+    for job in all_jobs:
+        if job.skill not in latest_by_skill:
+            latest_by_skill[job.skill] = job
+    jobs = list(latest_by_skill.values())
     if any(job.status != 'SUCCEEDED' for job in jobs):
         fail('ASSESSMENT_SKILL_REVIEW_REQUIRED', 'Review the pending Writing and Speaking skills separately', 409)
-    writing_job = next((job for job in jobs if job.skill == 'writing'), None)
+    writing_job = latest_by_skill.get('writing')
     raw_writing_tasks = _extract_writing_task_overrides(data)
     writing_tasks = []
     writing_report = None
@@ -1236,19 +1244,26 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
                 status='SUCCEEDED',
                 approved_feedback=approved,
                 failure_code=None,
+                version=(job.version or 1) + 1,
                 completed_at=now,
                 updated_at=now,
             )
 
-    MockAnswer.objects.filter(
-        attempt_id=attempt_id,
-        question__group__section__skill__in=['writing', 'speaking']
-    ).update(
-        graded_by_id=actor.id,
-        feedback=teacher_comment,
-        is_graded=True,
-        updated_at=now
-    )
+    graded_skills = []
+    if w_score_val is not None or writing_tasks or (final_score_val is not None and s_score_val is None):
+        graded_skills.append('writing')
+    if s_score_val is not None or speaking_report is not None or (final_score_val is not None and w_score_val is None):
+        graded_skills.append('speaking')
+    if graded_skills:
+        MockAnswer.objects.filter(
+            attempt_id=attempt_id,
+            question__group__section__skill__in=graded_skills,
+        ).update(
+            graded_by_id=actor.id,
+            feedback=teacher_comment,
+            is_graded=True,
+            updated_at=now,
+        )
     if writing_job is not None and writing_tasks:
         _update_writing_answers(attempt_id, actor, writing_job, writing_tasks, teacher_comment, now)
     elif writing_tasks:
@@ -1261,24 +1276,18 @@ def teacher_grade_attempt(actor, attempt_id: str, data: dict) -> dict:
     sec_bands = dict(attempt.section_bands or {})
     if w_score_val is not None:
         sec_bands['writing'] = w_score_val
-    elif final_score_val is not None and ('writing' in sec_bands or not sec_bands):
+    elif final_score_val is not None and s_score_val is None and ('writing' in sec_bands or not sec_bands):
         sec_bands['writing'] = final_score_val
-    else:
-        try:
-            if 'writing' in sec_bands:
-                sec_bands['writing'] = None
-        except TypeError:
-            sec_bands = dict(sec_bands or {}, writing=None)
 
     if s_score_val is not None:
         sec_bands['speaking'] = s_score_val
 
     std_scores = dict(attempt.standard_scores or {})
     if w_score_val is not None:
-        if is_multilevel and isinstance(std_scores.get('writing'), dict):
+        if is_multilevel:
             level = multilevel_level(w_score_val)
             std_scores['writing'] = {
-                **std_scores['writing'],
+                **(std_scores['writing'] if isinstance(std_scores.get('writing'), dict) else {}),
                 'estimatedStandardScore': w_score_val,
                 'level': level,
                 'cefrLevel': level if level != 'BELOW_B1' else 'A2',

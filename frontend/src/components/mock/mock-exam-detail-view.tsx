@@ -268,7 +268,16 @@ export function MockExamDetailView({ examId }: { examId: string }) {
                   const isSelected = selectedSkills.includes(skill);
                   const sec = exam.sections.find((s) => s.skill === skill);
                   const qCount = sec ? sec.groups.reduce((g, grp) => g + grp.questions.length, 0) : null;
-                  const emoji = skill === "listening" ? "🎧" : skill === "reading" ? "📖" : skill === "writing" ? "✍️" : "🎤";
+                  const emoji =
+                    skill === "listening"
+                      ? "🎧"
+                      : skill === "reading" || skill === "rw_module_1" || skill === "rw_module_2"
+                        ? "📖"
+                        : skill === "math_module_1" || skill === "math_module_2"
+                          ? "🧮"
+                          : skill === "writing"
+                            ? "✍️"
+                            : "🎤";
                   return (
                     // The whole card is the checkbox's label: one control, named by the skill and its count.
                     <label

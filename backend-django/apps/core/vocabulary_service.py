@@ -647,7 +647,7 @@ def generate_srs_quiz_for_user(student_id: str, limit: int = 20) -> dict[str, An
     }
 
 
-def export_vocabulary_set_excel(set_id: str) -> bytes:
+def export_vocabulary_set_excel(set_id: str, actor=None) -> bytes:
     """Generate high-aesthetic Emerald/Obsidian Excel (.xlsx) roster report for a vocabulary set."""
     vocab_set = VocabularySet.objects.select_related("group").filter(id=set_id).first()
     if not vocab_set:
@@ -736,7 +736,7 @@ def export_vocabulary_set_excel(set_id: str) -> bytes:
         seen_students.add(st_id)
 
         st_name = getattr(student_user, "name", "Noma'lum") or "Noma'lum"
-        st_phone = getattr(student_user, "phone", "") or "-"
+        st_phone = (getattr(student_user, "phone", "") or "-") if getattr(actor, "role", None) in ("admin", "super_admin") else "-"
         st_group = group_name
 
         score_text = f"{att.score} / {att.total_words}"
@@ -744,7 +744,12 @@ def export_vocabulary_set_excel(set_id: str) -> bytes:
         bonus_text = f"+{att.points_awarded} ball" if att.points_awarded > 0 else "0 ball"
         date_str = att.completed_at.strftime("%Y-%m-%d %H:%M") if att.completed_at else "-"
 
-        wrong_list = [f"{w.get('english')} ({w.get('userAnswer') or '—'})" for w in (att.wrong_answers or [])[:6]]
+        wrong_list = []
+        for w in (att.wrong_answers or [])[:6]:
+            if isinstance(w, dict):
+                wrong_list.append(f"{w.get('english')} ({w.get('userAnswer') or '—'})")
+            elif w:
+                wrong_list.append(str(w))
         wrong_summary = ", ".join(wrong_list) if wrong_list else "Xatolarsiz (100%)"
 
         bonus_font = font_gold if att.points_awarded == 5 else (font_green if att.points_awarded == 3 else font_data)
@@ -776,6 +781,21 @@ def export_vocabulary_set_excel(set_id: str) -> bytes:
                 c.fill = zebra_fill
 
         row_idx += 1
+
+    # Guard against spreadsheet formula injection across all cells
+    formula_prefixes = ("=", "+", "-", "@", "\t", "\r")
+    for row in ws.iter_rows():
+        for cell in row:
+            if (
+                isinstance(cell.value, str)
+                and cell.value != "-"
+                and not cell.value.endswith(" ball")
+                and cell.value.startswith(formula_prefixes)
+            ):
+                cell.value = "'" + cell.value
+                cell.data_type = "s"
+            elif cell.data_type == "f":
+                cell.data_type = "s"
 
     # Auto-adjust column widths
     for col_i, (_, width) in enumerate(headers, start=1):

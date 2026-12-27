@@ -1,7 +1,9 @@
 """Vocab Battle REST API Views."""
 from django.http import HttpResponse
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, renderer_classes
 from rest_framework.permissions import AllowAny
+from rest_framework.renderers import JSONRenderer
+from .assessment_views import _XlsxRenderer
 from .views import require_authenticated, require_role, success
 from apps.core.vocab_battle import (
     build_battle_results_xlsx,
@@ -139,6 +141,7 @@ def battle_violation_view(request, pin):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@renderer_classes([JSONRenderer, _XlsxRenderer])
 def battle_export_xlsx_view(request, pin):
     """Host teacher or admin downloads battle results as a styled Excel (.xlsx) workbook."""
     user = require_authenticated(request)
@@ -150,5 +153,5 @@ def battle_export_xlsx_view(request, pin):
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
-    response["Cache-Control"] = "no-store"
+    response["Cache-Control"] = "private, no-store"
     return response
