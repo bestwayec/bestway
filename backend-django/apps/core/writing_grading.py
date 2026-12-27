@@ -209,22 +209,25 @@ def _build_validated_result(input_snapshot: dict, program: str, internal_tasks: 
         evidence = {key: value.get("justification", "") for key, value in task["criteriaDetails"].items()}
         feedback = _feedback_skeleton()
         feedback["taskCoverage"] = task.get("summary") or task["criteriaDetails"].get("content", task["criteriaDetails"].get("ta", {})).get("justification", "")
-        grammar_key = "grammar"
-        vocabulary_key = "vocabulary"
+        grammar_key = "grammar" if multilevel else "gra"
+        vocabulary_key = "vocabulary" if multilevel else "lr"
         idea_key = "organization" if multilevel else "cc"
         feedback["grammar"] = task["criteriaDetails"].get(grammar_key, {}).get("justification", "")
         feedback["vocabulary"] = task["criteriaDetails"].get(vocabulary_key, {}).get("justification", "")
         feedback["ideaDevelopment"] = task["criteriaDetails"].get(idea_key, {}).get("justification", "")
         feedback["strengths"] = list(task.get("strengths") or [])[:3]
         feedback["issues"] = list(task.get("improvements") or [])[:3]
+        task_relevance = str(task.get("topic_relevance") or "on_topic")
+        if task_relevance not in ("on_topic", "partially_off_topic", "off_topic"):
+            task_relevance = "on_topic"
         part_result = {
             "id": task["id"],
             "rawScore": task["taskScore"],
             "criteria": criteria_numeric,
             "evidence": evidence,
             "feedback": feedback,
-            "topic_relevance": "on_topic",
-            "off_topic_reason": "",
+            "topic_relevance": task_relevance,
+            "off_topic_reason": str(task.get("off_topic_reason") or ""),
         }
         if input_snapshot.get("evaluationPolicy") == "EVIDENCE_V2" or input_snapshot.get("promptVersion"):
             part_result["evidenceQuotes"] = [
@@ -258,6 +261,17 @@ def _build_validated_result(input_snapshot: dict, program: str, internal_tasks: 
                     "alternative": str(item.get("upgraded") or item.get("alternative")).strip(),
                     "explanation": str(item.get("reason") or item.get("explanation") or "").strip(),
                 })
+    overall_relevance = "on_topic"
+    overall_off_topic_reason = ""
+    for part_res in result_parts:
+        rel = part_res.get("topic_relevance", "on_topic")
+        if rel == "off_topic":
+            overall_relevance = "off_topic"
+            overall_off_topic_reason = part_res.get("off_topic_reason") or overall_off_topic_reason
+            break
+        if rel == "partially_off_topic" and overall_relevance == "on_topic":
+            overall_relevance = "partially_off_topic"
+            overall_off_topic_reason = part_res.get("off_topic_reason") or overall_off_topic_reason
     result = {
         "parts": result_parts,
         "overallStrengths": strengths[:5],
@@ -268,8 +282,8 @@ def _build_validated_result(input_snapshot: dict, program: str, internal_tasks: 
         "improvedExamples": [],
         "confidence": 0.85,
         "pronunciationEvidence": input_snapshot.get("pronunciationEvidence", "UNAVAILABLE"),
-        "topic_relevance": "on_topic",
-        "off_topic_reason": "",
+        "topic_relevance": overall_relevance,
+        "off_topic_reason": overall_off_topic_reason,
     }
     return results.validate(result, input_snapshot)
 
@@ -322,18 +336,50 @@ def ai_grade_writing(actor, attempt_id: str, data: dict | None = None) -> dict:
     if not parts:
         fail("WRITING_SECTION_NOT_FOUND", "Writing tasks not found", 404)
 
+    part_texts = [
+        "\n".join(str(response.get("originalResponse") or "") for response in (part.get("responses") or [])).strip()
+        for part in parts
+    ]
+    if not any(part_texts):
+        fail("WRITING_EMPTY_RESPONSE", "Writing response is empty", 400)
+
     internal_tasks = []
     models_used = []
-    for index, part in enumerate(parts):
+    for index, (part, text) in enumerate(zip(parts, part_texts)):
         responses = part.get("responses") or []
-        text = "\n".join(str(response.get("originalResponse") or "") for response in responses).strip()
+        task_type = _task_type(program, part.get("id"), index)
+        maximum = part.get("max") or (writing_rubric.MULTILEVEL_TASK_MAX.get(task_type, 6) if multilevel else 9)
+        mapping = _display_to_canonical(program, task_type)
         if not text:
-            fail("WRITING_EMPTY_RESPONSE", "Writing response is empty", 400)
+            details = {
+                canonical_key: {"score": 0.0, "justification": "No response was submitted for this task."}
+                for canonical_key in mapping.values()
+            }
+            internal_tasks.append({
+                "id": part["id"],
+                "taskType": task_type,
+                "max": maximum,
+                "maxScore": maximum,
+                "criteria": {key: 0.0 for key in details},
+                "criteriaDetails": details,
+                "taskScore": 0.0,
+                "band": 0.0,
+                "score": 0.0,
+                "strengths": [],
+                "improvements": ["Submit a complete response for this task."],
+                "corrections": [],
+                "sentenceCorrections": [],
+                "upgradedVocabulary": [],
+                "wordCount": 0,
+                "minWordCount": None,
+                "summary": "No response submitted for this task (scored 0.0).",
+                "topic_relevance": "on_topic",
+                "off_topic_reason": "",
+            })
+            continue
         prompt = "\n".join(
             filter(None, [part.get("task") or "", part.get("context") or ""] + [response.get("prompt") or "" for response in responses])
         ).strip()
-        task_type = _task_type(program, part.get("id"), index)
-        maximum = part.get("max") or (writing_rubric.MULTILEVEL_TASK_MAX.get(task_type, 6) if multilevel else 9)
         try:
             graded = openrouter_free.evaluate_writing_task(
                 program=program,
@@ -349,7 +395,6 @@ def ai_grade_writing(actor, attempt_id: str, data: dict | None = None) -> dict:
                 "AI writing grading is temporarily unavailable. Please try again or grade manually.",
                 503,
             ) from None
-        mapping = _display_to_canonical(program, task_type)
         details = {}
         for display_key, canonical_key in mapping.items():
             item = graded["criteria"][display_key]
@@ -372,6 +417,8 @@ def ai_grade_writing(actor, attempt_id: str, data: dict | None = None) -> dict:
             "wordCount": graded.get("wordCount"),
             "minWordCount": graded.get("minWordCount"),
             "summary": graded.get("summary") or "",
+            "topic_relevance": graded.get("topic_relevance") or "on_topic",
+            "off_topic_reason": graded.get("off_topic_reason") or "",
         })
         if graded.get("model") and graded["model"] not in models_used:
             models_used.append(graded["model"])

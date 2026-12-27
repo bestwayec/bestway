@@ -310,7 +310,8 @@ def tick():
                 results = [f.result() for f in as_completed(futures)]
                 if not any(results):
                     break
-    except Exception:pass # Durable lease recovery owns operational failures.
+    except Exception:
+        logger.exception("Assessment worker tick failed; durable lease recovery will retry active jobs")
     finally:
         close_old_connections()
         _tick_lock.release()

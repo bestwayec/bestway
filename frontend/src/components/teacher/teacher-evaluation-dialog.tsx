@@ -81,14 +81,25 @@ export function TeacherEvaluationDialog({
     const att = attemptQ.data;
     const ass = assessmentQ.data;
 
+    const extractNumericScore = (val: unknown): number | string => {
+      if (typeof val === "number" && Number.isFinite(val)) return val;
+      if (typeof val === "string" && val.trim() !== "") return val.trim();
+      if (val && typeof val === "object") {
+        const record = val as Record<string, unknown>;
+        const est = record.estimatedStandardScore ?? record.score ?? record.band;
+        if (typeof est === "number" && Number.isFinite(est)) return est;
+      }
+      return "";
+    };
+
     const wScore =
       att?.sectionBands?.writing ??
-      att?.standardScores?.writing ??
+      extractNumericScore(att?.standardScores?.writing) ??
       initialWritingScore ??
       "";
     const sScore =
       att?.sectionBands?.speaking ??
-      att?.standardScores?.speaking ??
+      extractNumericScore(att?.standardScores?.speaking) ??
       initialSpeakingScore ??
       "";
     const fScore =
@@ -109,17 +120,39 @@ export function TeacherEvaluationDialog({
     setTeacherComment(String(existingComment || ""));
   }, [open, attemptQ.data, assessmentQ.data, initialWritingScore, initialSpeakingScore, initialFinalScore]);
 
-  // Compute calculated overall when writing & speaking change
+  // Compute calculated overall across all available skills (Listening, Reading, Writing, Speaking)
   const handleRecalculateOverall = () => {
+    const att = attemptQ.data;
+    const isMultilevel =
+      att?.examType === "multilevel" ||
+      att?.gradingSystem === "multilevel" ||
+      att?.gradingSystem === "cefr";
+    const readSkillNum = (skill: "listening" | "reading"): number | null => {
+      const band = att?.sectionBands?.[skill];
+      if (!isMultilevel && typeof band === "number" && Number.isFinite(band)) return band;
+      const std = att?.standardScores?.[skill] as unknown;
+      if (typeof std === "number" && Number.isFinite(std)) return std;
+      if (std && typeof std === "object") {
+        const est = (std as Record<string, unknown>).estimatedStandardScore;
+        if (typeof est === "number" && Number.isFinite(est)) return est;
+      }
+      return typeof band === "number" && Number.isFinite(band) ? band : null;
+    };
+
+    const nums: number[] = [];
+    const l = readSkillNum("listening");
+    const r = readSkillNum("reading");
+    if (l !== null) nums.push(l);
+    if (r !== null) nums.push(r);
     const w = parseFloat(writingScore);
     const s = parseFloat(speakingScore);
-    if (!isNaN(w) && !isNaN(s)) {
-      const avg = Math.round(((w + s) / 2) * 2) / 2;
-      setFinalScore(String(avg));
-    } else if (!isNaN(w)) {
-      setFinalScore(String(w));
-    } else if (!isNaN(s)) {
-      setFinalScore(String(s));
+    if (!isNaN(w)) nums.push(w);
+    if (!isNaN(s)) nums.push(s);
+
+    if (nums.length > 0) {
+      const rawAvg = nums.reduce((acc, n) => acc + n, 0) / nums.length;
+      const rounded = isMultilevel ? Math.round(rawAvg * 10) / 10 : Math.round(rawAvg * 2) / 2;
+      setFinalScore(String(rounded));
     }
   };
 

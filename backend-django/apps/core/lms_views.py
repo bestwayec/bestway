@@ -331,7 +331,10 @@ def bamboozle_card_turn_view(request):
 def lms_leaderboard_view(request):
     """Get global XP leaderboard."""
     period = request.query_params.get("period", "weekly")
-    limit = int(request.query_params.get("limit", 20))
+    try:
+        limit = max(1, min(100, int(request.query_params.get("limit", 20))))
+    except (TypeError, ValueError):
+        limit = 20
     data = get_lms_leaderboard(period=period, limit=limit)
     return success(data)
 

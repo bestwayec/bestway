@@ -646,7 +646,11 @@ export function ExamLocker({
           emitGuardEvent("tab_switch");
           return;
         }
-        if (strictV2) beginStrictAbsence("TAB_HIDDEN");
+        if (strictV2) {
+          beginStrictAbsence("TAB_HIDDEN");
+          emitGuardEvent("tab_switch");
+          return;
+        }
         triggerViolation("tab_switch");
       } else if (strictV2) {
         completeStrictAbsence();
@@ -664,7 +668,11 @@ export function ExamLocker({
         return;
       }
       if (document.visibilityState === "hidden") return;
-      if (strictV2) beginStrictAbsence("WINDOW_BLUR");
+      if (strictV2) {
+        beginStrictAbsence("WINDOW_BLUR");
+        emitGuardEvent("window_blur");
+        return;
+      }
       triggerViolation("window_blur");
     };
 
@@ -864,12 +872,15 @@ export function ExamLocker({
         return;
       }
 
-      // Block Ctrl/Cmd+P (Print) and Ctrl/Cmd+C/V/X in clientLockdown mode
+      // Block Ctrl/Cmd+P (Print) in both strictV2 and clientLockdown modes
+      if ((strictV2 || clientLockdown) && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && upper === "P") {
+        blockEvent(e, "print_attempt");
+        if (strictV2) void reportStrictProctorEvent("PASTE_ATTEMPT", { metadata: { shortcut: "Print" } });
+        return;
+      }
+
+      // Block Ctrl/Cmd+C/V/X in clientLockdown mode
       if (clientLockdown && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
-        if (upper === "P") {
-          blockEvent(e, "print_attempt");
-          return;
-        }
         if (upper === "C") {
           blockEvent(e, "copy_blocked");
           return;
@@ -1112,8 +1123,11 @@ export function ExamLocker({
             open={showPreflightGate}
             fullscreenSupported={fullscreenSupported}
             onEnterFullscreen={() => {
-              setPreflightDone(true);
-              void requestFullscreenSafe();
+              void requestFullscreenSafe().then(() => {
+                if (!fullscreenSupported || Boolean(getFullscreenElement())) {
+                  setPreflightDone(true);
+                }
+              });
             }}
           />
           <StrictBlurCurtain
@@ -1126,7 +1140,6 @@ export function ExamLocker({
               lastViolationTimeRef.current = Date.now();
               void requestFullscreenSafe().then(() => {
                 completeStrictAbsence();
-                setBlurCurtainVisible(false);
               });
             }}
           />

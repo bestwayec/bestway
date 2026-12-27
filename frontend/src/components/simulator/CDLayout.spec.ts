@@ -199,7 +199,7 @@ describe("CDLayout Data Pipeline & Normalization", () => {
 
     expect(container.textContent).toContain("Test Render Crash");
     expect(container.textContent).toContain("Simulated React render crash");
-    expect(container.innerHTML).toContain("bg-white");
+    expect(container.innerHTML).toContain("bg-surface");
     expect(container.textContent).toContain("Sahifani qayta yuklash (Reload)");
   });
 });

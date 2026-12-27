@@ -23,7 +23,16 @@ FONT_DIR = Path(reportlab.__file__).parent / "fonts"
 for name, filename in (("ReportSans", "Vera.ttf"), ("ReportSansBold", "VeraBd.ttf")):
     pdfmetrics.registerFont(TTFont(name, str(FONT_DIR / filename)))
 
-SCALES = {"ielts_academic": "IELTS Academic", "ielts_general": "IELTS General", "multilevel": "Multilevel"}
+SCALES = {
+    "ielts_academic": "IELTS Academic",
+    "ielts_general": "IELTS General",
+    "multilevel": "Multilevel",
+    "sat": "Digital SAT",
+}
+
+
+def _scale_label(track):
+    return SCALES.get(track, str(track or ""))
 
 
 def _data(actor, group_id, month, params):
@@ -54,7 +63,7 @@ def _tables(data):
         ["Urinishlar", data["totalMockAttempts"]],
     ]
     for track, score in data.get("groupAveragesByScale", {}).items():
-        label = SCALES[track]
+        label = _scale_label(track)
         summary.append([f"{label} · o‘rtacha", score])
         scale = data.get("scaleSummary", {}).get(track, {})
         summary.extend([[f"{label} · mediana", scale.get("median")], [f"{label} · eng yuqori", scale.get("best")]])
@@ -65,26 +74,26 @@ def _tables(data):
                          *[row.get("scoresByScale", {}).get(scale) for scale in SCALES],
                          str(timestamp)[:16] if timestamp else None])
     ranks = [["O'rin", "O'quvchi", "Shkala", "Natija", "Tahrir", "Baholash versiyasi"]]
-    ranks.extend([[row["rank"], row["name"], SCALES[row["track"]], row["score"],
+    ranks.extend([[row["rank"], row["name"], _scale_label(row.get("track")), row["score"],
                    row["specificationVersion"], row["scoreVersion"]] for row in data.get("ranking", [])])
     topics = [["Shkala", "Bo'lim", "Savol turi", "To'g'ri", "Xato", "Javobsiz", "Aniqlik (%)"]]
-    topics.extend([[SCALES.get(row.get("track"), ""), row.get("skill"), row["topic"], row.get("correct"),
+    topics.extend([[_scale_label(row.get("track")), row.get("skill"), row["topic"], row.get("correct"),
                     row.get("incorrect"), row.get("unanswered"), row.get("accuracy")] for row in data.get("weakTopicsHeatmap", [])])
     skills = [["Shkala", "Bo'lim", "O'rtacha", "O'quvchilar", "Urinishlar"]]
     for track, sections in data.get("skills", {}).items():
-        skills.extend([[SCALES[track], skill, row["average"], row["students"], row["attempts"]]
+        skills.extend([[_scale_label(track), skill, row["average"], row["students"], row["attempts"]]
                        for skill, row in sections.items()])
     difficulty = [["Bo'lim", "Savol", "Savol turi", "To'g'ri", "Xato", "Javobsiz"]]
     difficulty.extend([[row["skill"], row["number"], row["questionType"], row["correct"], row["incorrect"], row["unanswered"]]
                        for row in data.get("questionDifficulty", [])])
     distribution = [["Shkala", "Natija", "Soni"]]
     for track, scores in data.get("scoreDistribution", {}).items():
-        distribution.extend([[SCALES[track], row["score"], row["count"]] for row in scores])
+        distribution.extend([[_scale_label(track), row["score"], row["count"]] for row in scores])
     history = [["Davr yoki imtihon", "Shkala", "O'rtacha", "Urinishlar"]]
     for key, label in (("weeklyHistory", "week"), ("history", "month"), ("examHistory", "title")):
-        history.extend([[row[label], SCALES[row["track"]], row["average"], row["attempts"]] for row in data.get(key, [])])
+        history.extend([[row[label], _scale_label(row.get("track")), row["average"], row["attempts"]] for row in data.get(key, [])])
     monthly_skills = [["Oy", "Shkala", "Bo'lim", "O'rtacha", "Urinishlar"]]
-    monthly_skills.extend([[row["month"], SCALES[row["track"]], row["skill"], row["average"], row["attempts"]]
+    monthly_skills.extend([[row["month"], _scale_label(row.get("track")), row["skill"], row["average"], row["attempts"]]
                            for row in data.get("skillHistory", [])])
     tables = {"Hisobot": summary, "O'quvchilar": students, "Reyting": ranks, "Savol turlari": topics,
               "Bo'limlar": skills, "Savollar": difficulty, "Taqsimot": distribution, "Natijalar tarixi": history,
@@ -118,11 +127,16 @@ def generate_group_monthly_pdf(actor, group_id, month=None, params=None):
 def generate_group_workbook(actor, group_id, month=None, params=None):
     workbook = Workbook()
     workbook.remove(workbook.active)
+    formula_prefixes = ("=", "+", "-", "@", "\t", "\r")
     for title, rows in _tables(_data(actor, group_id, month, params)).items():
         sheet = workbook.create_sheet(title)
         widths = [12] * len(rows[0])
         for values in rows:
-            sheet.append(values)
+            safe_values = [
+                "'" + v if isinstance(v, str) and v != "-" and v.startswith(formula_prefixes) else v
+                for v in values
+            ]
+            sheet.append(safe_values)
             for index, cell in enumerate(sheet[sheet.max_row]):
                 if cell.data_type == "f":
                     cell.data_type = "s"

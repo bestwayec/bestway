@@ -1423,7 +1423,7 @@ def normalize_speaking_override_report(
                 raise ValueError("Four IELTS Speaking criteria are required")
 
         task_feedback_source = feedback_tasks.get(identifier, {})
-        combined_feedback_sources = [override, task_feedback_source, existing]
+        combined_feedback_sources = [existing, task_feedback_source, override]
         strengths = []
         improvements = []
         corrections = []

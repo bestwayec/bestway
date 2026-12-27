@@ -684,6 +684,17 @@ def build_battle_results_xlsx(pin_or_id: str, actor) -> tuple[bytes, str]:
         c.alignment = align_center
         c.border = cell_border
 
+    # Guard against spreadsheet formula injection across all worksheets
+    formula_prefixes = ("=", "+", "-", "@", "\t", "\r")
+    for sheet in wb.worksheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str) and cell.value != "-" and cell.value.startswith(formula_prefixes):
+                    cell.value = "'" + cell.value
+                    cell.data_type = "s"
+                elif cell.data_type == "f":
+                    cell.data_type = "s"
+
     buf = BytesIO()
     wb.save(buf)
     filename = f"vocab-battle-{session.pin}-results.xlsx"

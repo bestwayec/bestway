@@ -4,12 +4,14 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.utils import timezone
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, renderer_classes
 from rest_framework.permissions import AllowAny
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 
 from common.api.exceptions import ContractAPIException
 
+from .assessment_views import _XlsxRenderer
 from .models import UserWeakWord, VocabularyAttempt, VocabularyReviewEvent, VocabularySet, VocabularyWord
 from .views import require_authenticated, require_role, success
 from . import vocabulary_service as service
@@ -388,15 +390,17 @@ def vocabulary_group_report_view(request, set_id):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@renderer_classes([JSONRenderer, _XlsxRenderer])
 def vocabulary_export_excel_view(request, set_id):
     managed_set(request, set_id)
 
-    excel_bytes = service.export_vocabulary_set_excel(set_id)
+    excel_bytes = service.export_vocabulary_set_excel(set_id, actor=request.user)
     response = HttpResponse(
         excel_bytes,
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
     response["Content-Disposition"] = f'attachment; filename="vocabulary-{set_id}.xlsx"'
+    response["Cache-Control"] = "private, no-store"
     return response
 
 

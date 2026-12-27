@@ -70,28 +70,27 @@ export const IsolatedCountdownTimer = React.memo(function IsolatedCountdownTimer
   React.useEffect(() => {
     if (!active) return;
     const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        const next = prev > 0 ? prev - 1 : 0;
-        latestSecondsRef.current = next;
-        if (next > 0 && next % 10 === 0) {
-          onSnapshotRef.current?.(next);
-        }
-        if (next === 300 && !fiveWarnedRef.current) {
-          fiveWarnedRef.current = true;
-          toast.warning(tSync("timeWarningFive"));
-        }
-        if (next === 60 && !oneWarnedRef.current) {
-          oneWarnedRef.current = true;
-          toast.warning(tSync("timeWarningOne"));
-        }
-        if (next === 0 && !expiredFiredRef.current) {
-          expiredFiredRef.current = true;
-          onSnapshotRef.current?.(0);
-          toast.info(tSync("timeUpAutoSubmit"));
-          onExpireRef.current();
-        }
-        return next;
-      });
+      const prev = latestSecondsRef.current;
+      const next = prev > 0 ? prev - 1 : 0;
+      latestSecondsRef.current = next;
+      setSecondsLeft(next);
+      if (next > 0 && next % 10 === 0) {
+        onSnapshotRef.current?.(next);
+      }
+      if (next === 300 && !fiveWarnedRef.current) {
+        fiveWarnedRef.current = true;
+        toast.warning(tSync("timeWarningFive"));
+      }
+      if (next === 60 && !oneWarnedRef.current) {
+        oneWarnedRef.current = true;
+        toast.warning(tSync("timeWarningOne"));
+      }
+      if (next === 0 && !expiredFiredRef.current) {
+        expiredFiredRef.current = true;
+        onSnapshotRef.current?.(0);
+        toast.info(tSync("timeUpAutoSubmit"));
+        onExpireRef.current();
+      }
     }, 1000);
     return () => {
       window.clearInterval(id);

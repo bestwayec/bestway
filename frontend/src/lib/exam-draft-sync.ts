@@ -233,10 +233,20 @@ export function useExamDraftSync({
     }
   }, []);
 
+  const flushPendingRef = React.useRef<() => Promise<boolean>>(async () => true);
+
   const flushPending = React.useCallback(async (): Promise<boolean> => {
     if (!enabled) return true;
     clearTimers();
-    if (inFlightRef.current) return inFlightRef.current;
+    if (inFlightRef.current) {
+      const priorOk = await inFlightRef.current;
+      // If newer local edits arrived while the prior request was in flight, flush them now
+      // before resolving so pre-submit callers never submit stale server state.
+      if (pendingRef.current) {
+        return flushPendingRef.current();
+      }
+      return priorOk;
+    }
     if (!readNavigatorOnline()) {
       setIsOnline(false);
       setStatus("offline");
@@ -277,7 +287,7 @@ export function useExamDraftSync({
         }
         // Newer local edits arrived during flight — schedule an immediate follow-up flush
         debounceTimerRef.current = window.setTimeout(() => {
-          void flushPending();
+          void flushPendingRef.current();
         }, 150);
         return true;
       } catch {
@@ -290,7 +300,7 @@ export function useExamDraftSync({
         setStatus("error");
         const delay = computeRetryBackoffMs(failureCountRef.current, baseBackoffMs, maxBackoffMs);
         retryTimerRef.current = window.setTimeout(() => {
-          void flushPending();
+          void flushPendingRef.current();
         }, delay);
         return false;
       } finally {
@@ -301,6 +311,10 @@ export function useExamDraftSync({
     inFlightRef.current = run;
     return run;
   }, [baseBackoffMs, clearTimers, enabled, maxBackoffMs, scopeKey]);
+
+  React.useEffect(() => {
+    flushPendingRef.current = flushPending;
+  }, [flushPending]);
 
   const persistAnswers = React.useCallback(
     (answers: Record<string, string>) => {

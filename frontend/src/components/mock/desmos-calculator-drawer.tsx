@@ -108,17 +108,19 @@ export function DesmosCalculatorDrawer({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <a
-            href={DESMOS_SAT_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="desmos-open-new-tab"
-            className="inline-flex h-7 items-center gap-1 rounded-field border border-border bg-surface px-2 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
-            title={t("calculatorOpenNewTab")}
-          >
-            <ExternalLink className="size-3.5 shrink-0" aria-hidden />
-            <span className="hidden sm:inline">{t("calculatorOpenNewTab")}</span>
-          </a>
+          {!(typeof document !== "undefined" && Boolean(document.fullscreenElement)) && (
+            <a
+              href={DESMOS_SAT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="desmos-open-new-tab"
+              className="inline-flex h-7 items-center gap-1 rounded-field border border-border bg-surface px-2 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+              title={t("calculatorOpenNewTab")}
+            >
+              <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+              <span className="hidden sm:inline">{t("calculatorOpenNewTab")}</span>
+            </a>
+          )}
           {!isSplit && (
             <>
               <Button

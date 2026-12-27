@@ -7,7 +7,7 @@ import { downloadJsonText, exportFileName } from "./import-json";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Link, useRouter } from "@/i18n/navigation";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
@@ -40,7 +40,7 @@ import type { GeStoredExam } from "@/lib/general-english-checker";
 import { BulkQuestionImporterModal } from "./BulkQuestionImporterModal";
 import type { ParsedQuestionItem } from "./bulk-question-parser";
 import type { MockExamListItem, MockExamType } from "@/lib/types";
-import { formatMoney } from "@/lib/utils";
+import { cn, formatMoney } from "@/lib/utils";
 import { EXAM_TYPE_LABEL, EXAM_TYPES, tx } from "./types";
 
 type StatusTab = LifecycleTab;
@@ -195,6 +195,7 @@ export function ExamBuilderList() {
     me?.user.role === "teacher" ||
     me?.user.role === "admin" ||
     me?.user.role === "super_admin";
+  const canDeleteMock = me?.user.role === "super_admin";
 
   const all = React.useMemo(() => examsQ.data ?? [], [examsQ.data]);
   const allGe = React.useMemo(() => geExamsQ.data ?? [], [geExamsQ.data]);
@@ -526,62 +527,74 @@ export function ExamBuilderList() {
       ) : (
         <>
         <div className="space-y-3 md:hidden">
-          {geItems.map((ge) => (
-            <article key={`ge-${ge.id}`} className="min-w-0 rounded-card border border-border bg-surface p-3" data-testid={`ge-builder-card-${ge.id}`}>
-              <div className="flex min-w-0 items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-fg" title={ge.title}>
-                    {ge.title}
-                  </p>
-                  <p className="mt-0.5 truncate text-xs text-fg-muted">
-                    General English · {ge.targetLevel || "A1–C1"}
-                  </p>
+          {geItems.map((ge) => {
+            const isEntry = ge.examSubtype === "ielts_entry_exam";
+            return (
+              <article key={`ge-${ge.id}`} className="min-w-0 rounded-card border border-border bg-surface p-3" data-testid={`ge-builder-card-${ge.id}`}>
+                <div className="flex min-w-0 items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-fg" title={ge.title}>
+                      {ge.title}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-fg-muted">
+                      {isEntry ? "IELTS Entry Exam" : "General English"} · {ge.targetLevel || "A1–C1"}
+                    </p>
+                  </div>
+                  <span className="flex shrink-0 flex-col items-end gap-1">
+                    <Badge variant={ge.isPublished ? "success" : "warning"}>
+                      {ge.isPublished ? tx(t, "tabPublished", "Published") : tx(t, "tabDrafts", "Draft")}
+                    </Badge>
+                    <Badge variant="brand">{isEntry ? "Entry Exam" : "General English"}</Badge>
+                  </span>
                 </div>
-                <span className="flex shrink-0 flex-col items-end gap-1">
-                  <Badge variant={ge.isPublished ? "success" : "warning"}>
-                    {ge.isPublished ? tx(t, "tabPublished", "Published") : tx(t, "tabDrafts", "Draft")}
-                  </Badge>
-                  <Badge variant="brand">General English</Badge>
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-fg-muted tabular-nums">
-                3 {tx(t, "sections", "sections")} · {ge.counts.total} {tx(t, "questions", "questions")} · {ge.durationMinutes} min
-              </p>
-              <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-                <Button
-                  size="sm"
-                  variant={ge.isPublished ? "outline" : "primary"}
-                  className={ge.isPublished ? "min-h-9 w-full justify-center text-xs" : "min-h-9 w-full justify-center text-xs bg-brand hover:bg-brand-hover text-brand-fg"}
-                  loading={geBusyId === ge.id}
-                  onClick={() => void handleToggleGePublish(ge)}
-                >
-                  <Globe className="size-3.5 shrink-0" aria-hidden />
-                  <span className="truncate">{ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="min-h-9 w-full justify-center"
-                  onClick={() => handleExportGe(ge)}
-                >
-                  <Download className="size-4 shrink-0" aria-hidden />
-                  <span className="truncate">{tx(t, "exportJson", "Export JSON")}</span>
-                </Button>
-                {canDelete && (
+                <p className="mt-2 text-xs text-fg-muted tabular-nums">
+                  {isEntry ? 4 : 3} {tx(t, "sections", "sections")} · {ge.counts.total} {tx(t, "questions", "questions")} · {ge.durationMinutes} min
+                </p>
+                <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                  <Button
+                    size="sm"
+                    variant={ge.isPublished ? "outline" : "primary"}
+                    className={ge.isPublished ? "min-h-9 w-full justify-center text-xs" : "min-h-9 w-full justify-center text-xs bg-brand hover:bg-brand-hover text-brand-fg"}
+                    loading={geBusyId === ge.id}
+                    onClick={() => void handleToggleGePublish(ge)}
+                  >
+                    <Globe className="size-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
+                  </Button>
+                  {isEntry && (
+                    <Link
+                      href={`/exam-builder/${ge.id}/entry-results`}
+                      className={cn(buttonVariants({ variant: "outline", size: "sm" }), "min-h-9 w-full justify-center text-xs")}
+                    >
+                      <BarChart3 className="size-3.5 shrink-0" aria-hidden />
+                      <span className="truncate">{tx(t, "entryResults", "Results")}</span>
+                    </Link>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
                     className="min-h-9 w-full justify-center"
-                    loading={geBusyId === ge.id}
-                    onClick={() => setDeleteGeTarget(ge)}
+                    onClick={() => handleExportGe(ge)}
                   >
-                    <Trash2 className="size-4 shrink-0 text-danger" aria-hidden />
-                    <span className="truncate">{tc("delete")}</span>
+                    <Download className="size-4 shrink-0" aria-hidden />
+                    <span className="truncate">{tx(t, "exportJson", "Export JSON")}</span>
                   </Button>
-                )}
-              </div>
-            </article>
-          ))}
+                  {canDelete && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="min-h-9 w-full justify-center"
+                      loading={geBusyId === ge.id}
+                      onClick={() => setDeleteGeTarget(ge)}
+                    >
+                      <Trash2 className="size-4 shrink-0 text-danger" aria-hidden />
+                      <span className="truncate">{tc("delete")}</span>
+                    </Button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
           {items.map((e) => (
             <article key={e.id} className="min-w-0 rounded-card border border-border bg-surface p-3">
               <div className="flex min-w-0 items-start gap-2">
@@ -690,7 +703,7 @@ export function ExamBuilderList() {
                   </Button>
                 )}
                 {e.canEdit && <ArchiveToggle exam={e} compact={false} />}
-                {canDelete && (
+                {canDeleteMock && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -971,7 +984,7 @@ export function ExamBuilderList() {
                         </Button>
                       )}
                       {e.canEdit && <ArchiveToggle exam={e} compact />}
-                      {canDelete && (
+                      {canDeleteMock && (
                         <Button
                           size="sm"
                           variant="ghost"

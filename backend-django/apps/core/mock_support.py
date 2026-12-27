@@ -246,8 +246,12 @@ def certificate_data(actor,attempt_id):
         if sc and sc.get('skills'):
             skills_present.update(sc['skills'])
 
+    sat_skills = ('rw_module_1', 'rw_module_2', 'math_module_1', 'math_module_2')
+    is_sat = row.exam.type == 'sat'
+    skill_sequence = sat_skills if is_sat else SKILLS
+
     sections = []
-    for skill in SKILLS:
+    for skill in skill_sequence:
         if skill not in skills_present and skill not in raw_map:
             continue
         raw = raw_map.get(skill) or {}
@@ -262,7 +266,10 @@ def certificate_data(actor,attempt_id):
         if score is None:
             score = standard_score if standard_score is not None else band
         if max_score is None:
-            max_score = 75 if row.exam.type == 'multilevel' else 9
+            if is_sat:
+                max_score = 27 if skill.startswith('rw_') else 22
+            else:
+                max_score = 75 if row.exam.type == 'multilevel' else 9
 
         sections.append(dict(
             skill=skill,
@@ -295,7 +302,8 @@ def certificate_data(actor,attempt_id):
         examTitle=student_title(row.exam.title) if actor.role=='student' else row.exam.title,
         examType=row.exam.type,
         level=row.exam.level,
-        isIelts=row.exam.type!='multilevel',
+        isIelts=row.exam.type in ('ielts_academic', 'ielts_general'),
+        isSat=is_sat,
         finishedAt=row.finished_at or timezone.now(),
         attemptId=row.id,
         sections=sections,

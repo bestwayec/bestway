@@ -124,6 +124,7 @@ export function StudentDashboard() {
         queryClient.invalidateQueries({ queryKey: ["groups"] }),
         queryClient.invalidateQueries({ queryKey: ["me"] }),
         queryClient.invalidateQueries({ queryKey: ["student", "my-assignments"] }),
+        queryClient.invalidateQueries({ queryKey: ["student", "homework"] }),
       ]);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : tu("assignments.codeInvalid"));

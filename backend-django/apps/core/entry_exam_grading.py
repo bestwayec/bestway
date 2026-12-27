@@ -610,7 +610,10 @@ def grade_translation_batch(
                     "model": model_used,
                 }
             else:
-                orig_item = next(it for it in items if str(it.get("id")) == qid)
+                orig_item = next(
+                    (it for i, it in enumerate(items) if str(it.get("id") or f"{part_key}-{i + 1}") == qid),
+                    {"id": qid, "sourceText": c["sourceText"], "referenceAnswers": c["referenceAnswers"], "maxScore": c["maxScore"]},
+                )
                 results_by_id[qid] = _offline_grade_translation_item(orig_item, c["studentAnswer"], part_key)
 
     ordered = [results_by_id[str(it.get("id") or f"{part_key}-{i + 1}")] for i, it in enumerate(items)]
@@ -665,13 +668,16 @@ def _recalculate_attempt_totals(attempt: EntryExamAttempt) -> None:
 
 
 def _resolve_student_group_id(student_id: str, explicit_group_id: str | None = None) -> str | None:
-    if explicit_group_id:
-        grp = Group.objects.filter(id=explicit_group_id).first()
-        if grp is not None:
-            return grp.id
+    from .classroom_roster import student_group_ids
+
+    member_group_ids = set(student_group_ids(student_id))
+    if explicit_group_id and explicit_group_id in member_group_ids:
+        return explicit_group_id
     profile = StudentProfile.objects.filter(user_id=student_id).only("group_id").first()
     if profile and profile.group_id:
         return profile.group_id
+    if member_group_ids:
+        return sorted(member_group_ids)[0]
     try:
         from .anticheat_notifications import resolve_teacher_for_student
         group_id, _ = resolve_teacher_for_student(student_id)
@@ -838,11 +844,15 @@ def submit_entry_exam_attempt(
     return serialize_entry_exam_attempt(attempt, exam_title=test.title)
 
 
+MAX_ENTRY_GRADING_ATTEMPTS = 3
+
+
 def grade_entry_exam_attempt(
     attempt_id: str,
     *,
     transport=None,
     models: list[str] | None = None,
+    expected_lease_token: str | None = None,
 ) -> EntryExamAttempt:
     """Run semantic AI translation grading for Part A & Part B and finalize totals/pass-fail."""
     attempt = EntryExamAttempt.objects.filter(id=attempt_id).first()
@@ -868,58 +878,90 @@ def grade_entry_exam_attempt(
         models=models,
     )
 
-    eval_data = dict(attempt.evaluation_json or {})
-    existing_parts = dict(eval_data.get("parts") or {})
-    part_c_res = existing_parts.get("partC") or grade_entry_part_c(parts_spec.get("partC") or [], answers)
-    part_d_res = existing_parts.get("partD") or grade_entry_part_d(parts_spec.get("partD") or {}, answers)
-
     used_models: list[str] = []
     for m in (part_a_res.get("modelsUsed") or []) + (part_b_res.get("modelsUsed") or []):
         if m and m not in used_models:
             used_models.append(m)
 
-    eval_data["examTitle"] = test.title
-    eval_data["parts"] = {
-        "partA": {"score": part_a_res["score"], "maxScore": part_a_res["maxScore"], "items": part_a_res["items"]},
-        "partB": {"score": part_b_res["score"], "maxScore": part_b_res["maxScore"], "items": part_b_res["items"]},
-        "partC": part_c_res,
-        "partD": part_d_res,
-    }
-    attempt.evaluation_json = eval_data
-    _recalculate_attempt_totals(attempt)
-    attempt.ai_model = ",".join(used_models) if used_models else "offline_deterministic"
-    attempt.status = "completed"
-    attempt.grading_status = "COMPLETED"
-    attempt.lease_token = ""
-    attempt.lease_expires_at = None
-    attempt.last_error = ""
-    attempt.graded_at = timezone.now()
-    attempt.save(
-        update_fields=[
-            "evaluation_json",
-            "part_a_score",
-            "part_a_max",
-            "part_b_score",
-            "part_b_max",
-            "part_c_score",
-            "part_c_max",
-            "part_d_score",
-            "part_d_max",
-            "total_score",
-            "max_score",
-            "percent",
-            "passed",
-            "ai_model",
-            "status",
-            "grading_status",
-            "lease_token",
-            "lease_expires_at",
-            "last_error",
-            "graded_at",
-            "updated_at",
-        ]
-    )
-    return attempt
+    with transaction.atomic():
+        locked = EntryExamAttempt.objects.select_for_update().filter(id=attempt_id).first()
+        if locked is None:
+            raise ContractAPIException("ATTEMPT_NOT_FOUND", "Entry exam attempt not found.", 404)
+        if expected_lease_token is not None and (
+            locked.grading_status != "PROCESSING" or locked.lease_token != expected_lease_token
+        ):
+            logger.info(
+                "Skipping stale entry exam grading write for attempt %s (status=%s)",
+                attempt_id,
+                locked.grading_status,
+            )
+            return locked
+
+        eval_data = dict(locked.evaluation_json or {})
+        existing_parts = dict(eval_data.get("parts") or {})
+        part_c_res = existing_parts.get("partC") or grade_entry_part_c(parts_spec.get("partC") or [], answers)
+        part_d_res = existing_parts.get("partD") or grade_entry_part_d(parts_spec.get("partD") or {}, answers)
+
+        # Preserve any teacher_override items written while the AI worker was in flight.
+        def _merge_overrides(part_key: str, fresh_block: dict[str, Any]) -> dict[str, Any]:
+            prev_items = {
+                str(it.get("id")): it
+                for it in ((existing_parts.get(part_key) or {}).get("items") or [])
+                if isinstance(it, dict) and it.get("source") == "teacher_override"
+            }
+            if not prev_items:
+                return {"score": fresh_block["score"], "maxScore": fresh_block["maxScore"], "items": fresh_block["items"]}
+            merged_items = [
+                prev_items.get(str(it.get("id")), it) for it in fresh_block["items"]
+            ]
+            return {
+                "score": round(sum(float(i.get("score") or 0.0) for i in merged_items), 2),
+                "maxScore": round(sum(float(i.get("maxScore") or 2.0) for i in merged_items), 2),
+                "items": merged_items,
+            }
+
+        eval_data["examTitle"] = test.title
+        eval_data["parts"] = {
+            "partA": _merge_overrides("partA", part_a_res),
+            "partB": _merge_overrides("partB", part_b_res),
+            "partC": part_c_res,
+            "partD": part_d_res,
+        }
+        locked.evaluation_json = eval_data
+        _recalculate_attempt_totals(locked)
+        locked.ai_model = ",".join(used_models) if used_models else "offline_deterministic"
+        locked.status = "completed"
+        locked.grading_status = "COMPLETED"
+        locked.lease_token = ""
+        locked.lease_expires_at = None
+        locked.last_error = ""
+        locked.graded_at = timezone.now()
+        locked.save(
+            update_fields=[
+                "evaluation_json",
+                "part_a_score",
+                "part_a_max",
+                "part_b_score",
+                "part_b_max",
+                "part_c_score",
+                "part_c_max",
+                "part_d_score",
+                "part_d_max",
+                "total_score",
+                "max_score",
+                "percent",
+                "passed",
+                "ai_model",
+                "status",
+                "grading_status",
+                "lease_token",
+                "lease_expires_at",
+                "last_error",
+                "graded_at",
+                "updated_at",
+            ]
+        )
+        return locked
 
 
 def _claim_next_entry_exam_attempt() -> EntryExamAttempt | None:
@@ -927,11 +969,27 @@ def _claim_next_entry_exam_attempt() -> EntryExamAttempt | None:
     lease_token = str(uuid4())
     lease_until = now + timedelta(minutes=ENTRY_LEASE_MINUTES)
     with transaction.atomic():
+        # Mark poison-pill attempts that exceeded max retries as FAILED so they cannot loop forever.
+        EntryExamAttempt.objects.filter(
+            Q(grading_status="PENDING")
+            | Q(grading_status="PROCESSING", lease_expires_at__lte=now)
+            | Q(grading_status="PROCESSING", lease_expires_at__isnull=True),
+            grading_attempts__gte=MAX_ENTRY_GRADING_ATTEMPTS,
+        ).update(
+            grading_status="FAILED",
+            last_error="Exceeded maximum background grading attempts.",
+            lease_token="",
+            lease_expires_at=None,
+            updated_at=now,
+        )
+
         candidate = (
             EntryExamAttempt.objects.select_for_update(skip_locked=True)
             .filter(
                 Q(grading_status="PENDING")
                 | Q(grading_status="PROCESSING", lease_expires_at__lte=now)
+                | Q(grading_status="PROCESSING", lease_expires_at__isnull=True),
+                grading_attempts__lt=MAX_ENTRY_GRADING_ATTEMPTS,
             )
             .order_by("submitted_at", "started_at")
             .first()
@@ -954,12 +1012,17 @@ def process_pending_entry_exam_attempts(limit: int = 4, *, transport=None) -> in
         if attempt is None:
             break
         try:
-            grade_entry_exam_attempt(attempt.id, transport=transport)
+            grade_entry_exam_attempt(
+                attempt.id,
+                transport=transport,
+                expected_lease_token=attempt.lease_token,
+            )
             processed += 1
         except Exception as exc:
             logger.exception("Entry exam background grading failed for attempt %s", attempt.id)
-            EntryExamAttempt.objects.filter(id=attempt.id).update(
-                grading_status="FAILED",
+            next_status = "FAILED" if (attempt.grading_attempts or 0) >= MAX_ENTRY_GRADING_ATTEMPTS else "PENDING"
+            EntryExamAttempt.objects.filter(id=attempt.id, lease_token=attempt.lease_token).update(
+                grading_status=next_status,
                 last_error=str(exc)[:1000],
                 lease_token="",
                 lease_expires_at=None,
@@ -982,7 +1045,7 @@ def get_entry_exam_attempt(actor: Any, exam_id: str, attempt_id: str) -> dict[st
         if attempt.student_id != getattr(actor, "id", None):
             raise ContractAPIException("FORBIDDEN", "Not allowed to view this attempt.", 403)
     elif role == "teacher":
-        if attempt.group and attempt.group.teacher_id and attempt.group.teacher_id != actor.id:
+        if not attempt.group or attempt.group.teacher_id != actor.id:
             raise ContractAPIException("FORBIDDEN", "Not allowed to view another teacher's group attempt.", 403)
     return serialize_entry_exam_attempt(attempt)
 
@@ -1008,7 +1071,7 @@ def override_entry_exam_attempt(
     if attempt is None:
         raise ContractAPIException("ATTEMPT_NOT_FOUND", "Entry exam attempt not found.", 404)
 
-    if role == "teacher" and attempt.group and attempt.group.teacher_id and attempt.group.teacher_id != actor.id:
+    if role == "teacher" and (not attempt.group or attempt.group.teacher_id != actor.id):
         raise ContractAPIException("FORBIDDEN", "You can only override attempts in your own groups.", 403)
 
     raw_overrides = payload.get("overrides")
@@ -1039,7 +1102,20 @@ def override_entry_exam_attempt(
                 if str(item.get("id")) == item_id:
                     max_s = float(item.get("maxScore") or 2.0)
                     if "score" in ov and ov["score"] is not None:
-                        new_score = snap_half(ov["score"], maximum=max_s)
+                        raw_s = ov["score"]
+                        if isinstance(raw_s, bool) or (isinstance(raw_s, str) and not raw_s.strip()):
+                            raise ContractAPIException("VALIDATION_ERROR", f"Invalid score for item '{item_id}'.", 400)
+                        try:
+                            num_s = float(raw_s)
+                        except (TypeError, ValueError):
+                            raise ContractAPIException("VALIDATION_ERROR", f"Invalid score for item '{item_id}'.", 400)
+                        if not math.isfinite(num_s) or num_s < 0.0 or num_s > max_s:
+                            raise ContractAPIException(
+                                "VALIDATION_ERROR",
+                                f"Score for item '{item_id}' must be between 0 and {max_s}.",
+                                400,
+                            )
+                        new_score = snap_half(num_s, maximum=max_s)
                         item["score"] = new_score
                         item["verdict"] = verdict_for_score(new_score, max_s)
                     if "feedback" in ov and ov["feedback"] is not None:
@@ -1063,7 +1139,12 @@ def override_entry_exam_attempt(
     eval_data["parts"] = parts
     attempt.evaluation_json = eval_data
     _recalculate_attempt_totals(attempt)
-    if attempt.grading_status != "COMPLETED":
+    has_pending_items = any(
+        isinstance(item, dict) and str(item.get("verdict") or "").lower() == "pending"
+        for pk in ("partA", "partB")
+        for item in ((parts.get(pk) or {}).get("items") or [])
+    )
+    if attempt.grading_status != "COMPLETED" and not has_pending_items:
         attempt.status = "completed"
         attempt.grading_status = "COMPLETED"
         attempt.graded_at = timezone.now()

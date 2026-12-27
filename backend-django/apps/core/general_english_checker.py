@@ -1533,6 +1533,10 @@ def update_general_english_exam(exam_id: str, data: dict[str, Any], actor: Any =
         raise ContractAPIException("TEST_NOT_FOUND", "General English exam not found", 404)
 
     meta = dict(test.section_question_counts)
+    actor_role = getattr(actor, "role", None) if actor is not None else None
+    imported_by = meta.get("importedBy")
+    if actor_role == "teacher" and imported_by and str(imported_by) != str(getattr(actor, "id", "")):
+        raise ContractAPIException("FORBIDDEN", "You can only update exams you created.", 403)
     spec = dict(meta.get("examSpec") or {})
     update_fields: list[str] = []
 
@@ -1602,8 +1606,9 @@ def update_general_english_exam(exam_id: str, data: dict[str, Any], actor: Any =
 
 
 def delete_general_english_exam(exam_id: str, actor: Any = None) -> dict[str, Any]:
-    """Permanently delete a General English exam and its questions."""
+    """Permanently delete a General English exam, its questions, and any EntryExamAttempt rows."""
     from django.db import transaction
+    from apps.core.models import EntryExamAttempt
     from apps.legacy_schema.models import Question, Test
     from common.api.exceptions import ContractAPIException
 
@@ -1615,7 +1620,13 @@ def delete_general_english_exam(exam_id: str, actor: Any = None) -> dict[str, An
     ):
         raise ContractAPIException("TEST_NOT_FOUND", "General English exam not found", 404)
 
+    actor_role = getattr(actor, "role", None) if actor is not None else None
+    imported_by = test.section_question_counts.get("importedBy")
+    if actor_role == "teacher" and imported_by and str(imported_by) != str(getattr(actor, "id", "")):
+        raise ContractAPIException("FORBIDDEN", "You can only delete exams you created.", 403)
+
     with transaction.atomic():
+        EntryExamAttempt.objects.filter(exam_id=test.id).delete()
         Question.objects.filter(test_id=test.id).delete()
         test.delete()
 

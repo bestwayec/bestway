@@ -72,19 +72,49 @@ def assert_program(actor, test):
         fail('PROGRAM_NOT_ENROLLED','Not enrolled in this exam track',403)
 
 
-def meta(test):
+def _sanitize_section_counts(counts):
+    if not isinstance(counts, dict):
+        return counts
+    # Never expose embedded General English / Entry Exam answer specs or secret metadata to students/demos.
+    return {
+        k: v
+        for k, v in counts.items()
+        if str(k) not in ('examSpec', 'answerKey', 'answers', 'hints')
+    }
+
+
+def _sanitize_instructions(instructions):
+    if not isinstance(instructions, str) or not instructions.strip().startswith('{'):
+        return instructions
+    import json
+    try:
+        parsed = json.loads(instructions)
+    except Exception:
+        return instructions
+    if not isinstance(parsed, dict):
+        return instructions
+    secret_keys = {'hint', 'hints', 'explanation', 'correctAnswer', 'correctAnswers', 'referenceAnswers', 'modelAnswer', 'answerKey'}
+    if any(k in parsed for k in secret_keys):
+        cleaned = {k: v for k, v in parsed.items() if k not in secret_keys}
+        return json.dumps(cleaned)
+    return instructions
+
+
+def meta(test, staff=False):
+    counts = test.section_question_counts if staff else _sanitize_section_counts(test.section_question_counts)
     return dict(id=test.id,type=test.type,title=test.title,level=test.level,isDemo=test.is_demo,
-        isActive=test.is_active,durationMinutes=test.duration_minutes,sectionQuestionCounts=test.section_question_counts,
+        isActive=test.is_active,durationMinutes=test.duration_minutes,sectionQuestionCounts=counts,
         questionCount=Question.objects.filter(test_id=test.id).count())
 
 
 def sanitize(q):
     return dict(id=q.id,section=q.section,type=q.type,prompt=q.prompt,options=q.options,maxScore=q.max_score,
-        passageText=q.passage_text,instructions=q.instructions,audioUrl=f'/v1/tests/questions/{q.id}/audio' if q.audio_url else None,hasAudio=bool(q.audio_url))
+        passageText=q.passage_text,instructions=_sanitize_instructions(q.instructions),audioUrl=f'/v1/tests/questions/{q.id}/audio' if q.audio_url else None,hasAudio=bool(q.audio_url))
 
 
 def raw_question(q):
     value=sanitize(q)
+    value['instructions']=q.instructions
     value.pop('hasAudio')
     value.update(testId=q.test_id,correctAnswer=q.correct_answer,audioUrl=q.audio_url,createdAt=q.created_at)
     return value
@@ -92,15 +122,16 @@ def raw_question(q):
 
 def definition(actor, test_id, demo=False):
     test=Test.objects.filter(id=test_id).first()
-    if test is None or demo and (not test.is_demo or not test.is_active):
+    staff = bool(actor and not demo and actor.role in ('teacher', 'admin', 'super_admin'))
+    if test is None or (demo and (not test.is_demo or not test.is_active)) or (not demo and not staff and not test.is_active):
         fail('TEST_NOT_FOUND','Test topilmadi',404)
-    value=meta(test)
+    value=meta(test, staff=staff)
     # Prisma enum order follows schema declaration, not lexical ordering.
     qs=list(Question.objects.filter(test_id=test.id).order_by('created_at'))
     qs.sort(key=lambda q:SECTIONS.index(q.section))
     if demo:
         value.update(sections=[s for s in SECTIONS if any(q.section==s for q in qs)],questions=[sanitize(q) for q in qs])
-    elif actor.role in ('teacher','admin','super_admin'):
+    elif staff:
         value['questions']=[raw_question(q) for q in qs]
     return value
 

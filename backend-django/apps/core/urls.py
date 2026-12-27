@@ -18,8 +18,6 @@ from . import classroom_invitation_views, classroom_result_views
 from . import group_report_views as group_reports
 from . import exam_report_views as exam_reports
 from . import study_plan_views as study_plans
-from . import group_report_views as group_reports
-from . import study_plan_views as study_plans
 from . import legacy_authoring_views as legacy_admin
 from . import live_exam_guard_views as guard_views
 from . import proctoring_views as proctor_views

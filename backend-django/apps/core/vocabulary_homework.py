@@ -35,11 +35,15 @@ def assignment_for_student(student_id, assignment_id):
 
 
 def session_payload(session):
+    raw_violations = list(session.violations or []) if isinstance(session.violations, list) else []
+    _, v_count, _ = _summarize_violations(raw_violations)
     return {
         "sessionId": session.id,
         "mode": session.mode,
         "result": session.result,
         "questions": [] if session.result is not None else [row["question"] for row in session.questions],
+        "violations": raw_violations,
+        "violationCount": v_count,
     }
 
 
@@ -393,7 +397,7 @@ def results_view(request, group_id, assignment_id):
         Q(ended_at__gte=assignment.created_at) | Q(ended_at__isnull=True),
         Q(started_at__lte=assignment.deadline) | Q(started_at__isnull=True),
     ).values_list("student_id", flat=True)
-    sessions = VocabularyHomeworkSession.objects.filter(assignment=assignment, result__isnull=False)
+    sessions = VocabularyHomeworkSession.objects.filter(assignment=assignment)
     runner_runs = list(RunnerGameSession.objects.filter(assignment=assignment).order_by("-score", "-accuracy_percent"))
     runner_student_ids = {r.student_id for r in runner_runs}
     roster = dict(User.objects.filter(
@@ -432,7 +436,30 @@ def results_view(request, group_id, assignment_id):
 
     students = []
     seen_students = set()
-    for student_id, result, session_violations in sessions.values_list("student_id", "result", "violations").iterator(chunk_size=100):
+    for student_id, result, session_violations in sessions.values_list(
+        "student_id", "result", "violations",
+    ).iterator(chunk_size=100):
+        if result is None:
+            _, v_count, v_breakdown = _summarize_violations(session_violations or [])
+            if v_count <= 0 or student_id not in roster:
+                continue
+            seen_students.add(student_id)
+            rstat = runner_by_student.get(student_id)
+            students.append({
+                "studentId": student_id, "name": roster[student_id],
+                "currentlyEnrolled": student_id in current,
+                "score": 0, "totalWords": 0,
+                "percentage": 0, "isPassed": False,
+                "completedVia": "in_progress",
+                "violationCount": v_count,
+                "violationBreakdown": v_breakdown,
+                "integrityStatus": "FLAGGED" if v_count >= 2 else "REVIEW",
+                "runnerBestScore": rstat["bestScore"] if rstat else None,
+                "runnerAccuracy": rstat["accuracyPercent"] if rstat else None,
+                "runnerBestStreak": rstat["bestStreak"] if rstat else None,
+                "runnerRunsCount": rstat["runsCount"] if rstat else 0,
+            })
+            continue
         for row in result["wrongAnswers"]:
             misses[row["english"]] = misses.get(row["english"], 0) + 1
         if student_id not in roster:

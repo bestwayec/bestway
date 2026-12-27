@@ -1371,6 +1371,9 @@ def users_view(request):
 
         return Response({"success": True, "data": items, "meta": {"page": page, "limit": limit, "total": total}})
 
+    if request.user.role not in ("admin", "super_admin"):
+        raise ContractAPIException("FORBIDDEN", "Ruxsat yo'q", 403)
+
     data = dict(body(request, {"name", "phone", "password", "role", "groupId"})); required(data, "name", "phone", "password", "role"); data["phone"] = phone(data["phone"]); data["name"] = data["name"].strip()
 
     if not 2 <= len(data["name"]) <= 100 or not 8 <= len(data["password"]) <= 72 or data["role"] not in ROLES: raise ContractAPIException("VALIDATION_ERROR", "Validatsiya xatosi", 400)

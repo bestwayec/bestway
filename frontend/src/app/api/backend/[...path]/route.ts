@@ -218,7 +218,10 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   // (brauzer→Next→backend) — 8s default ularga yetmaydi.
   // 500MB sekin tarmoqda bir necha daqiqa olishi mumkin.
   const isUpload = (req.headers.get("content-type") ?? "").toLowerCase().includes("multipart/form-data");
-  const isStream = req.nextUrl.pathname.includes("/stream") || req.headers.has("range");
+  const isAudioMedia =
+    /\/(audio|listening-audio)(\/|$)/.test(req.nextUrl.pathname) ||
+    req.nextUrl.pathname.includes("/review/audio/");
+  const isStream = req.nextUrl.pathname.includes("/stream") || isAudioMedia || req.headers.has("range");
   // AI JSON import (max 200 savol) validatsiyasi 8s dan oshishi mumkin —
   // faqat shu route uchun 60s (boshqa route'lar o'zgarmaydi).
   const isExamImport =
@@ -369,6 +372,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
 }
 
 export const GET = proxy;
+export const HEAD = proxy;
 export const POST = proxy;
 export const PUT = proxy;
 export const PATCH = proxy;

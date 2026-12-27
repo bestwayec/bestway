@@ -897,14 +897,22 @@ export function MockRunner({ attempt, refreshAttempt }: { attempt: MockAttemptDe
     createInitialListeningState(attempt.id, 4),
   );
   const [listeningPartIndex, setListeningPartIndex] = React.useState(0);
-  const [practiceListeningPartIndex, setPracticeListeningPartIndex] = React.useState(0);
+  const [practiceListeningPartIndex, setPracticeListeningPartIndex] = React.useState(() =>
+    typeof draftAtOpen?.position?.listeningPartIndex === "number" && draftAtOpen.position.listeningPartIndex >= 0
+      ? draftAtOpen.position.listeningPartIndex
+      : 0,
+  );
   const listeningInitKeyRef = React.useRef<string | null>(null);
   const listeningOpenedAtRef = React.useRef<number>(Date.now());
   const [listeningIdleShiftMs, setListeningIdleShiftMs] = React.useState(0);
   const listeningReviewFiredRef = React.useRef(false);
 
+  const prevAttemptIdForListeningRef = React.useRef(attempt.id);
   React.useEffect(() => {
-    setPracticeListeningPartIndex(0);
+    if (prevAttemptIdForListeningRef.current !== attempt.id) {
+      prevAttemptIdForListeningRef.current = attempt.id;
+      setPracticeListeningPartIndex(0);
+    }
     setListeningStartDeadlines(null);
   }, [attempt.id]);
 

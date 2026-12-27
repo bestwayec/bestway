@@ -245,15 +245,22 @@ export function GeneralEnglishExamRunner({
       }
       draftSync.clearDraft();
       setResult(evaluateGeneralEnglishExamLocal(spec, latestAnswers, latestViolations.length));
-    } catch {
-      // Never crash offline — deterministic fallback produces exact CEFR & IELTS readiness
-      draftSync.clearDraft();
-      setResult(evaluateGeneralEnglishExamLocal(spec, answersRef.current, violationsRef.current.length));
+    } catch (err) {
+      const hasLocalAnswerKeys =
+        spec.parts.grammar.some((g) => Array.isArray(g.correctAnswers) && g.correctAnswers.length > 0) ||
+        spec.parts.reading.questions.some((r) => Array.isArray(r.correctAnswers) && r.correctAnswers.length > 0);
+      if (disableRemoteEval || !selectedExamId || hasLocalAnswerKeys) {
+        draftSync.clearDraft();
+        setResult(evaluateGeneralEnglishExamLocal(spec, answersRef.current, violationsRef.current.length));
+      } else {
+        // Student spec has answer keys stripped — do not fabricate a 0% result or wipe the saved draft.
+        toast.error(err instanceof Error && err.message ? err.message : t("examLoadFailed"));
+      }
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [disableRemoteEval, draftSync, selectedExamId, spec]);
+  }, [disableRemoteEval, draftSync, selectedExamId, spec, t]);
 
   const handleViolation = React.useCallback(
     (event: string) => {

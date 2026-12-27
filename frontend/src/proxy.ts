@@ -45,6 +45,10 @@ const PROTECTED_PREFIXES = [
   "/teacher",
   "/homework",
   "/messages",
+  "/vocabulary",
+  "/bamboozle",
+  "/exam-track",
+  "/simulator",
 ];
 
 /** Login qilgan foydalanuvchi bu sahifalarga qaytmasligi kerak */
@@ -63,6 +67,8 @@ const ROUTE_ROLES: [string, Role[]][] = [
   ["/exam-builder", ["teacher", "admin", "super_admin"]],
   ["/teacher", ["teacher", "admin", "super_admin"]],
   ["/homework", ["student"]],
+  ["/exam-track", ["student"]],
+  ["/vocabulary/assignment", ["student"]],
   ["/messages", ["student", "teacher", "admin", "super_admin"]],
   ["/settings", ["super_admin"]],
   ["/audit", ["super_admin"]],

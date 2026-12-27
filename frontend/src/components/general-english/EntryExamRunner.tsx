@@ -348,36 +348,9 @@ export function EntryExamRunner({
           },
         });
       } catch (e) {
-        if (forceAutoSubmit) {
-          draftSync.clearDraft();
-          setResult({
-            examTitle: spec.title,
-            status: "completed",
-            gradingStatus: "COMPLETED",
-            passingScorePercent: spec.passingScorePercent || 70,
-            partAScore: 0,
-            partAMax: maxScores.partA,
-            partBScore: 0,
-            partBMax: maxScores.partB,
-            partCScore: 0,
-            partCMax: maxScores.partC,
-            partDScore: 0,
-            partDMax: maxScores.partD,
-            totalScore: 0,
-            maxScore: maxScores.total,
-            percent: 0,
-            passed: false,
-            violationsCount: violationsRef.current.length,
-            parts: {
-              partA: { score: 0, maxScore: maxScores.partA, items: [] },
-              partB: { score: 0, maxScore: maxScores.partB, items: [] },
-              partC: { score: 0, maxScore: maxScores.partC, items: [] },
-              partD: { score: 0, maxScore: maxScores.partD, items: [] },
-            },
-          });
-        } else {
-          toast.error(e instanceof ApiError ? e.message : t("examLoadFailed"));
-        }
+        // Never wipe the student's local draft or fabricate a fake 0/maxScore result on network failure.
+        // Keep the draft intact so the student can immediately retry submission once connectivity resumes.
+        toast.error(e instanceof ApiError ? e.message : t("examLoadFailed"));
       } finally {
         submittingRef.current = false;
         setSubmitting(false);

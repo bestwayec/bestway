@@ -52,6 +52,9 @@ CANONICAL_EVENT_MAP = {
     "exam_submitted": "EXAM_SUBMITTED",
     "devtools_open": "DEVTOOLS_OPENED",
     "devtools_attempt": "DEVTOOLS_OPENED",
+    "view_source_attempt": "DEVTOOLS_OPENED",
+    "print_blocked": "CLIPBOARD_ACTION_BLOCKED",
+    "print_attempt": "CLIPBOARD_ACTION_BLOCKED",
     "mouse_leave": "POINTER_LEFT_WINDOW",
 }
 
@@ -103,7 +106,7 @@ MAX_EVENTS_PER_MINUTE = 60
 
 
 def _active_teacher(teacher_id, group_id):
-    if not teacher_id or not User.objects.filter(pk=teacher_id, role="teacher", is_active=True).exists():
+    if not teacher_id or not User.objects.filter(pk=teacher_id, role__in=("teacher", "admin", "super_admin"), is_active=True).exists():
         return False
     return group_id is None or (
         Group.objects.filter(pk=group_id, teacher_id=teacher_id).exists()
@@ -248,7 +251,18 @@ def record_event(
     if offline_synced and observed_at is None:
         raise ContractAPIException("VALIDATION_ERROR", "Offline observations require observedAt", 400)
     current_skill = skill or attempt.current_skill or ""
-    if current_skill not in ("", "listening", "reading", "writing", "speaking") or len(question_ref) > 120:
+    allowed_skills = (
+        "",
+        "listening",
+        "reading",
+        "writing",
+        "speaking",
+        "rw_module_1",
+        "rw_module_2",
+        "math_module_1",
+        "math_module_2",
+    )
+    if current_skill not in allowed_skills or len(question_ref) > 120:
         raise ContractAPIException("VALIDATION_ERROR", "Invalid exam observation", 400)
     if question_ref and not MockQuestion.objects.filter(
         pk=question_ref, group__section__exam_id=attempt.exam_id,

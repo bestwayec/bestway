@@ -346,11 +346,30 @@ export function VocabularyQuizRunner({
     try {
       let completed: QuizResult | null = null;
       if (assignmentId) {
-        const res = await api.post<VocabularySession>(`/student/assignments/${encodeURIComponent(assignmentId)}/vocabulary`, { mode });
+        const res = await api.post<
+          VocabularySession & {
+            violations?: { event?: string; at?: string; questionIndex?: number }[];
+            violationCount?: number;
+          }
+        >(`/student/assignments/${encodeURIComponent(assignmentId)}/vocabulary`, { mode });
         if (seq !== loadSeq.current) return;
         setSessionId(res.sessionId);
         setQuestions(res.questions);
         setQuizTitle(tRef.current("defaultTitle"));
+        if (Array.isArray(res.violations) && res.violations.length > 0) {
+          const restored = res.violations
+            .filter(
+              (v): v is { event: string; at?: string; questionIndex?: number } =>
+                typeof v?.event === "string" && v.event.trim().length > 0,
+            )
+            .map((v) => ({
+              event: v.event,
+              at: typeof v.at === "string" ? v.at : new Date().toISOString(),
+              questionIndex: typeof v.questionIndex === "number" ? v.questionIndex : 0,
+            }));
+          hwViolationsRef.current = restored;
+          setHwViolations(restored);
+        }
         completed = res.result;
       } else if (isSrs) {
         const res = await api.get<VocabularyReview>("/v1/vocabulary/srs/quiz");

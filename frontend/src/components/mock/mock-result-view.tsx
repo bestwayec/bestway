@@ -534,8 +534,8 @@ export function MockResultView({ attempt }: { attempt: MockAttemptDetail }) {
       {!isStaff && attempt.status === "completed" && (
         <div className="mt-6 space-y-4">
           {isIelts && !partialPractice && <BandTrend currentId={attempt.id} />}
-          <NextSteps program={isIelts ? "IELTS" : "MULTILEVEL"} />
-          <TypeAccuracyCard program={isIelts ? "IELTS" : "MULTILEVEL"} />
+          <NextSteps program={isSat ? "SAT" : isIelts ? "IELTS" : "MULTILEVEL"} />
+          <TypeAccuracyCard program={isSat ? "SAT" : isIelts ? "IELTS" : "MULTILEVEL"} />
         </div>
       )}
 

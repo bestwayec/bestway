@@ -22,10 +22,21 @@ def parent_invite_code_view(request):
 @permission_classes([AllowAny])
 def send_parent_weekly_digest_view(request):
     """Trigger dispatch of weekly performance digests to parents (Teacher/Admin)."""
-    require_authenticated(request)
+    from apps.legacy_schema.models import Group
+    from common.api.exceptions import ContractAPIException
+    from .classroom_roster import student_group_ids
+
+    user = require_authenticated(request)
     require_role(request, "teacher", "admin", "super_admin")
 
     student_id = request.data.get("studentId") if isinstance(request.data, dict) else None
+    if user.role == "teacher":
+        if not student_id:
+            raise ContractAPIException("FORBIDDEN", "O'qituvchi faqat o'z guruhidagi o'quvchi uchun hisobot yubora oladi.", 403)
+        owned_group_ids = set(Group.objects.filter(teacher_id=user.id).values_list("id", flat=True))
+        if not (owned_group_ids & set(student_group_ids(str(student_id)))):
+            raise ContractAPIException("FORBIDDEN", "Bu o'quvchi sizning guruhingizda emas.", 403)
+
     result = send_weekly_parent_digest(student_id=student_id)
     return success({
         "message": f"Haftalik hisobot {result['sentCount']} ta ota-onaga muvaffaqiyatli jo'natildi.",

@@ -133,7 +133,12 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
   async function handleSaveOverride(part: "partA" | "partB", item: EntryExamTranslationResultItem) {
     if (!selectedAttemptId) return;
     const draft = overrideEdits[item.id];
-    const parsedScore = draft?.score !== undefined ? Number(draft.score) : item.score;
+    const hasDraftScore = draft?.score !== undefined;
+    if (hasDraftScore && draft.score.trim() === "") {
+      toast.error(t("invalidScore"));
+      return;
+    }
+    const parsedScore = hasDraftScore ? Number(draft.score) : item.score;
     const feedback = draft?.feedback !== undefined ? draft.feedback : item.feedback;
     if (!Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > item.maxScore) {
       toast.error(t("invalidScore"));
@@ -270,7 +275,7 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
           {data.rows.length === 0 ? (
             <p className="py-6 text-center text-sm text-fg-muted">{t("empty")}</p>
           ) : (
-            <Table wrapperClassName="max-h-[70vh] overflow-auto rounded-field border border-border" className="text-sm">
+            <Table wrapperClassName="overflow-x-auto rounded-field border border-border" className="text-sm">
               <TableHeader className="sticky top-0 z-10 bg-surface shadow-[0_1px_0_var(--border)]">
                 <TableRow>
                   <TableHead className="w-10">#</TableHead>

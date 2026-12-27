@@ -55,10 +55,16 @@ def generate(data):
     center(os.environ.get('CENTER_NAME', "BESTWAY EDUCATION"), 95, 26, True, dark_accent)
     center('EXAM PREPARATION & ASSESSMENT CENTER', 120, 9, False, '#64748b')
     internal = data.get('certificateType') == 'BESTWAY_INTERNAL_MOCK'
+    is_sat = bool(data.get('isSat') or data.get('examType') == 'sat')
     if internal:
         cert_heading = 'BESTWAY INTERNAL MOCK RESULT'
     elif data.get('isPartial'):
-        cert_heading = 'IELTS SKILL PRACTICE REPORT' if data.get('isIelts') else 'MULTILEVEL SKILL PRACTICE REPORT'
+        if is_sat:
+            cert_heading = 'DIGITAL SAT SKILL PRACTICE REPORT'
+        else:
+            cert_heading = 'IELTS SKILL PRACTICE REPORT' if data.get('isIelts') else 'MULTILEVEL SKILL PRACTICE REPORT'
+    elif is_sat:
+        cert_heading = 'DIGITAL SAT PRACTICE RESULT'
     elif not data.get('specificationVersion'):
         cert_heading = 'MOCK TEST REPORT'
     else:
@@ -73,7 +79,9 @@ def generate(data):
     y = 282 + extra
     for value, x in [('Section / Skill', 130), ('Raw Score', 310)]:
         text(value, x, y, 11, 'Helvetica-Bold', '#0f172a')
-    if data['isIelts']:
+    if is_sat:
+        text('Scaled', 420, y, 11, 'Helvetica-Bold', '#0f172a')
+    elif data['isIelts']:
         text('Band Score', 420, y, 11, 'Helvetica-Bold', '#0f172a')
     elif data.get('specificationVersion') or data.get('isPartial'):
         text('Estimate /75', 420, y, 11, 'Helvetica-Bold', '#0f172a')
@@ -86,10 +94,20 @@ def generate(data):
     line(y + 10)
     y += 24
 
+    sat_skill_labels = {
+        'rw_module_1': 'R&W Module 1',
+        'rw_module_2': 'R&W Module 2',
+        'math_module_1': 'Math Module 1',
+        'math_module_2': 'Math Module 2',
+    }
     for row in data['sections']:
-        text(row['skill'].capitalize(), 130, y, 11, 'Helvetica', '#334155')
+        label = sat_skill_labels.get(row['skill'], row['skill'].capitalize())
+        text(label, 130, y, 11, 'Helvetica', '#334155')
         text(js_string(row['score']) + ' / ' + js_string(row['max']), 310, y, 11, 'Helvetica', '#334155')
-        if data['isIelts']:
+        if is_sat:
+            val_to_show = row.get('standardScore') if row.get('standardScore') is not None else row.get('score')
+            text(js_string(val_to_show) if val_to_show is not None else '—', 420, y, 11, 'Helvetica-Bold', '#0f172a')
+        elif data['isIelts']:
             text('below 4.0' if row.get('bandBelowRange') else fixed(row['band']) if row.get('band') is not None else '—', 420, y, 11, 'Helvetica-Bold', '#0f172a')
         elif data.get('specificationVersion') or data.get('isPartial'):
             val_to_show = row.get('standardScore') if row.get('standardScore') is not None else row.get('score')
@@ -102,6 +120,11 @@ def generate(data):
     if data.get('isPartial'):
         # Section practice: no overall score and no CEFR level exist.
         center('Section practice only — no overall score or CEFR level is issued.', y, 10, True, '#64748b')
+    elif is_sat:
+        sc_val = data.get('overallScore')
+        if sc_val is not None:
+            center('TOTAL DIGITAL SAT SCORE', y, 11, True, '#64748b')
+            center(js_string(sc_val) + ' / 1600', y + 44, 38, True, accent)
     elif data['isIelts']:
         band_val = data.get('overallBand')
         if band_val is not None:
@@ -122,7 +145,7 @@ def generate(data):
 
     # Footer verification metadata
     base_url = (os.environ.get('FRONTEND_URL') or 'https://bestwayec.uz').rstrip('/')
-    verify_url = f"{base_url}/tests/attempt/{data['attemptId']}"
+    verify_url = f"{base_url}/mock/attempt/{data['attemptId']}"
     if internal and data.get('verificationCode'):
         api_url = (os.environ.get('PUBLIC_URL') or 'https://api.bestwayec.uz').rstrip('/')
         verify_url = f"{api_url}/v1/certificates/{data['attemptId']}/verify?code={data['verificationCode']}"
