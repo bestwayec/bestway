@@ -8,10 +8,25 @@ import en from "../../../messages/en.json";
 import { DEFAULT_GENERAL_ENGLISH_EXAM, type GeStoredExam } from "@/lib/general-english-checker";
 import { DEFAULT_ENTRY_EXAM_TEMPLATE } from "@/lib/entry-exam";
 
-const apiMocks = vi.hoisted(() => ({
-  get: vi.fn(),
-  post: vi.fn(),
-}));
+const { apiMocks, MockApiError } = vi.hoisted(() => {
+  class HoistedApiError extends Error {
+    constructor(
+      public readonly code: string,
+      message: string,
+      public readonly status: number,
+    ) {
+      super(message);
+      this.name = "ApiError";
+    }
+  }
+  return {
+    apiMocks: {
+      get: vi.fn(),
+      post: vi.fn(),
+    },
+    MockApiError: HoistedApiError,
+  };
+});
 
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children, ...rest }: React.ComponentProps<"a"> & { href: string }) =>
@@ -36,7 +51,7 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/api-client", () => ({
   api: apiMocks,
-  ApiError: class ApiError extends Error {},
+  ApiError: MockApiError,
   getAttemptSignature: () => "sig",
   PROCTOR_LOCKED_EVENT: "bw-proctor-locked",
 }));
@@ -87,6 +102,13 @@ const STORED_ENTRY_EXAM: GeStoredExam = {
   },
 };
 
+const DRAFT_ENTRY_EXAM: GeStoredExam = {
+  ...STORED_ENTRY_EXAM,
+  id: "draft-entry-uuid-3",
+  title: "Closed In-Class Draft Entry Exam",
+  isPublished: false,
+};
+
 describe("GeneralEnglishExamPageView — Direct Launch for General English & IELTS Entry Exams", () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -97,8 +119,17 @@ describe("GeneralEnglishExamPageView — Direct Launch for General English & IEL
     apiMocks.get.mockReset();
     apiMocks.post.mockReset();
     apiMocks.get.mockImplementation(async (url: string) => {
-      if (url === "/general-english/exams") {
-        return { exams: [STORED_GE_EXAM, STORED_ENTRY_EXAM] };
+      if (url === `/general-english/exams/${STORED_GE_EXAM.id}`) {
+        return { exam: STORED_GE_EXAM };
+      }
+      if (url === `/general-english/exams/${STORED_ENTRY_EXAM.id}`) {
+        return { exam: STORED_ENTRY_EXAM };
+      }
+      if (url.startsWith(`/general-english/exams/${DRAFT_ENTRY_EXAM.id}?room=`)) {
+        return { exam: DRAFT_ENTRY_EXAM };
+      }
+      if (url.startsWith("/general-english/exams/")) {
+        throw new MockApiError("TEST_NOT_FOUND", "General English exam not found.", 404);
       }
       return {};
     });
@@ -114,7 +145,10 @@ describe("GeneralEnglishExamPageView — Direct Launch for General English & IEL
     host.remove();
   });
 
-  async function renderPage(examId: string) {
+  async function renderPage(
+    examId: string,
+    extraProps?: { liveRoomId?: string | null; liveRoomPin?: string | null },
+  ) {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     await act(async () => {
       root.render(
@@ -124,6 +158,7 @@ describe("GeneralEnglishExamPageView — Direct Launch for General English & IEL
           React.createElement(GeneralEnglishExamPageView, {
             examId,
             autoStart: true,
+            ...extraProps,
           }),
         ),
       );
@@ -252,5 +287,75 @@ describe("GeneralEnglishExamPageView — Direct Launch for General English & IEL
     expect(host.textContent).toContain("Exam not found or no longer published.");
     const back = host.querySelector<HTMLAnchorElement>('[data-testid="ge-back-to-exams"]');
     expect(back?.getAttribute("href")).toBe("/mock?track=general_english");
+  });
+
+  it("forwards room query param when loading a Draft exam from a Live Exam Room and forwards roomId on submit", async () => {
+    const roomId = "77c80eea-1807-4167-b813-a0d7fa268ad";
+    const pin = "624963";
+    window.history.replaceState(
+      null,
+      "",
+      `/en/mock/general-english/${DRAFT_ENTRY_EXAM.id}?room=${roomId}&pin=${pin}`,
+    );
+    apiMocks.post.mockResolvedValueOnce({
+      attemptId: "entry-live-att-1",
+      examId: DRAFT_ENTRY_EXAM.id,
+      examTitle: DRAFT_ENTRY_EXAM.title,
+      status: "completed",
+      gradingStatus: "COMPLETED",
+      passingScorePercent: 70,
+      partAScore: 24,
+      partAMax: 30,
+      partBScore: 24,
+      partBMax: 30,
+      partCScore: 34,
+      partCMax: 40,
+      partDScore: 4,
+      partDMax: 5,
+      totalScore: 86,
+      maxScore: 105,
+      percent: 82,
+      passed: true,
+      violationsCount: 0,
+      parts: {
+        partA: { score: 24, maxScore: 30, items: [] },
+        partB: { score: 24, maxScore: 30, items: [] },
+        partC: { score: 34, maxScore: 40, items: [] },
+        partD: { score: 4, maxScore: 5, items: [] },
+      },
+    });
+
+    await renderPage(DRAFT_ENTRY_EXAM.id, { liveRoomId: roomId, liveRoomPin: pin });
+
+    expect(apiMocks.get).toHaveBeenCalledWith(
+      `/general-english/exams/${DRAFT_ENTRY_EXAM.id}?room=${encodeURIComponent(roomId)}`,
+    );
+    expect(host.querySelector('[data-testid="entry-proctored-exam"]')).not.toBeNull();
+
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-testid="entry-submit-exam-btn"]')!.click(),
+    );
+    expect(apiMocks.post).toHaveBeenCalledWith(
+      `/exams/${DRAFT_ENTRY_EXAM.id}/entry-submit`,
+      expect.objectContaining({ roomId, roomPin: pin }),
+    );
+  });
+
+  it("shows a specific closed-room message when the Live Exam Room was closed", async () => {
+    const roomId = "closed-room-99";
+    apiMocks.get.mockRejectedValueOnce(
+      new MockApiError("LIVE_ROOM_CLOSED", "This live exam room has been closed.", 404),
+    );
+    window.history.replaceState(
+      null,
+      "",
+      `/en/mock/general-english/${DRAFT_ENTRY_EXAM.id}?room=${roomId}&pin=112233`,
+    );
+
+    await renderPage(DRAFT_ENTRY_EXAM.id, { liveRoomId: roomId, liveRoomPin: "112233" });
+
+    expect(host.querySelector('[data-testid="entry-proctored-exam"]')).toBeNull();
+    expect(host.textContent).toContain("This live exam room has been closed by the teacher.");
+    expect(host.textContent).not.toContain("Exam not found or no longer published.");
   });
 });

@@ -3513,7 +3513,9 @@
     "entryResultsBtn": "Natijalar",
     "liveRoomPin": "Jonli xona (PIN)",
     "downloadJson": "JSON yuklab olish",
-    "entryPassingScoreSaved": "O'tish bali yangilandi."
+    "entryPassingScoreSaved": "O'tish bali yangilandi.",
+    "pinOnlyDraftBadge": "Faqat PIN (Qoralama)",
+    "pinOnlyDraftHint": "/mock ro‘yxatida yashirin — o‘quvchilar faqat Jonli xona PIN kodi orqali kira oladi."
   },
   "teacherAiRanking": {
     "title": "Writing va Speaking AI reytingi",
@@ -4232,7 +4234,9 @@
     "antiCheatAlerts": "Ogohlantirishlar:",
     "statusWarning": "Ogohlantirish",
     "statusDisqualified": "Chetlatilgan",
-    "statusNotJoined": "Kirmagan"
+    "statusNotJoined": "Kirmagan",
+    "pinOnlyDraftBadge": "Faqat PIN (Qoralama)",
+    "pinOnlyDraftHint": "Bu qoralama imtihon /mock ro‘yxatida ko‘rinmaydi — o‘quvchilar unga faqat shu xona PIN kodi orqali kira oladi."
   },
   "uiText": {
     "cd": {
@@ -5812,6 +5816,8 @@
     "backToExams": "Imtihonlarga qaytish",
     "examNotFound": "Imtihon topilmadi yoki hali nashr qilinmagan.",
     "examLoadFailed": "Imtihonni yuklab bo‘lmadi.",
+    "liveRoomClosedOrUnavailable": "Bu jonli imtihon xonasi o‘qituvchi tomonidan yopilgan.",
+    "liveRoomExamUnavailable": "Bu jonli imtihon xonasi endi mavjud emas yoki uning imtihoni o‘chirilgan.",
     "violationsFraction": "Qoidabuzarlik: {count}/{max}",
     "violationToast": "Qoidabuzarlik {count}/{max} qayd etildi — ustoz xabardor qilindi.",
     "autoSubmittedByViolations": "Avtomatik topshirildi: qoidabuzarlik limiti ({count}/{max}) oshib ketdi. Ustozingizga xabar yuborildi.",

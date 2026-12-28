@@ -398,3 +398,185 @@ def test_students_cannot_view_or_start_draft_general_english_or_entry_exams(lega
 
     # Ensure live_exam_service helper cleanly reports False without active room
     assert live_exam_service.has_active_live_room_access(student.id, ge_draft_id) is False
+
+
+def test_live_room_verified_participant_access_for_draft_ge_and_entry_exams(legacy_tables):
+    teacher = _make_user("teacher", "Teacher Dilnoza")
+    student_joined = _make_user("student", "Student Sardor")
+    student_other = _make_user("student", "Student Laylo")
+
+    t_client = _auth(teacher)
+    s1_client = _auth(student_joined)
+    s2_client = _auth(student_other)
+
+    # Import Draft General English exam
+    ge_tpl = t_client.get("/v1/general-english/template").json()["data"]
+    ge_tpl["title"] = "Closed PIN-Only Draft GE Exam"
+    ge_tpl["publish"] = False
+    ge_imp = t_client.post("/v1/general-english/import", ge_tpl, format="json")
+    assert ge_imp.status_code == 201
+    ge_draft_id = ge_imp.json()["data"]["id"]
+
+    # Import Draft IELTS Entry Exam
+    entry_tpl = t_client.get("/v1/general-english/entry-template").json()["data"]
+    entry_tpl["title"] = "Closed PIN-Only Draft Entry Exam"
+    entry_tpl["publish"] = False
+    entry_imp = t_client.post("/v1/general-english/import", entry_tpl, format="json")
+    assert entry_imp.status_code == 201
+    entry_draft_id = entry_imp.json()["data"]["id"]
+
+    # Import a separate Published GE exam to host a different room
+    other_tpl = t_client.get("/v1/general-english/template").json()["data"]
+    other_tpl["title"] = "Other Active Room Exam"
+    other_tpl["publish"] = True
+    other_imp = t_client.post("/v1/general-english/import", other_tpl, format="json")
+    assert other_imp.status_code == 201
+    other_exam_id = other_imp.json()["data"]["id"]
+
+    # Teacher creates active Live Exam Rooms for Draft GE, Draft Entry, and Other exam
+    ge_room = t_client.post(
+        "/v1/mock/live-rooms",
+        {"examId": ge_draft_id, "simulatorMode": "proctored", "durationMinutes": 45},
+        format="json",
+    ).json()["data"]
+    entry_room = t_client.post(
+        "/v1/mock/live-rooms",
+        {"examId": entry_draft_id, "simulatorMode": "proctored", "durationMinutes": 60},
+        format="json",
+    ).json()["data"]
+    other_room = t_client.post(
+        "/v1/mock/live-rooms",
+        {"examId": other_exam_id, "simulatorMode": "proctored", "durationMinutes": 45},
+        format="json",
+    ).json()["data"]
+
+    ge_room_id, ge_pin = ge_room["id"], ge_room["pin"]
+    entry_room_id, entry_pin = entry_room["id"], entry_room["pin"]
+    other_room_id, other_pin = other_room["id"], other_room["pin"]
+
+    # (a) Student without room membership gets 404 on Draft detail & submit (and 403 on PATCH/DELETE)
+    assert s1_client.get(f"/v1/general-english/exams/{ge_draft_id}").status_code == 404
+    assert s1_client.get(f"/v1/general-english/exams/{entry_draft_id}").status_code == 404
+    # Passing PIN alone (or unjoined roomId) MUST NOT grant access
+    assert s1_client.get(f"/v1/general-english/exams/{ge_draft_id}?pin={ge_pin}").status_code == 404
+    assert s1_client.get(f"/v1/general-english/exams/{ge_draft_id}?room={ge_room_id}").status_code == 404
+    assert s1_client.patch(f"/v1/general-english/exams/{ge_draft_id}", {"isPublished": True}, format="json").status_code == 403
+    assert s1_client.delete(f"/v1/general-english/exams/{ge_draft_id}").status_code == 403
+
+    # (b) Student 1 joins both Draft rooms by PIN -> 200 on detail (no answer leaks) and can submit
+    join_ge = s1_client.post("/v1/mock/live-rooms/join", {"pin": ge_pin}, format="json")
+    assert join_ge.status_code in (200, 201)
+    assert join_ge.json()["data"]["redirectUrl"] == f"/mock/general-english/{ge_draft_id}?room={ge_room_id}&pin={ge_pin}"
+
+    join_entry = s1_client.post("/v1/mock/live-rooms/join", {"pin": entry_pin}, format="json")
+    assert join_entry.status_code in (200, 201)
+    assert join_entry.json()["data"]["redirectUrl"] == f"/mock/general-english/{entry_draft_id}?room={entry_room_id}&pin={entry_pin}"
+
+    # Draft exams remain hidden from student /general-english/exams list even after joining
+    list_ids = {e["id"] for e in s1_client.get("/v1/general-english/exams").json()["data"]["exams"]}
+    assert ge_draft_id not in list_ids
+    assert entry_draft_id not in list_ids
+
+    # Joined student fetches Draft GE exam with ?room=<ge_room_id> -> 200 & stripped answers
+    ge_detail = s1_client.get(f"/v1/general-english/exams/{ge_draft_id}?room={ge_room_id}")
+    assert ge_detail.status_code == 200
+    ge_exam = ge_detail.json()["data"]["exam"]
+    assert ge_exam["id"] == ge_draft_id
+    assert ge_exam["isPublished"] is False
+    for g in ge_exam["examSpec"]["parts"]["grammar"]:
+        assert "correctAnswers" not in g
+    for w in ge_exam["examSpec"]["parts"]["writing"]:
+        assert "referenceAnswers" not in w
+
+    # Joined student still gets 404 if omitting room param on detail or submit
+    assert s1_client.get(f"/v1/general-english/exams/{ge_draft_id}").status_code == 404
+    assert (
+        s1_client.post(
+            "/v1/general-english/evaluate-exam",
+            {"examId": ge_draft_id, "answers": {}, "useAiFallback": False},
+            format="json",
+        ).status_code
+        == 404
+    )
+
+    # Joined student submits Draft GE exam with roomId -> 200
+    ge_eval = s1_client.post(
+        "/v1/general-english/evaluate-exam",
+        {"examId": ge_draft_id, "roomId": ge_room_id, "answers": {}, "useAiFallback": False},
+        format="json",
+    )
+    assert ge_eval.status_code == 200
+    assert ge_eval.json()["data"]["examTitle"] == "Closed PIN-Only Draft GE Exam"
+
+    # Joined student fetches Draft IELTS Entry Exam with ?room=<entry_room_id> -> 200 & stripped answers
+    entry_detail = s1_client.get(f"/v1/general-english/exams/{entry_draft_id}?room={entry_room_id}")
+    assert entry_detail.status_code == 200
+    entry_exam_data = entry_detail.json()["data"]["exam"]
+    assert entry_exam_data["id"] == entry_draft_id
+    assert entry_exam_data["examSubtype"] == "ielts_entry_exam"
+    for item in entry_exam_data["examSpec"]["parts"]["partA"]:
+        assert "referenceAnswers" not in item
+    for item in entry_exam_data["examSpec"]["parts"]["partC"]:
+        assert "correctAnswers" not in item
+
+    # Joined student submits Draft IELTS Entry Exam with roomId -> 201
+    with patch.dict("os.environ", {"OPENROUTER_API_KEY": ""}, clear=False):
+        entry_submit = s1_client.post(
+            f"/v1/exams/{entry_draft_id}/entry-submit",
+            {"answers": {}, "violations": [], "roomId": entry_room_id},
+            format="json",
+        )
+    assert entry_submit.status_code == 201
+    assert entry_submit.json()["data"]["examId"] == entry_draft_id
+
+    # (c) Student in a DIFFERENT active room gets 404 on detail & submit
+    assert s2_client.post("/v1/mock/live-rooms/join", {"pin": other_pin}, format="json").status_code in (200, 201)
+    assert s2_client.get(f"/v1/general-english/exams/{ge_draft_id}?room={other_room_id}").status_code == 404
+    assert s2_client.get(f"/v1/general-english/exams/{ge_draft_id}?room={ge_room_id}").status_code == 404
+    assert (
+        s2_client.post(
+            "/v1/general-english/evaluate-exam",
+            {"examId": ge_draft_id, "roomId": other_room_id, "answers": {}, "useAiFallback": False},
+            format="json",
+        ).status_code
+        == 404
+    )
+    # Cross-room misuse by Student 1 (supplying GE room for Entry exam) -> 404
+    assert s1_client.get(f"/v1/general-english/exams/{entry_draft_id}?room={ge_room_id}").status_code == 404
+    assert (
+        s1_client.post(
+            f"/v1/exams/{entry_draft_id}/entry-submit",
+            {"answers": {}, "violations": [], "roomId": ge_room_id},
+            format="json",
+        ).status_code
+        == 404
+    )
+
+    # (d) Once teacher closes the rooms, previously joined Student 1 gets 404 LIVE_ROOM_CLOSED
+    assert t_client.post(f"/v1/mock/live-rooms/{ge_room_id}/close", {}, format="json").status_code == 200
+    assert t_client.post(f"/v1/mock/live-rooms/{entry_room_id}/close", {}, format="json").status_code == 200
+
+    closed_ge_detail = s1_client.get(f"/v1/general-english/exams/{ge_draft_id}?room={ge_room_id}")
+    assert closed_ge_detail.status_code == 404
+    assert closed_ge_detail.json()["error"]["code"] == "LIVE_ROOM_CLOSED"
+
+    closed_ge_eval = s1_client.post(
+        "/v1/general-english/evaluate-exam",
+        {"examId": ge_draft_id, "roomId": ge_room_id, "answers": {}, "useAiFallback": False},
+        format="json",
+    )
+    assert closed_ge_eval.status_code == 404
+    assert closed_ge_eval.json()["error"]["code"] == "LIVE_ROOM_CLOSED"
+
+    closed_entry_detail = s1_client.get(f"/v1/general-english/exams/{entry_draft_id}?room={entry_room_id}")
+    assert closed_entry_detail.status_code == 404
+    assert closed_entry_detail.json()["error"]["code"] == "LIVE_ROOM_CLOSED"
+
+    closed_entry_submit = s1_client.post(
+        f"/v1/exams/{entry_draft_id}/entry-submit",
+        {"answers": {}, "violations": [], "roomId": entry_room_id},
+        format="json",
+    )
+    assert closed_entry_submit.status_code == 404
+    assert closed_entry_submit.json()["error"]["code"] == "LIVE_ROOM_CLOSED"
+

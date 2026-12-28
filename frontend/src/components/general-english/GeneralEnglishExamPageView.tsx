@@ -8,7 +8,7 @@ import { Link } from "@/i18n/navigation";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, Skeleton } from "@/components/ui/feedback";
 import { GeneralEnglishExamRunner } from "@/components/general-english/GeneralEnglishExamRunner";
-import { api } from "@/lib/api-client";
+import { api, ApiError } from "@/lib/api-client";
 import type { GeStoredExam } from "@/lib/general-english-checker";
 
 export interface GeneralEnglishExamPageViewProps {
@@ -64,18 +64,41 @@ export function GeneralEnglishExamPageView({
   const isStaff = role === "teacher" || role === "admin" || role === "super_admin";
   const previewMode = urlParams.preview && isStaff;
 
-  const examsQ = useQuery({
-    queryKey: ["general-english", "exams"],
+  const examQ = useQuery({
+    queryKey: ["general-english", "exam", examId, urlParams.room ?? ""],
     queryFn: async () => {
-      const res = await api.get<{ exams: GeStoredExam[] }>("/general-english/exams");
-      return Array.isArray(res?.exams) ? res.exams : [];
+      const base = `/general-english/exams/${encodeURIComponent(examId)}`;
+      const url = urlParams.room
+        ? `${base}?room=${encodeURIComponent(urlParams.room)}`
+        : base;
+      const res = await api.get<{ exam?: GeStoredExam | null }>(url);
+      return res?.exam ?? null;
     },
     staleTime: 30_000,
+    retry: (failureCount, error) => {
+      if (
+        error instanceof ApiError &&
+        (error.status === 404 || error.status === 403 || error.status === 401)
+      ) {
+        return false;
+      }
+      return failureCount < 2;
+    },
   });
 
-  const exam = React.useMemo(
-    () => (examsQ.data ?? []).find((item) => item.id === examId) ?? null,
-    [examsQ.data, examId],
+  const exam = examQ.data ?? null;
+  const apiError = examQ.error instanceof ApiError ? examQ.error : null;
+  const notFoundTitle = React.useMemo(() => {
+    if (apiError?.code === "LIVE_ROOM_CLOSED") {
+      return tGe("liveRoomClosedOrUnavailable");
+    }
+    if (urlParams.room) {
+      return tGe("liveRoomExamUnavailable");
+    }
+    return tGe("examNotFound");
+  }, [apiError, urlParams.room, tGe]);
+  const isNotFoundError = Boolean(
+    apiError && (apiError.status === 404 || apiError.code === "LIVE_ROOM_CLOSED"),
   );
 
   const [isExamActive, setIsExamActive] = React.useState(autoStart);
@@ -108,17 +131,17 @@ export function GeneralEnglishExamPageView({
         </div>
       )}
 
-      {examsQ.isPending || (urlParams.preview && meQ.isPending) ? (
+      {examQ.isPending || (urlParams.preview && meQ.isPending) ? (
         <div className="space-y-3" data-testid="ge-exam-loading">
           <Skeleton className="h-14 w-full rounded-card" />
           <Skeleton className="h-96 w-full rounded-card" />
         </div>
-      ) : examsQ.isError ? (
+      ) : examQ.isError && !isNotFoundError ? (
         <ErrorState
           title={tGe("examLoadFailed")}
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => void examsQ.refetch()}>
+              <Button variant="outline" size="sm" onClick={() => void examQ.refetch()}>
                 {tc("retry")}
               </Button>
               <Link href={backHref}>
@@ -130,7 +153,7 @@ export function GeneralEnglishExamPageView({
       ) : !exam ? (
         <EmptyState
           icon={FileText}
-          title={tGe("examNotFound")}
+          title={notFoundTitle}
           action={
             <Link href={backHref}>
               <Button size="sm">{tGe("backToExams")}</Button>

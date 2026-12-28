@@ -1409,10 +1409,57 @@ def _strip_exam_answers(spec: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_general_english_exams(actor: Any = None) -> list[dict[str, Any]]:
-    """Return all General English and Entry Exams stored via the importer (student-sanitized)."""
-    from apps.legacy_schema.models import Test
+def _serialize_stored_ge_exam(test: Any, *, is_staff: bool) -> dict[str, Any] | None:
+    """Serialize a stored General English or IELTS Entry Exam (student-sanitized for non-staff)."""
     from . import entry_exam
+
+    meta = test.section_question_counts
+    if not isinstance(meta, dict) or meta.get("format") != GE_EXAM_FORMAT_TAG:
+        return None
+    spec = meta.get("examSpec")
+    if not isinstance(spec, dict):
+        return None
+    is_entry = entry_exam.is_entry_exam_payload(spec) or meta.get("subtype") == entry_exam.ENTRY_EXAM_SUBTYPE
+    counts: dict[str, Any] = {
+        "grammar": meta.get("grammar", 0),
+        "reading": meta.get("reading", 0),
+        "writing": meta.get("writing", 0),
+        "total": meta.get("grammar", 0) + meta.get("reading", 0) + meta.get("writing", 0),
+    }
+    if is_entry:
+        max_scores = meta.get("maxScores") or entry_exam.compute_entry_exam_max_scores(spec)
+        counts.update(
+            {
+                "partA": meta.get("partA", len((spec.get("parts") or {}).get("partA") or [])),
+                "partB": meta.get("partB", len((spec.get("parts") or {}).get("partB") or [])),
+                "partC": meta.get("partC", len((spec.get("parts") or {}).get("partC") or [])),
+                "partD": meta.get("partD", len(((spec.get("parts") or {}).get("partD") or {}).get("questions") or [])),
+                "maxScore": max_scores.get("total", 105),
+            }
+        )
+        sanitized_spec = spec if is_staff else entry_exam.strip_entry_exam_answers(spec)
+    else:
+        max_scores = None
+        sanitized_spec = spec if is_staff else _strip_exam_answers(spec)
+    return {
+        "id": test.id,
+        "title": test.title,
+        "description": spec.get("description", ""),
+        "targetLevel": test.level or spec.get("targetLevel", "A1-C1"),
+        "durationMinutes": test.duration_minutes or spec.get("durationMinutes", 45),
+        "isPublished": test.is_active,
+        "examSubtype": entry_exam.ENTRY_EXAM_SUBTYPE if is_entry else "general_english",
+        "passingScorePercent": spec.get("passingScorePercent", meta.get("passingScorePercent", 70)) if is_entry else None,
+        "strictProctoring": bool(spec.get("strictProctoring", meta.get("strictProctoring", True))) if is_entry else False,
+        "maxScores": max_scores,
+        "counts": counts,
+        "examSpec": sanitized_spec,
+    }
+
+
+def list_general_english_exams(actor: Any = None) -> list[dict[str, Any]]:
+    """Return General English and Entry Exams (Drafts hidden from non-staff)."""
+    from apps.legacy_schema.models import Test
 
     is_staff = getattr(actor, "role", None) in ("teacher", "admin", "super_admin")
     qs = Test.objects.all().order_by("-created_at")
@@ -1421,51 +1468,51 @@ def list_general_english_exams(actor: Any = None) -> list[dict[str, Any]]:
 
     exams: list[dict[str, Any]] = []
     for test in qs:
-        meta = test.section_question_counts
-        if not isinstance(meta, dict) or meta.get("format") != GE_EXAM_FORMAT_TAG:
-            continue
-        spec = meta.get("examSpec")
-        if not isinstance(spec, dict):
-            continue
-        is_entry = entry_exam.is_entry_exam_payload(spec) or meta.get("subtype") == entry_exam.ENTRY_EXAM_SUBTYPE
-        counts: dict[str, Any] = {
-            "grammar": meta.get("grammar", 0),
-            "reading": meta.get("reading", 0),
-            "writing": meta.get("writing", 0),
-            "total": meta.get("grammar", 0) + meta.get("reading", 0) + meta.get("writing", 0),
-        }
-        if is_entry:
-            max_scores = meta.get("maxScores") or entry_exam.compute_entry_exam_max_scores(spec)
-            counts.update(
-                {
-                    "partA": meta.get("partA", len((spec.get("parts") or {}).get("partA") or [])),
-                    "partB": meta.get("partB", len((spec.get("parts") or {}).get("partB") or [])),
-                    "partC": meta.get("partC", len((spec.get("parts") or {}).get("partC") or [])),
-                    "partD": meta.get("partD", len(((spec.get("parts") or {}).get("partD") or {}).get("questions") or [])),
-                    "maxScore": max_scores.get("total", 105),
-                }
-            )
-            sanitized_spec = spec if is_staff else entry_exam.strip_entry_exam_answers(spec)
-        else:
-            max_scores = None
-            sanitized_spec = spec if is_staff else _strip_exam_answers(spec)
-        exams.append(
-            {
-                "id": test.id,
-                "title": test.title,
-                "description": spec.get("description", ""),
-                "targetLevel": test.level or spec.get("targetLevel", "A1-C1"),
-                "durationMinutes": test.duration_minutes or spec.get("durationMinutes", 45),
-                "isPublished": test.is_active,
-                "examSubtype": entry_exam.ENTRY_EXAM_SUBTYPE if is_entry else "general_english",
-                "passingScorePercent": spec.get("passingScorePercent", meta.get("passingScorePercent", 70)) if is_entry else None,
-                "strictProctoring": bool(spec.get("strictProctoring", meta.get("strictProctoring", True))) if is_entry else False,
-                "maxScores": max_scores,
-                "counts": counts,
-                "examSpec": sanitized_spec,
-            }
-        )
+        serialized = _serialize_stored_ge_exam(test, is_staff=is_staff)
+        if serialized is not None:
+            exams.append(serialized)
     return exams
+
+
+def get_general_english_exam_for_actor(
+    exam_id: str,
+    actor: Any = None,
+    *,
+    room_id: str | None = None,
+) -> dict[str, Any]:
+    """Fetch a single General English or Entry Exam for an authenticated actor.
+
+    - Staff (`teacher`/`admin`/`super_admin`) may fetch both Published and Draft exams.
+    - Students may fetch Published exams, or a Draft exam ONLY when they supply a valid
+      `room_id` where they are an active joined participant in a non-closed Live Exam Room
+      for that exact exam. Always returns student-sanitized specs (zero answer/hint leaks).
+    """
+    from apps.legacy_schema.models import Test
+    from common.api.exceptions import ContractAPIException
+    from . import live_exam_service
+
+    test = Test.objects.filter(id=exam_id).first()
+    if test is None:
+        raise ContractAPIException("TEST_NOT_FOUND", "General English exam not found.", 404)
+
+    is_staff = getattr(actor, "role", None) in ("teacher", "admin", "super_admin")
+    serialized = _serialize_stored_ge_exam(test, is_staff=is_staff)
+    if serialized is None:
+        raise ContractAPIException("TEST_NOT_FOUND", "General English exam not found.", 404)
+
+    if not test.is_active and not is_staff:
+        clean_room = (room_id or "").strip()
+        actor_id = getattr(actor, "id", None)
+        if not clean_room or not live_exam_service.has_active_live_room_access(
+            actor_id,
+            test.id,
+            room_id=clean_room,
+        ):
+            if clean_room and live_exam_service.is_participant_in_closed_room(actor_id, test.id, clean_room):
+                raise ContractAPIException("LIVE_ROOM_CLOSED", "This live exam room has been closed.", 404)
+            raise ContractAPIException("TEST_NOT_FOUND", "General English exam not found.", 404)
+
+    return serialized
 
 
 def get_general_english_exam_spec(exam_id: str) -> dict[str, Any] | None:
