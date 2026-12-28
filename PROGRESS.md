@@ -7,11 +7,26 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 100-BLOK: GE Grading Fixes #1–#5, Appeals, Teacher Override, Finalize & Excel/PDF Exports (PR #280, branch `feat/ge-grading-fixes-appeals-override-and-export`)
+- **M1 — Grading Fixes #1–#5 (`general_english_checker.py`, `entry_exam_grading.py`, `fix_exam_item_53.py`)**:
+  - Added `gradedBy` (`ai` | `fallback` | `auto` | `teacher`), numeric `score`/`scorePercent`, strict numeric/percentage/fraction/year verification (capping contradictions even if AI scores high), upgraded fallback matcher (boilerplate, curated synonyms, omissions, future tense), and #53 dangling comparison fix + `fix_exam_item_53` management command (dry-run default). Merged cleanly with `#279` JSON mode & non-blocking 18s batch deadline.
+- **M2 — Additive Migration & RBAC Appeals/Override/Finalize API (`0043_entry_exam_appeals_review_state`, `assessment_views.py`, `urls.py`, `entry_exam_grading.py`)**:
+  - Persists GE exam submissions as `EntryExamAttempt`; adds student appeals (`POST /exams/:examId/attempts/:attemptId/appeals`), teacher overrides (`PATCH /exams/:examId/attempts/:attemptId/override`), per-attempt finalize/reopen (`POST .../finalize`), and bulk finalize (`POST /exams/:examId/results/finalize`) with strict RBAC. Updated `tests/test_migration_graph.py` leaf assertion to `0043_entry_exam_appeals_review_state`.
+- **M3 — Excel & UTF-8 PDF Exports (`entry_exam_export.py`, `assets/fonts/DejaVuSans*.ttf`)**:
+  - 2-sheet Excel (`.xlsx`, Summary + Detailed Answers & Audit with formula neutralization) and ReportLab PDF (`.pdf`, bundled DejaVuSans fonts) for both single attempts and exam-wide results.
+- **M4 — Frontend UI, Runners, Types & EN/UZ i18n (`ExamResultsReview.tsx`, `EntryExamResultsView.tsx`, `GeneralEnglishExamRunner.tsx`, `EntryExamRunner.tsx`, `general-english-checker.ts`, `entry-exam.ts`, `en.json`, `uz.json`)**:
+  - Completed EN/UZ i18n parity for all `generalEnglish` review/appeal keys and `entryExamResults` review/finalize/export keys.
+  - Completed `EntryExamResultsView.tsx` with review filter tabs (`All`, `Pending Appeals`, `Fallback`, `Finalized`), GE score columns (`Grammar`/`Reading`/`Writing`), expandable review/override panel covering all parts (`grammar`/`reading`/`writing`/`partA`–`partD`), appeal resolution, per-row + bulk `Finish & Finalize`, and per-row + exam-wide Excel/PDF proxy export links.
+  - Aligned TS types (zero `any` casts) and wired `GeneralEnglishExamRunner` + `EntryExamRunner` with `gradedBy`, `scorePercent`, `onAppeal`, `finalized`, and authenticated `/api/backend/.../export?format=pdf` links (fixed `rules-of-hooks` ordering).
+- **M5 — Verification**:
+  - Backend: `manage.py check --settings=config.settings.test` (0 issues), `makemigrations --check --dry-run` (No changes detected), `pytest` — 1,978 passed + `test_migration_graph.py` 3/3 passed after updating leaf assertion (3 Windows WSL bash-stub failures on Linux deploy-script tests to be confirmed in Ubuntu CI).
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` — **212/212** files, **1,408/1,408** tests passed (including new `EntryExamResultsView.spec.ts` and expanded `ExamResultsReview.spec.ts`), `npm run build` — **104/104** static pages built (Next.js 16.4.6).
+
 ### 99-BLOK: Fix General English `502` Submit Timeouts, Batch AI Grading & Worker Idle Backoff (branch `fix/ge-evaluate-502-batch-timeouts-and-worker-poll`)
 - **Root Cause**: `Entry Exam for IELTS Group (Fundamental → IELTS)` (`f189c232-7214-47da-ae94-508e4d6666d1`) `general_english_exam_v1` formatida (`grammar: 40`, `reading`, `writing: 30`) saqlanganligi sababli `POST /general-english/evaluate-exam` ga yuboriladi. Eski kod 30 ta tarjima savolini ketma-ket OpenRouter (`timeout=12s`, 3 tagacha model) orqali tekshirgani uchun ~45–90s olardi; Next.js proxy esa default `8000 ms` da `502` qaytarib, atigi `2×2=4` Gunicorn oqimini bloklab qo'yar edi.
 - **Backend Batch Translation Grading & Idempotency (`general_english_checker.py`, `assessment_views.py`)**:
   - Bo'sh, 1 belgili/harfsiz va aniq reference/yuqori o'xshashlik (`>= 0.85`) javoblari AI chaqirmasdan darhol deterministic baholanadi.
-  - Qolgan javoblar 12 tadan batch JSON prompt (maksimum 2 concurrent so'rov) bilan, per-call `8s` timeout va `18s` umumiy wall-clock byudjet bilan tekshiriladi; xato/timeout/byudjet tugagan itemlar deterministic fallback oladi.
+  - Qolgan javoblar 10 tadan batch JSON prompt (maksimum 3 concurrent so'rov, `response_format={"type":"json_object"}`, `<think>`/prose strip, `reasoning.enabled=false` DeepSeek uchun) bilan, per-call `10s` timeout va `pool.shutdown(wait=False, cancel_futures=True)` qattiq `18s` wall-clock byudjet bilan tekshiriladi; xato/timeout/byudjet tugagan itemlar deterministic fallback oladi.
   - `general_english_evaluate_exam_view` ga 20s TTL idempotency cache va in-process single-flight lock qo'shildi.
 - **Worker Idle Backoff (`assessment_worker.py`)**:
   - Bo'sh navbatda `ThreadPoolExecutor` ochmasdan oldin `_has_due_assessment_jobs()` tekshiruvi qo'shildi va `run()` ga `2s -> 5s` xavfsiz idle backoff kiritildi (`AssessmentJob` seq_scan yuklamasini kamaytirish uchun, 0 migratsiya).

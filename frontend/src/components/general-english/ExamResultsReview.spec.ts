@@ -22,8 +22,13 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
 
+const apiMocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn().mockResolvedValue({ recorded: true }),
+}));
+
 vi.mock("@/lib/api-client", () => ({
-  api: { get: vi.fn(), post: vi.fn().mockResolvedValue({ recorded: true }) },
+  api: apiMocks,
   ApiError: class ApiError extends Error {},
   getAttemptSignature: () => "sig",
   PROCTOR_LOCKED_EVENT: "bw-proctor-locked",
@@ -37,6 +42,8 @@ import {
   type ReviewItemViewModel,
 } from "./ExamResultsReview";
 import { GeneralEnglishExamRunner } from "./GeneralEnglishExamRunner";
+import { EntryExamRunner } from "./EntryExamRunner";
+import type { EntryExamSpec } from "@/lib/entry-exam";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -348,5 +355,348 @@ describe("ExamResultsReview — Terminology, Unanswered State, Topic Breakdown &
     expect(banner?.className).not.toContain("bg-brand");
     expect(banner?.className).not.toContain("bg-success");
     expect(banner?.querySelector("mark")).toBeNull();
+  });
+
+  it("renders gradedBy badges (AI/Fallback), Partial · 85% pill, fallback banner, appeal submit -> pending, teacher override change, and finalized PDF link", async () => {
+    const onAppeal = vi.fn().mockResolvedValue(undefined);
+    const items: ReviewItemViewModel[] = [
+      {
+        id: "wr-ai",
+        number: 1,
+        partKey: "writing",
+        partLabel: "Part 3: Translation AI Review",
+        badgeText: "UZ → EN",
+        prompt: "Men kitob o'qiyman.",
+        userAnswer: "I am reading book.",
+        modelAnswer: "I read books.",
+        status: "partial",
+        scorePercent: 85,
+        gradedBy: "ai",
+        explanation: "Missing article.",
+        isTranslation: true,
+      },
+      {
+        id: "wr-fb",
+        number: 2,
+        partKey: "writing",
+        partLabel: "Part 3: Translation AI Review",
+        badgeText: "UZ → EN",
+        prompt: "2015-yilda savdo 20% oshdi.",
+        userAnswer: "Sales rose 20% in 2015.",
+        modelAnswer: "In 2015, sales increased by 20%.",
+        status: "incorrect",
+        scorePercent: 30,
+        gradedBy: "fallback",
+        isTranslation: true,
+      },
+      {
+        id: "wr-teacher",
+        number: 3,
+        partKey: "writing",
+        partLabel: "Part 3: Translation AI Review",
+        badgeText: "UZ → EN",
+        prompt: "Ta'lim juda muhim.",
+        userAnswer: "Education is very important.",
+        modelAnswer: "Education is paramount.",
+        status: "correct",
+        gradedBy: "teacher",
+        score: 1,
+        originalScore: 0.5,
+        appealStatus: "accepted",
+        teacherComment: "Natural and accurate.",
+        isTranslation: true,
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        React.createElement(ExamResultsReview, {
+          items,
+          parts: PARTS,
+          testIdPrefix: "ge",
+          onAppeal,
+        }),
+      );
+    });
+
+    // Fallback banner + gradedBy badges + Partial · 85%
+    expect(host.querySelector('[data-testid="ge-fallback-banner"]')?.textContent).toContain("1");
+    expect(host.querySelector('[data-testid="ge-review-gradedby-wr-ai"]')?.textContent).toBe("AI");
+    expect(host.querySelector('[data-testid="ge-review-gradedby-wr-fb"]')?.textContent).toBe("Fallback");
+    expect(host.querySelector('[data-testid="ge-review-pill-text-wr-ai"]')?.textContent).toBe("Partial · 85%");
+
+    // Open appeal form on fallback item, submit, verify callback & Appeal pending badge
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="ge-appeal-open-wr-fb"]')!.click();
+    });
+    const noteInput = host.querySelector<HTMLTextAreaElement>('[data-testid="ge-appeal-note-wr-fb"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(noteInput, "Meaning and year match exactly.");
+      noteInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="ge-appeal-submit-wr-fb"]')!.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(onAppeal).toHaveBeenCalledWith("wr-fb", "Meaning and year match exactly.", "writing");
+    expect(host.querySelector('[data-testid="ge-appeal-status-wr-fb"]')?.textContent).toBe("Appeal pending");
+
+    // Switch to All tab to inspect teacher override item
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="ge-results-filter-all"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="ge-review-gradedby-wr-teacher"]')?.textContent).toBe("Reviewed by teacher");
+    expect(host.querySelector('[data-testid="ge-appeal-status-wr-teacher"]')?.textContent).toBe("Appeal accepted");
+    const teacherBox = host.querySelector('[data-testid="ge-teacher-review-wr-teacher"]')!;
+    expect(teacherBox.textContent).toContain("50% → 100%");
+    expect(teacherBox.textContent).toContain("Natural and accurate.");
+
+    // Finalized mode hides appeal button and renders Download PDF link
+    await act(async () => {
+      root.render(
+        React.createElement(ExamResultsReview, {
+          items: [items[1]],
+          parts: PARTS,
+          testIdPrefix: "ge",
+          finalized: true,
+          pdfUrl: "/api/backend/exams/ex-1/attempts/att-1/export?format=pdf",
+          onAppeal,
+        }),
+      );
+    });
+    expect(host.querySelector('[data-testid="ge-finalized-note"]')?.textContent).toContain("finalized");
+    expect(host.querySelector('[data-testid="ge-download-pdf"]')?.getAttribute("href")).toBe(
+      "/api/backend/exams/ex-1/attempts/att-1/export?format=pdf",
+    );
+    expect(host.querySelector('[data-testid="ge-appeal-open-wr-fb"]')).toBeNull();
+  });
+
+  it("wires GeneralEnglishExamRunner onAppeal to POST /exams/:examId/attempts/:attemptId/appeals and shows finalized pdfUrl", async () => {
+    apiMocks.post.mockReset();
+    apiMocks.post.mockImplementation(async (url: string) => {
+      if (url === "/general-english/evaluate-exam") {
+        return {
+          attemptId: "att-ge-9",
+          examId: "exam-ge-9",
+          reviewStatus: "auto_graded",
+          examTitle: "GE Diagnostic",
+          totalScore: 1,
+          maxScore: 2,
+          percentage: 50,
+          cefrLevel: "B1",
+          ieltsReadiness: {
+            ready: false,
+            verdictCode: "build_foundation",
+            label: "Build Foundation",
+            weakestPart: "writing",
+            summary: "Keep practicing.",
+          },
+          violationsCount: 0,
+          fallbackItemCount: 1,
+          usedFallback: true,
+          parts: {
+            grammar: { score: 1, maxScore: 1, accuracy: 100, items: [] },
+            reading: { score: 0, maxScore: 0, accuracy: 0, items: [] },
+            writing: {
+              score: 0.85,
+              maxScore: 1,
+              accuracy: 85,
+              items: [
+                {
+                  id: "w-1",
+                  direction: "uz_to_en",
+                  sourceText: "Salom dunyo",
+                  userAnswer: "Hi world",
+                  correctAnswer: "Hello world.",
+                  isCorrect: false,
+                  status: "partial",
+                  score: 0.85,
+                  scorePercent: 85,
+                  maxScore: 1,
+                  explanation: "Close.",
+                  source: "deterministic",
+                  gradedBy: "fallback",
+                },
+              ],
+            },
+          },
+        };
+      }
+      if (url === "/exams/exam-ge-9/attempts/att-ge-9/appeals") {
+        return {
+          attemptId: "att-ge-9",
+          examId: "exam-ge-9",
+          reviewStatus: "appeal_pending",
+          pendingAppealsCount: 1,
+          parts: {
+            grammar: { score: 1, maxScore: 1, accuracy: 100, items: [] },
+            reading: { score: 0, maxScore: 0, accuracy: 0, items: [] },
+            writing: {
+              score: 0.85,
+              maxScore: 1,
+              accuracy: 85,
+              items: [
+                {
+                  id: "w-1",
+                  direction: "uz_to_en",
+                  sourceText: "Salom dunyo",
+                  userAnswer: "Hi world",
+                  correctAnswer: "Hello world.",
+                  isCorrect: false,
+                  status: "partial",
+                  score: 0.85,
+                  scorePercent: 85,
+                  maxScore: 1,
+                  explanation: "Close.",
+                  source: "deterministic",
+                  gradedBy: "fallback",
+                  appealStatus: "pending",
+                  appealNote: "Natural greeting",
+                },
+              ],
+            },
+          },
+        };
+      }
+      return { recorded: true };
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(GeneralEnglishExamRunner, {
+          examId: "exam-ge-9",
+          autoStart: true,
+          previewMode: true,
+        }),
+      );
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="ge-submit-exam-btn"]')!.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    expect(host.querySelector('[data-testid="ge-review-pill-text-w-1"]')?.textContent).toBe("Partial · 85%");
+    expect(host.querySelector('[data-testid="ge-review-gradedby-w-1"]')?.textContent).toBe("Fallback");
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="ge-appeal-open-w-1"]')!.click();
+    });
+    const noteEl = host.querySelector<HTMLTextAreaElement>('[data-testid="ge-appeal-note-w-1"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(noteEl, "Natural greeting");
+      noteEl.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="ge-appeal-submit-w-1"]')!.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    expect(apiMocks.post).toHaveBeenCalledWith(
+      "/exams/exam-ge-9/attempts/att-ge-9/appeals",
+      { itemId: "w-1", note: "Natural greeting", part: "writing" },
+    );
+    expect(host.querySelector('[data-testid="ge-appeal-status-w-1"]')?.textContent).toBe("Appeal pending");
+  });
+
+  it("wires EntryExamRunner finalized state, pdfUrl, and normalized teacher score change", async () => {
+    const minimalSpec: EntryExamSpec = {
+      schemaVersion: "entry-exam-1.0",
+      examSubtype: "ielts_entry_exam",
+      title: "Entry Check",
+      description: "Test",
+      targetLevel: "B1",
+      durationMinutes: 30,
+      passingScorePercent: 70,
+      strictProctoring: false,
+      parts: {
+        partA: [
+          { id: "pa-1", part: "partA", direction: "uz_to_en", maxScore: 2, sourceText: "Salom" },
+        ],
+        partB: [],
+        partC: [],
+        partD: { title: "Read", passage: "Short reading passage text.", questions: [] },
+      },
+    };
+    apiMocks.post.mockReset();
+    apiMocks.post.mockResolvedValue({
+      attemptId: "att-ent-5",
+      examId: "exam-ent-5",
+      examTitle: "Entry Check",
+      status: "completed",
+      gradingStatus: "COMPLETED",
+      reviewStatus: "finalized",
+      passingScorePercent: 70,
+      partAScore: 2,
+      partAMax: 2,
+      partBScore: 0,
+      partBMax: 0,
+      partCScore: 0,
+      partCMax: 0,
+      partDScore: 0,
+      partDMax: 0,
+      totalScore: 2,
+      maxScore: 2,
+      percent: 100,
+      passed: true,
+      violationsCount: 0,
+      parts: {
+        partA: {
+          score: 2,
+          maxScore: 2,
+          items: [
+            {
+              id: "pa-1",
+              part: "partA",
+              sourceText: "Salom",
+              userAnswer: "Hello",
+              score: 2,
+              maxScore: 2,
+              verdict: "correct",
+              modelTranslation: "Hello.",
+              feedback: "Good",
+              errorHighlights: [],
+              gradedBy: "teacher",
+              originalScore: 1,
+              teacherComment: "Full credit given.",
+            },
+          ],
+        },
+        partB: { score: 0, maxScore: 0, items: [] },
+        partC: { score: 0, maxScore: 0, items: [] },
+        partD: { score: 0, maxScore: 0, items: [] },
+      },
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(EntryExamRunner, {
+          spec: minimalSpec,
+          examId: "exam-ent-5",
+          autoStart: true,
+          previewMode: true,
+        }),
+      );
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="entry-submit-exam-btn"]')!.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    expect(host.querySelector('[data-testid="entry-finalized-note"]')?.textContent).toContain("finalized");
+    expect(host.querySelector('[data-testid="entry-download-pdf"]')?.getAttribute("href")).toBe(
+      "/api/backend/exams/exam-ent-5/attempts/att-ent-5/export?format=pdf",
+    );
+    expect(host.querySelector('[data-testid="entry-teacher-review-pa-1"]')?.textContent).toContain("50% → 100%");
   });
 });

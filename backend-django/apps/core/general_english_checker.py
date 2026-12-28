@@ -8,7 +8,7 @@ Design:
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 from difflib import SequenceMatcher
 import json
 import logging
@@ -22,12 +22,33 @@ from . import instant_evaluator, openrouter_free
 
 logger = logging.getLogger(__name__)
 
-GE_TRANSLATION_BATCH_SIZE = 12
-GE_TRANSLATION_MAX_CONCURRENCY = 2
-GE_TRANSLATION_CALL_TIMEOUT_SECONDS = 8.0
+GE_TRANSLATION_BATCH_SIZE = 10
+GE_TRANSLATION_MAX_CONCURRENCY = 3
+GE_TRANSLATION_CALL_TIMEOUT_SECONDS = 10.0
 GE_TRANSLATION_BUDGET_SECONDS = 18.0
 GE_TRANSLATION_MIN_AI_CHARS = 2
 _ALPHA_CHAR_RE = re.compile(r"[a-zA-Z\u0400-\u04FF]")
+_THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+
+
+def _extract_json_payload(raw_text: str) -> Any:
+    """Robustly parse strict JSON, stripping reasoning tags, markdown fences, or prose wrappers."""
+    cleaned = _THINK_TAG_RE.sub("", raw_text or "").strip()
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
+    # Fall back to the outermost JSON object or array if the model added prose.
+    obj_start = cleaned.find("{")
+    obj_end = cleaned.rfind("}")
+    if obj_start != -1 and obj_end > obj_start:
+        return json.loads(cleaned[obj_start : obj_end + 1])
+    arr_start = cleaned.find("[")
+    arr_end = cleaned.rfind("]")
+    if arr_start != -1 and arr_end > arr_start:
+        return json.loads(cleaned[arr_start : arr_end + 1])
+    raise json.JSONDecodeError("No JSON object found", cleaned, 0)
 
 BLANK_RE = re.compile(r"\[__\d+__\]|_{2,}|…+|\.{4,}")
 WS_RE = re.compile(r"\s+")
@@ -1829,11 +1850,10 @@ def _call_openrouter_translation_batch(
         "- Accept semantically accurate, natural paraphrases (score 0.90-1.00 = correct).\n"
         "- Use granular partial scores 0.40-0.89 (e.g. 0.85 for 1 minor grammar/verb slip, 0.45 for weak partial).\n"
         "- Strictly verify numbers, percentages, years, and fractions; wrong data must score <= 0.35.\n"
-        "- Give a concise, item-specific 1-sentence explanation for every partial/incorrect answer (never empty).\n"
-        "Return ONLY valid JSON of the form:\n"
-        '{"items": [{"id": "...", "isCorrect": boolean, "score": number_0_to_1, '
-        '"corrected": "...", "explanation": "short specific feedback"}]}\n'
-        f"Items:\n{json.dumps(prompt_items, ensure_ascii=False)}"
+        "- Give a concise, item-specific explanation (max 12 words) for every partial/incorrect answer (never empty).\n"
+        "Return ONLY valid minified JSON of the form:\n"
+        '{"items":[{"id":"...","isCorrect":true,"score":1,"corrected":"...","explanation":"short"}]}'
+        f"\nItems:\n{json.dumps(prompt_items, ensure_ascii=False)}"
     )
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -1848,20 +1868,23 @@ def _call_openrouter_translation_batch(
         call_timeout = float(per_call_timeout)
         if deadline is not None:
             remaining = deadline - time.monotonic()
-            if remaining <= 0.5:
+            if remaining <= 1.0:
                 break
             call_timeout = min(call_timeout, remaining)
-        payload = json.dumps(
-            {
-                "model": model,
-                "temperature": 0.1,
-                "max_tokens": min(2400, 140 * len(batch_items) + 120),
-                "messages": [
-                    {"role": "system", "content": "Return strict JSON only. No markdown fences."},
-                    {"role": "user", "content": user_content},
-                ],
-            }
-        ).encode("utf-8")
+        body_dict: dict[str, Any] = {
+            "model": model,
+            "temperature": 0.1,
+            "max_tokens": min(3200, 180 * len(batch_items) + 200),
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": "Return compact strict JSON only. No markdown fences or reasoning text."},
+                {"role": "user", "content": user_content},
+            ],
+        }
+        # Avoid reasoning-only slowness when calling DeepSeek models
+        if "deepseek" in model.lower():
+            body_dict["reasoning"] = {"enabled": False}
+        payload = json.dumps(body_dict).encode("utf-8")
         try:
             req = Request(url, data=payload, headers=headers, method="POST")
             if transport is not None:
@@ -1870,11 +1893,19 @@ def _call_openrouter_translation_batch(
                 with urlopen(req, timeout=call_timeout) as resp:
                     raw_bytes = resp.read()
             body = json.loads(raw_bytes.decode("utf-8", errors="replace"))
-            content = (
-                ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-            ).strip()
-            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content).strip()
-            parsed = json.loads(content)
+            choice = (body.get("choices") or [{}])[0]
+            finish_reason = choice.get("finish_reason")
+            content = ((choice.get("message") or {}).get("content") or "").strip()
+            try:
+                parsed = _extract_json_payload(content)
+            except json.JSONDecodeError:
+                logger.warning(
+                    "GE translation batch JSON parse failed on model %s (len=%d finish=%s)",
+                    model,
+                    len(content),
+                    finish_reason,
+                )
+                continue
             raw_list = parsed.get("items") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else None)
             if not isinstance(raw_list, list):
                 continue
@@ -2379,15 +2410,27 @@ def evaluate_general_english_exam(
                     except Exception as exc:
                         logger.warning("GE translation batch error: %s", type(exc).__name__)
             else:
-                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                pool = ThreadPoolExecutor(max_workers=max_workers)
+                try:
                     futures = [pool.submit(_run_chunk, chunk) for chunk in chunks]
-                    for fut in as_completed(futures):
+                    remaining = max(0.5, deadline - time.monotonic())
+                    done_futs, not_done_futs = futures_wait(futures, timeout=remaining)
+                    for fut in done_futs:
                         try:
                             chunk_res = fut.result()
                             if isinstance(chunk_res, dict):
                                 ai_results_by_id.update(chunk_res)
                         except Exception as exc:
                             logger.warning("GE translation batch error: %s", type(exc).__name__)
+                    if not_done_futs:
+                        logger.warning(
+                            "GE translation budget reached (%ss); falling back deterministically for %d pending batch(es)",
+                            budget_s,
+                            len(not_done_futs),
+                        )
+                finally:
+                    # Never block the HTTP response waiting for a slow OpenRouter socket after the deadline.
+                    pool.shutdown(wait=False, cancel_futures=True)
 
         for item in pending_ai:
             ai_res = ai_results_by_id.get(item["id"])

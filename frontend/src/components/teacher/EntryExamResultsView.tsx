@@ -23,7 +23,6 @@ import { Input } from "@/components/ui/input";
 import { StatTile } from "@/components/ui/stat-tile";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, ApiError } from "@/lib/api-client";
-import type { EntryExamAttemptResult, EntryExamTranslationResultItem } from "@/lib/entry-exam";
 import { cn } from "@/lib/utils";
 
 export interface EntryExamResultRow {
@@ -66,6 +65,9 @@ export interface EntryExamResultsResponse {
     passingScorePercent: number;
     examSubtype?: string;
     maxScores: {
+      grammar?: number;
+      reading?: number;
+      writing?: number;
       partA: number;
       partB: number;
       partC: number;
@@ -168,6 +170,7 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
   const [savingItemId, setSavingItemId] = React.useState<string | null>(null);
   const [finalizingId, setFinalizingId] = React.useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = React.useState(false);
+  const [knownTotalCount, setKnownTotalCount] = React.useState<number | null>(null);
 
   const resultsQ = useQuery({
     queryKey: ["entry-exam-results", examId, groupId, status, attemptScope, reviewFilter],
@@ -179,6 +182,12 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
         attempt_scope: attemptScope,
       }),
   });
+
+  React.useEffect(() => {
+    if (reviewFilter === "all" && resultsQ.data) {
+      setKnownTotalCount(resultsQ.data.summary.total);
+    }
+  }, [reviewFilter, resultsQ.data]);
 
   const detailQ = useQuery({
     queryKey: ["entry-exam-attempt-detail", examId, selectedAttemptId],
@@ -290,6 +299,72 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
   const data = resultsQ.data;
   const { summary, exam } = data;
   const maxS = exam.maxScores;
+  const isGe = exam.examSubtype === "general_english";
+  const allCount = reviewFilter === "all" ? summary.total : (knownTotalCount ?? summary.total);
+  const pendingAppealsTotal = summary.pendingAppeals ?? 0;
+  const fallbackTotal = summary.fallbackGraded ?? 0;
+  const finalizedTotal = summary.finalizedCount ?? 0;
+
+  const reviewTabs: Array<{ id: ReviewFilter; label: string }> = [
+    { id: "all", label: t("reviewFilterAll", { count: allCount }) },
+    { id: "appeal_pending", label: t("reviewFilterAppeals", { count: pendingAppealsTotal }) },
+    { id: "fallback", label: t("reviewFilterFallback", { count: fallbackTotal }) },
+    { id: "finalized", label: t("reviewFilterFinalized", { count: finalizedTotal }) },
+  ];
+
+  const partLabelForKey = (pk: string): string => {
+    switch (pk) {
+      case "grammar":
+        return t("partLabelGrammar");
+      case "reading":
+        return t("partLabelReading");
+      case "writing":
+        return t("partLabelWriting");
+      case "partA":
+        return t("colPartA", { max: maxS.partA });
+      case "partB":
+        return t("colPartB", { max: maxS.partB });
+      case "partC":
+        return t("colPartC", { max: maxS.partC });
+      case "partD":
+        return t("colReading", { max: maxS.partD });
+      default:
+        return pk;
+    }
+  };
+
+  const reviewStatusBadge = (revStatus?: string) => {
+    if (revStatus === "finalized") {
+      return (
+        <Badge variant="success" size="sm" className="gap-1">
+          <Lock className="size-3" aria-hidden />
+          {t("reviewStatusFinalized")}
+        </Badge>
+      );
+    }
+    if (revStatus === "appeal_pending") {
+      return (
+        <Badge variant="warning" size="sm">
+          {t("reviewStatusAppeal")}
+        </Badge>
+      );
+    }
+    return (
+      <Badge variant="neutral" size="sm">
+        {t("reviewStatusAuto")}
+      </Badge>
+    );
+  };
+
+  const isFlaggedItem = (item: ReviewItem): boolean =>
+    item.appealStatus === "pending" || item.gradedBy === "fallback";
+
+  const detailBlocks = PART_KEYS.map((pk) => ({
+    key: pk,
+    items: detailQ.data?.parts?.[pk]?.items ?? [],
+  })).filter((b) => b.items.length > 0);
+  const hasFlaggedItems = detailBlocks.some((b) => b.items.some(isFlaggedItem));
+  const selectedRow = data.rows.find((r) => r.attemptId === selectedAttemptId) ?? null;
 
   return (
     <div className="space-y-4" data-testid="entry-exam-results-view">
@@ -309,6 +384,17 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              loading={bulkBusy}
+              disabled={bulkBusy || data.rows.length === 0}
+              onClick={() => void handleBulkFinalize()}
+              data-testid="bulk-finalize-btn"
+            >
+              <Lock className="size-4" aria-hidden />
+              {t("bulkFinalizeBtn")}
+            </Button>
             <Button asChild variant="outline" size="sm" data-testid="export-entry-xlsx-btn">
               <a href={xlsxUrl} download>
                 <FileSpreadsheet className="size-4 text-success" aria-hidden />
@@ -334,45 +420,75 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
       </section>
 
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
-          <CardTitle>{t("tableTitle")}</CardTitle>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label={t("filterGroup")}
-              data-testid="entry-filter-group"
-              value={groupId}
-              onChange={(e) => setGroupId(e.target.value)}
-              className="h-9 rounded-field border border-border bg-surface px-2.5 text-xs text-fg"
-            >
-              <option value="">{t("allGroups")}</option>
-              {data.groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label={t("filterStatus")}
-              data-testid="entry-filter-status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as "all" | "passed" | "failed")}
-              className="h-9 rounded-field border border-border bg-surface px-2.5 text-xs text-fg"
-            >
-              <option value="all">{t("statusAll")}</option>
-              <option value="passed">{t("statusPassed")}</option>
-              <option value="failed">{t("statusFailed")}</option>
-            </select>
-            <select
-              aria-label={t("filterScope")}
-              data-testid="entry-filter-scope"
-              value={attemptScope}
-              onChange={(e) => setAttemptScope(e.target.value as "first" | "latest" | "best")}
-              className="h-9 rounded-field border border-border bg-surface px-2.5 text-xs text-fg"
-            >
-              <option value="first">{t("scopeFirst")}</option>
-              <option value="latest">{t("scopeLatest")}</option>
-              <option value="best">{t("scopeBest")}</option>
-            </select>
+        <CardHeader className="flex flex-col gap-3 space-y-0">
+          <div className="flex flex-row flex-wrap items-center justify-between gap-3">
+            <CardTitle>{t("tableTitle")}</CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label={t("filterGroup")}
+                data-testid="entry-filter-group"
+                value={groupId}
+                onChange={(e) => setGroupId(e.target.value)}
+                className="h-9 rounded-field border border-border bg-surface px-2.5 text-xs text-fg"
+              >
+                <option value="">{t("allGroups")}</option>
+                {data.groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label={t("filterStatus")}
+                data-testid="entry-filter-status"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as "all" | "passed" | "failed")}
+                className="h-9 rounded-field border border-border bg-surface px-2.5 text-xs text-fg"
+              >
+                <option value="all">{t("statusAll")}</option>
+                <option value="passed">{t("statusPassed")}</option>
+                <option value="failed">{t("statusFailed")}</option>
+              </select>
+              <select
+                aria-label={t("filterScope")}
+                data-testid="entry-filter-scope"
+                value={attemptScope}
+                onChange={(e) => setAttemptScope(e.target.value as "first" | "latest" | "best")}
+                className="h-9 rounded-field border border-border bg-surface px-2.5 text-xs text-fg"
+              >
+                <option value="first">{t("scopeFirst")}</option>
+                <option value="latest">{t("scopeLatest")}</option>
+                <option value="best">{t("scopeBest")}</option>
+              </select>
+            </div>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label={t("reviewFilterLabel")}
+            className="inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-field border border-border bg-bg-subtle p-1"
+          >
+            {reviewTabs.map((tab) => {
+              const active = reviewFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`entry-review-filter-${tab.id}`}
+                  onClick={() => setReviewFilter(tab.id)}
+                  className={cn(
+                    "min-h-8 rounded-field px-3 text-xs font-semibold tabular-nums transition-colors",
+                    active
+                      ? "bg-brand text-brand-fg shadow-xs"
+                      : "text-fg-muted hover:text-fg",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
         </CardHeader>
         <CardContent>
@@ -385,172 +501,439 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
                   <TableHead className="w-10">#</TableHead>
                   <TableHead className="min-w-40">{t("colStudent")}</TableHead>
                   <TableHead>{t("colGroup")}</TableHead>
-                  <TableHead numeric>{t("colPartA", { max: maxS.partA })}</TableHead>
-                  <TableHead numeric>{t("colPartB", { max: maxS.partB })}</TableHead>
-                  <TableHead numeric>{t("colPartC", { max: maxS.partC })}</TableHead>
-                  <TableHead numeric>{t("colReading", { max: maxS.partD })}</TableHead>
+                  {isGe ? (
+                    <>
+                      <TableHead numeric>{t("colGrammar", { max: maxS.grammar ?? maxS.partC })}</TableHead>
+                      <TableHead numeric>{t("colReadingGe", { max: maxS.reading ?? maxS.partD })}</TableHead>
+                      <TableHead numeric>{t("colWriting", { max: maxS.writing ?? maxS.partA + maxS.partB })}</TableHead>
+                    </>
+                  ) : (
+                    <>
+                      <TableHead numeric>{t("colPartA", { max: maxS.partA })}</TableHead>
+                      <TableHead numeric>{t("colPartB", { max: maxS.partB })}</TableHead>
+                      <TableHead numeric>{t("colPartC", { max: maxS.partC })}</TableHead>
+                      <TableHead numeric>{t("colReading", { max: maxS.partD })}</TableHead>
+                    </>
+                  )}
                   <TableHead numeric>{t("colTotal")}</TableHead>
                   <TableHead numeric>{t("colPercent")}</TableHead>
                   <TableHead>{t("colStatus")}</TableHead>
+                  <TableHead>{t("colReviewStatus")}</TableHead>
+                  <TableHead numeric>{t("colAppeals")}</TableHead>
+                  <TableHead numeric>{t("colFallback")}</TableHead>
                   <TableHead numeric>{t("colViolations")}</TableHead>
                   <TableHead>{t("colSubmitted")}</TableHead>
                   <TableHead>{t("colActions")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.rows.map((row) => (
-                  <TableRow key={row.attemptId} data-testid={`entry-result-row-${row.attemptId}`}>
-                    <TableCell className="tabular-nums text-fg-muted">{row.index}</TableCell>
-                    <TableCell className="font-medium text-fg">{row.studentName}</TableCell>
-                    <TableCell className="text-fg-muted">{row.groupName}</TableCell>
-                    <TableCell numeric className="tabular-nums">{row.partAScore}</TableCell>
-                    <TableCell numeric className="tabular-nums">{row.partBScore}</TableCell>
-                    <TableCell numeric className="tabular-nums">{row.partCScore}</TableCell>
-                    <TableCell numeric className="tabular-nums">{row.partDScore}</TableCell>
-                    <TableCell numeric className="font-semibold tabular-nums text-fg">
-                      {row.totalScore}/{row.maxScore}
-                    </TableCell>
-                    <TableCell numeric className="font-semibold tabular-nums">
-                      {row.percent}%
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={row.passed ? "success" : "danger"}
-                        size="sm"
-                        data-testid={`entry-status-badge-${row.attemptId}`}
-                        className="gap-1"
-                      >
-                        {row.passed ? (
-                          <CheckCircle2 className="size-3" aria-hidden />
-                        ) : (
-                          <XCircle className="size-3" aria-hidden />
-                        )}
-                        {row.passed ? t("passedBadge") : t("failedBadge")}
-                      </Badge>
-                    </TableCell>
-                    <TableCell numeric>
-                      {row.violations > 0 ? (
-                        <Badge variant="warning" size="sm" className="gap-1 tabular-nums">
-                          <ShieldAlert className="size-3" aria-hidden />
-                          {row.violations}
-                        </Badge>
+                {data.rows.map((row) => {
+                  const rowFinalized = row.reviewStatus === "finalized";
+                  const rowXlsxUrl = buildAttemptExportUrl(examId, row.attemptId, "xlsx");
+                  const rowPdfUrl = buildAttemptExportUrl(examId, row.attemptId, "pdf");
+                  const pendingAppeals = row.pendingAppealsCount ?? 0;
+                  const fallbackCount = row.fallbackItemCount ?? 0;
+
+                  return (
+                    <TableRow key={row.attemptId} data-testid={`entry-result-row-${row.attemptId}`}>
+                      <TableCell className="tabular-nums text-fg-muted">{row.index}</TableCell>
+                      <TableCell className="font-medium text-fg">{row.studentName}</TableCell>
+                      <TableCell className="text-fg-muted">{row.groupName}</TableCell>
+                      {isGe ? (
+                        <>
+                          <TableCell numeric className="tabular-nums" data-testid={`entry-ge-grammar-${row.attemptId}`}>
+                            {row.grammarScore ?? row.partCScore}
+                          </TableCell>
+                          <TableCell numeric className="tabular-nums" data-testid={`entry-ge-reading-${row.attemptId}`}>
+                            {row.readingScore ?? row.partDScore}
+                          </TableCell>
+                          <TableCell numeric className="tabular-nums" data-testid={`entry-ge-writing-${row.attemptId}`}>
+                            {row.writingScore ?? row.partAScore + row.partBScore}
+                          </TableCell>
+                        </>
                       ) : (
-                        <span className="tabular-nums text-fg-muted">0</span>
+                        <>
+                          <TableCell numeric className="tabular-nums">{row.partAScore}</TableCell>
+                          <TableCell numeric className="tabular-nums">{row.partBScore}</TableCell>
+                          <TableCell numeric className="tabular-nums">{row.partCScore}</TableCell>
+                          <TableCell numeric className="tabular-nums">{row.partDScore}</TableCell>
+                        </>
                       )}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-fg-muted tabular-nums">
-                      {row.submittedAt}
-                    </TableCell>
-                    <TableCell>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setSelectedAttemptId(selectedAttemptId === row.attemptId ? null : row.attemptId);
-                          setOverrideEdits({});
-                        }}
-                      >
-                        <Eye className="size-3.5" aria-hidden />
-                        <span>{t("reviewBtn")}</span>
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                      <TableCell numeric className="font-semibold tabular-nums text-fg">
+                        {row.totalScore}/{row.maxScore}
+                      </TableCell>
+                      <TableCell numeric className="font-semibold tabular-nums">
+                        {row.percent}%
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={row.passed ? "success" : "danger"}
+                          size="sm"
+                          data-testid={`entry-status-badge-${row.attemptId}`}
+                          className="gap-1"
+                        >
+                          {row.passed ? (
+                            <CheckCircle2 className="size-3" aria-hidden />
+                          ) : (
+                            <XCircle className="size-3" aria-hidden />
+                          )}
+                          {row.passed ? t("passedBadge") : t("failedBadge")}
+                        </Badge>
+                      </TableCell>
+                      <TableCell data-testid={`entry-review-status-${row.attemptId}`}>
+                        {reviewStatusBadge(row.reviewStatus)}
+                      </TableCell>
+                      <TableCell numeric className="tabular-nums">
+                        {pendingAppeals > 0 ? (
+                          <Badge variant="warning" size="sm" className="tabular-nums">
+                            {pendingAppeals}
+                          </Badge>
+                        ) : (
+                          <span className="text-fg-muted">0</span>
+                        )}
+                      </TableCell>
+                      <TableCell numeric className="tabular-nums">
+                        {fallbackCount > 0 ? (
+                          <Badge variant="warning" size="sm" className="tabular-nums">
+                            {fallbackCount}
+                          </Badge>
+                        ) : (
+                          <span className="text-fg-muted">0</span>
+                        )}
+                      </TableCell>
+                      <TableCell numeric>
+                        {row.violations > 0 ? (
+                          <Badge variant="warning" size="sm" className="gap-1 tabular-nums">
+                            <ShieldAlert className="size-3" aria-hidden />
+                            {row.violations}
+                          </Badge>
+                        ) : (
+                          <span className="tabular-nums text-fg-muted">0</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs text-fg-muted tabular-nums">
+                        {row.submittedAt}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            data-testid={`entry-review-btn-${row.attemptId}`}
+                            onClick={() => {
+                              setSelectedAttemptId(selectedAttemptId === row.attemptId ? null : row.attemptId);
+                              setDrafts({});
+                              setShowAllItems(false);
+                            }}
+                          >
+                            <Eye className="size-3.5" aria-hidden />
+                            <span>{t("reviewBtn")}</span>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={rowFinalized ? "outline" : "subtle"}
+                            loading={finalizingId === row.attemptId}
+                            disabled={finalizingId === row.attemptId}
+                            data-testid={`entry-finalize-btn-${row.attemptId}`}
+                            onClick={() => void handleFinalize(row.attemptId, rowFinalized)}
+                            className="whitespace-nowrap"
+                          >
+                            <Lock className="size-3.5" aria-hidden />
+                            <span>{rowFinalized ? t("reopenBtn") : t("finalizeBtn")}</span>
+                          </Button>
+                          <Button
+                            asChild
+                            size="sm"
+                            variant="ghost"
+                            className="px-2"
+                            data-testid={`entry-attempt-xlsx-${row.attemptId}`}
+                          >
+                            <a href={rowXlsxUrl} download aria-label={t("exportAttemptXlsx")} title={t("exportAttemptXlsx")}>
+                              <FileSpreadsheet className="size-3.5 text-success" aria-hidden />
+                            </a>
+                          </Button>
+                          <Button
+                            asChild
+                            size="sm"
+                            variant="ghost"
+                            className="px-2"
+                            data-testid={`entry-attempt-pdf-${row.attemptId}`}
+                          >
+                            <a href={rowPdfUrl} download aria-label={t("exportAttemptPdf")} title={t("exportAttemptPdf")}>
+                              <FileText className="size-3.5 text-danger" aria-hidden />
+                            </a>
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           )}
         </CardContent>
       </Card>
 
-      {/* Teacher Sentence Override Inspector */}
-      {selectedAttemptId && detailQ.data && (
+      {/* Expandable Per-Attempt Review & Override Inspector */}
+      {selectedAttemptId && (
         <Card className="space-y-4 p-4 sm:p-5" data-testid="entry-override-panel">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold text-fg">{t("overrideTitle")}</h2>
-              <p className="text-xs text-fg-muted">
-                {detailQ.data.totalScore}/{detailQ.data.maxScore} ({detailQ.data.percent}%) ·{" "}
-                {detailQ.data.passed ? t("passedBadge") : t("failedBadge")}
-              </p>
+          {detailQ.isPending ? (
+            <p role="status" className="text-sm text-fg-muted">
+              {t("loadingAttempt")}
+            </p>
+          ) : detailQ.isError || !detailQ.data ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm text-danger">
+              <span>{t("attemptLoadFailed")}</span>
+              <Button size="sm" variant="outline" onClick={() => void detailQ.refetch()}>
+                {t("retry")}
+              </Button>
             </div>
-            <Button size="sm" variant="outline" onClick={() => setSelectedAttemptId(null)}>
-              {t("close")}
-            </Button>
-          </div>
-          {(["partA", "partB"] as const).map((pk) => {
-            const items = detailQ.data?.parts[pk]?.items ?? [];
-            if (!items.length) return null;
-            return (
-              <div key={pk} className="space-y-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-fg-subtle">
-                  {pk === "partA" ? t("colPartA", { max: maxS.partA }) : t("colPartB", { max: maxS.partB })}
-                </h3>
-                {items.map((item) => {
-                  const draft = overrideEdits[item.id];
-                  const scoreVal = draft?.score ?? String(item.score);
-                  const fbVal = draft?.feedback ?? item.feedback;
-                  return (
-                    <div
-                      key={item.id}
-                      className={cn(
-                        "space-y-2 rounded-field border border-border bg-bg-subtle p-3 text-xs",
-                      )}
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-semibold text-fg">{t("overrideTitle")}</h2>
+                    {reviewStatusBadge(detailQ.data.reviewStatus ?? selectedRow?.reviewStatus)}
+                  </div>
+                  <p className="mt-0.5 text-xs text-fg-muted tabular-nums">
+                    {selectedRow ? `${selectedRow.studentName} · ` : ""}
+                    {detailQ.data.totalScore}/{detailQ.data.maxScore} ({detailQ.data.percent}%) ·{" "}
+                    {detailQ.data.passed ? t("passedBadge") : t("failedBadge")}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {hasFlaggedItems && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="entry-toggle-show-all"
+                      onClick={() => setShowAllItems((prev) => !prev)}
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <p className="font-semibold text-fg">{item.sourceText}</p>
-                          <p className="mt-0.5 text-fg-muted">
-                            {t("studentAnswerLabel")}: <span className="font-medium text-fg">{item.userAnswer || "—"}</span>
-                          </p>
-                          {item.modelTranslation && (
-                            <p className="mt-0.5 text-success">
-                              {t("modelLabel")}: {item.modelTranslation}
-                            </p>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <Input
-                            type="number"
-                            min={0}
-                            max={item.maxScore}
-                            step={0.5}
-                            value={scoreVal}
-                            aria-label={t("scoreInputLabel")}
-                            onChange={(e) =>
-                              setOverrideEdits((prev) => ({
-                                ...prev,
-                                [item.id]: { score: e.target.value, feedback: fbVal },
-                              }))
-                            }
-                            className="h-8 w-20 bg-surface text-xs tabular-nums"
-                          />
-                          <Button
-                            size="sm"
-                            loading={savingItemId === item.id}
-                            onClick={() => void handleSaveOverride(pk, item)}
+                      {showAllItems ? t("showNeedsReview") : t("showAllItems")}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={(detailQ.data.reviewStatus ?? selectedRow?.reviewStatus) === "finalized" ? "outline" : "primary"}
+                    loading={finalizingId === selectedAttemptId}
+                    disabled={finalizingId === selectedAttemptId}
+                    data-testid="entry-panel-finalize-btn"
+                    onClick={() =>
+                      void handleFinalize(
+                        selectedAttemptId,
+                        (detailQ.data.reviewStatus ?? selectedRow?.reviewStatus) === "finalized",
+                      )
+                    }
+                  >
+                    <Lock className="size-3.5" aria-hidden />
+                    {(detailQ.data.reviewStatus ?? selectedRow?.reviewStatus) === "finalized"
+                      ? t("reopenBtn")
+                      : t("finalizeBtn")}
+                  </Button>
+                  <Button asChild size="sm" variant="outline" data-testid="entry-panel-xlsx-btn">
+                    <a href={buildAttemptExportUrl(examId, selectedAttemptId, "xlsx")} download>
+                      <FileSpreadsheet className="size-3.5 text-success" aria-hidden />
+                      {t("exportExcel")}
+                    </a>
+                  </Button>
+                  <Button asChild size="sm" variant="outline" data-testid="entry-panel-pdf-btn">
+                    <a href={buildAttemptExportUrl(examId, selectedAttemptId, "pdf")} download>
+                      <FileText className="size-3.5 text-danger" aria-hidden />
+                      {t("exportPdf")}
+                    </a>
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setSelectedAttemptId(null)}>
+                    {t("close")}
+                  </Button>
+                </div>
+              </div>
+
+              {detailBlocks.length === 0 ? (
+                <p className="text-sm text-fg-muted">{t("noReviewItems")}</p>
+              ) : (
+                detailBlocks.map(({ key: pk, items }) => {
+                  const visibleItems =
+                    !showAllItems && hasFlaggedItems ? items.filter(isFlaggedItem) : items;
+                  if (visibleItems.length === 0) return null;
+
+                  return (
+                    <div key={pk} className="space-y-2.5" data-testid={`entry-review-part-${pk}`}>
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-fg-subtle">
+                        {partLabelForKey(pk)}
+                      </h3>
+                      {visibleItems.map((item) => {
+                        const draft = drafts[item.id] ?? {};
+                        const defaultPct = String(itemPercent(item));
+                        const pctVal = draft.percent ?? defaultPct;
+                        const defaultStatus =
+                          item.status === "correct" || item.status === "partial" || item.status === "incorrect"
+                            ? item.status
+                            : Number(pctVal) >= 90
+                              ? "correct"
+                              : Number(pctVal) >= 40
+                                ? "partial"
+                                : "incorrect";
+                        const statusVal = draft.status ?? defaultStatus;
+                        const commentVal = draft.comment ?? item.teacherComment ?? "";
+                        const resolutionVal = draft.resolution ?? "";
+                        const promptText = item.sourceText || item.prompt || item.id;
+                        const targetText = item.modelTranslation || item.correctAnswer || "";
+
+                        return (
+                          <div
+                            key={item.id}
+                            data-testid={`entry-override-item-${item.id}`}
+                            className="space-y-2.5 rounded-field border border-border bg-bg-subtle p-3 text-xs"
                           >
-                            <Save className="size-3.5" aria-hidden />
-                            {t("saveOverride")}
-                          </Button>
-                        </div>
-                      </div>
-                      <Input
-                        value={fbVal}
-                        aria-label={t("feedbackInputLabel")}
-                        onChange={(e) =>
-                          setOverrideEdits((prev) => ({
-                            ...prev,
-                            [item.id]: { score: scoreVal, feedback: e.target.value },
-                          }))
-                        }
-                        className="h-8 bg-surface text-xs"
-                      />
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono font-bold text-fg-muted">{item.id}</span>
+                                  {item.gradedBy === "fallback" && (
+                                    <Badge variant="warning" size="sm">{t("gradedByFallback")}</Badge>
+                                  )}
+                                  {item.gradedBy === "ai" && (
+                                    <Badge variant="neutral" size="sm">{t("gradedByAi")}</Badge>
+                                  )}
+                                  {item.gradedBy === "teacher" && (
+                                    <Badge variant="success" size="sm">{t("gradedByTeacher")}</Badge>
+                                  )}
+                                  {item.appealStatus === "pending" && (
+                                    <Badge variant="warning" size="sm">{t("appealPending")}</Badge>
+                                  )}
+                                  {item.appealStatus === "accepted" && (
+                                    <Badge variant="success" size="sm">{t("appealAccepted")}</Badge>
+                                  )}
+                                  {item.appealStatus === "rejected" && (
+                                    <Badge variant="neutral" size="sm">{t("appealRejected")}</Badge>
+                                  )}
+                                </div>
+                                <p className="font-semibold text-fg">{promptText}</p>
+                                <p className="text-fg-muted">
+                                  {t("studentAnswerLabel")}:{" "}
+                                  <span className="font-medium text-fg">{item.userAnswer || "—"}</span>
+                                </p>
+                                {targetText && (
+                                  <p className="text-success">
+                                    {t("modelLabel")}: {targetText}
+                                  </p>
+                                )}
+                                {item.appealNote && (
+                                  <p className="rounded-field border border-warning-border bg-warning-bg/35 px-2 py-1 text-warning">
+                                    <span className="font-semibold">{t("appealNoteTitle")}: </span>
+                                    {item.appealNote}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[140px_110px_1fr_160px_auto]">
+                              <select
+                                aria-label={t("overrideStatusLabel")}
+                                data-testid={`entry-override-status-${item.id}`}
+                                value={statusVal}
+                                onChange={(e) => {
+                                  const nextStatus = e.target.value;
+                                  const suggestedPct =
+                                    nextStatus === "correct"
+                                      ? "100"
+                                      : nextStatus === "partial"
+                                        ? "50"
+                                        : "0";
+                                  setDrafts((prev) => ({
+                                    ...prev,
+                                    [item.id]: {
+                                      ...prev[item.id],
+                                      status: nextStatus,
+                                      percent: prev[item.id]?.percent ?? suggestedPct,
+                                    },
+                                  }));
+                                }}
+                                className="h-9 rounded-field border border-border bg-surface px-2.5 text-xs text-fg"
+                              >
+                                <option value="correct">{t("overrideStatusCorrect")}</option>
+                                <option value="partial">{t("overrideStatusPartial")}</option>
+                                <option value="incorrect">{t("overrideStatusIncorrect")}</option>
+                              </select>
+
+                              <Input
+                                type="number"
+                                min={0}
+                                max={100}
+                                step={1}
+                                value={pctVal}
+                                aria-label={t("scorePercentLabel")}
+                                placeholder={t("scorePercentLabel")}
+                                data-testid={`entry-override-percent-${item.id}`}
+                                onChange={(e) =>
+                                  setDrafts((prev) => ({
+                                    ...prev,
+                                    [item.id]: { ...prev[item.id], percent: e.target.value },
+                                  }))
+                                }
+                                className="h-9 bg-surface text-xs tabular-nums"
+                              />
+
+                              <Input
+                                value={commentVal}
+                                aria-label={t("feedbackInputLabel")}
+                                placeholder={t("feedbackInputLabel")}
+                                data-testid={`entry-override-comment-${item.id}`}
+                                onChange={(e) =>
+                                  setDrafts((prev) => ({
+                                    ...prev,
+                                    [item.id]: { ...prev[item.id], comment: e.target.value },
+                                  }))
+                                }
+                                className="h-9 bg-surface text-xs"
+                              />
+
+                              {item.appealStatus && item.appealStatus !== "none" ? (
+                                <select
+                                  aria-label={t("appealResolutionLabel")}
+                                  data-testid={`entry-override-resolution-${item.id}`}
+                                  value={resolutionVal}
+                                  onChange={(e) =>
+                                    setDrafts((prev) => ({
+                                      ...prev,
+                                      [item.id]: { ...prev[item.id], resolution: e.target.value },
+                                    }))
+                                  }
+                                  className="h-9 rounded-field border border-border bg-surface px-2.5 text-xs text-fg"
+                                >
+                                  <option value="">{t("appealResolutionKeep")}</option>
+                                  <option value="accepted">{t("appealResolutionAccept")}</option>
+                                  <option value="rejected">{t("appealResolutionReject")}</option>
+                                </select>
+                              ) : (
+                                <div className="hidden lg:block" aria-hidden />
+                              )}
+
+                              <Button
+                                type="button"
+                                size="sm"
+                                loading={savingItemId === item.id}
+                                disabled={savingItemId === item.id}
+                                data-testid={`entry-save-override-${item.id}`}
+                                onClick={() => void handleSaveOverride(pk, item)}
+                                className="h-9 whitespace-nowrap"
+                              >
+                                <Save className="size-3.5" aria-hidden />
+                                {t("saveOverrideBtn")}
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   );
-                })}
-              </div>
-            );
-          })}
+                })
+              )}
+            </>
+          )}
         </Card>
       )}
     </div>
