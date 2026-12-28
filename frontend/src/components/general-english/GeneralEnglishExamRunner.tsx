@@ -40,6 +40,7 @@ import { isEntryExamSpec, type EntryExamSpec } from "@/lib/entry-exam";
 import { EntryExamRunner } from "./EntryExamRunner";
 import { ExamQuestionNavigator, type NavigatorSection } from "./ExamQuestionNavigator";
 import { ExamResultsReview, type ReviewItemViewModel } from "./ExamResultsReview";
+import { AnimatedNumber, AnimatedProgressBar, CircularProgressRing } from "@/components/motion";
 import { cn } from "@/lib/utils";
 
 type GeExamPart = "grammar" | "reading" | "writing";
@@ -555,30 +556,40 @@ export function GeneralEnglishExamRunner({
           </div>
         )}
 
-        <Card className="space-y-4 border-brand/30 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">{result.examTitle}</p>
-              <div className="mt-2 flex flex-wrap items-center gap-2.5">
-                <span
-                  data-testid="ge-result-cefr"
-                  className="inline-flex items-center gap-1.5 rounded-full bg-brand px-3.5 py-1 text-base font-extrabold text-brand-fg tabular-nums"
-                >
-                  <Award className="size-4" aria-hidden />
-                  CEFR {result.cefrLevel}
-                </span>
-                <Badge
-                  variant={isReady ? "success" : "warning"}
-                  data-testid="ge-result-verdict"
-                  className="text-xs font-bold"
-                >
-                  {isReady ? t("verdictReadyForIelts") : t("verdictBuildFoundation")}
-                </Badge>
-                <Badge variant="outline" className="tabular-nums">
-                  {result.totalScore}/{result.maxScore} ({result.percentage}%)
-                </Badge>
+        <Card className={cn("space-y-4 p-5", isReady ? "border-brand/40 bg-surface" : "border-border bg-surface")}>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-start gap-4">
+              <CircularProgressRing
+                value={result.percentage}
+                size={68}
+                strokeWidth={5.5}
+                tone="auto"
+                ariaLabel={result.examTitle}
+                label={<span className="text-sm font-extrabold">{Math.round(result.percentage)}%</span>}
+              />
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">{result.examTitle}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                  <span
+                    data-testid="ge-result-cefr"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-brand px-3.5 py-1 text-base font-extrabold text-brand-fg tabular-nums"
+                  >
+                    <Award className="size-4" aria-hidden />
+                    CEFR {result.cefrLevel}
+                  </span>
+                  <Badge
+                    variant={isReady ? "success" : "warning"}
+                    data-testid="ge-result-verdict"
+                    className="text-xs font-bold"
+                  >
+                    {isReady ? t("verdictReadyForIelts") : t("verdictBuildFoundation")}
+                  </Badge>
+                  <Badge variant="outline" className="font-mono tabular-nums">
+                    <AnimatedNumber value={result.totalScore} />/{result.maxScore} ({result.percentage}%)
+                  </Badge>
+                </div>
+                <p className="mt-2 text-sm text-fg-muted">{result.ieltsReadiness.summary}</p>
               </div>
-              <p className="mt-2 text-sm text-fg-muted">{result.ieltsReadiness.summary}</p>
             </div>
             <Button
               type="button"
@@ -590,6 +601,7 @@ export function GeneralEnglishExamRunner({
                 setAutoSubmittedByViolations(false);
               }}
               data-testid="ge-retake-btn"
+              className="active:scale-[0.98]"
             >
               <RotateCcw className="size-3.5" aria-hidden />
               {t("retakeExam")}
@@ -608,14 +620,14 @@ export function GeneralEnglishExamRunner({
               <div key={key} className="rounded-field border border-border bg-bg-subtle p-3">
                 <div className="flex items-center justify-between gap-2 text-xs font-semibold text-fg-muted">
                   <span>{label}</span>
-                  <span className="tabular-nums text-fg">{data.accuracy}%</span>
+                  <span className="font-mono tabular-nums text-fg">
+                    <AnimatedNumber value={data.accuracy} suffix="%" />
+                  </span>
                 </div>
-                <p className="mt-1 text-base font-bold text-fg tabular-nums">
+                <p className="mt-1 font-mono text-base font-bold text-fg tabular-nums">
                   {data.score}/{data.maxScore}
                 </p>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-border">
-                  <div className="h-full rounded-full bg-brand" style={{ width: `${data.accuracy}%` }} />
-                </div>
+                <AnimatedProgressBar value={data.accuracy} tone="auto" className="mt-2 h-1.5 bg-border" />
               </div>
             ))}
           </div>

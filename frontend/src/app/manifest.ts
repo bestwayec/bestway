@@ -3,13 +3,13 @@ import { CENTER } from "@/lib/config";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: `${CENTER.name} — ${CENTER.tagline}`,
+    name: `${CENTER.name} — IELTS, Multi-Level (CEFR), SAT & General English CBT`,
     short_name: CENTER.name,
     description: CENTER.tagline,
     start_url: "/",
     display: "standalone",
-    background_color: "#0b0d08",
-    theme_color: "#0b0d08",
+    background_color: "#070c09",
+    theme_color: "#15803d",
     icons: [
       {
         src: "/icon.svg",

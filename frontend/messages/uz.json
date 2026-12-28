@@ -2823,8 +2823,8 @@
     "benefit3Title": "Natijalar tahlili",
     "benefit3Desc": "O'z urinishlaringiz bo'yicha bo'limlar kesimida va vaqt davomida natijalar.",
     "toLessons": "Darslar katalogiga o'tish",
-    "metaTitle": "BestWay — IELTS uslubidagi va Multi-Level (CEFR) mock imtihonlar | Do your best, forget the rest!",
-    "metaDescription": "BestWay o'quv markazi — kompyuterda IELTS uslubidagi va Multi-Level (CEFR) mock imtihonlar, Writing va Speaking bo'yicha o'qituvchi tekshiruvi, natijalar tahlili va lug'at o'yinlari.",
+    "metaTitle": "BestWay — IELTS, Multilevel (CEFR), SAT va General English CBT Mock Imtihonlar",
+    "metaDescription": "BestWay (Shofirkon, Buxoro) — kompyuterda IELTS, Multilevel (CEFR), Digital SAT va General English mock imtihonlar, onlayn nazorat, o‘qituvchi tekshiruvi va natijalar tahlili.",
     "lmsBadge": "BestWay LMS — kompyuterda mock imtihonlar",
     "takeExam": "Imtihon topshirish",
     "download": {
@@ -5087,7 +5087,7 @@
       "language": "Til: {name}"
     },
     "hero": {
-      "eyebrow": "BestWay Education · Shofirkon, Buxoro · 2007-yildan beri",
+      "eyebrow": "BestWay · Shofirkon, Buxoro · 2007-yildan beri",
       "sloganLead": "Do your",
       "sloganAccent": "best,",
       "sloganRest": "forget the rest.",
@@ -5096,8 +5096,8 @@
       "ctaDemo": "Demo imtihonni sinash",
       "stat1Value": "2007",
       "stat1Label": "yildan beri o‘qitamiz",
-      "stat2Value": "3",
-      "stat2Label": "yo‘nalish: IELTS, Multilevel, SAT",
+      "stat2Value": "4",
+      "stat2Label": "yo‘nalish: IELTS, Multilevel, SAT, General English",
       "stat3Value": "0 so‘m",
       "stat3Label": "daraja testi, A1–C1",
       "preview": {
@@ -5117,16 +5117,19 @@
     "courses": {
       "titleLine1": "Imtihoningizni tanlang.",
       "titleLine2": "Maqsadga birga yetamiz.",
-      "lead": "Uch yo‘nalish, bitta usul: haqiqiy formatda mashq qiling, rasmiy mezonlar bo‘yicha baholaning va sizni ushlab turgan narsani tuzating.",
+      "lead": "To‘rt yo‘nalish, bitta usul: haqiqiy CBT formatida mashq qiling, rasmiy mezonlar bo‘yicha baholaning va zaif nuqtalarni tuzating.",
       "ieltsName": "IELTS",
       "ieltsText": "Academic va General Training. To‘rtala ko‘nikma bo‘yicha jadal tayyorgarlik.",
       "ieltsTarget": "Maqsad: 6.5+ ball",
-      "multilevelName": "Multilevel",
+      "multilevelName": "Multi-Level (CEFR)",
       "multilevelText": "Milliy CEFR sertifikatiga tizimli tayyorgarlik.",
       "multilevelTarget": "Maqsad: B2–C1",
-      "satName": "SAT",
-      "satText": "AQSh universitetlariga kirish — Reading, Writing va Math.",
+      "satName": "Digital SAT",
+      "satText": "AQSh universitetlariga kirish — Bluebook uslubida Reading, Writing va Math.",
       "satTarget": "Maqsad: 1400+",
+      "generalEnglishName": "General English",
+      "generalEnglishText": "A1–C1 daraja va grammatika diagnostikasi, C1–C8 mavzular aniqligi bilan.",
+      "generalEnglishTarget": "Darajalar: A1–C1",
       "tryFormat": "Imtihon formatini sinab ko‘ring",
       "askCourse": "Kurs haqida so‘rash"
     },
@@ -5224,7 +5227,7 @@
       "news": "Yangiliklar",
       "founder": "Asoschi: {name}",
       "established": "{year}-yilda tashkil etilgan",
-      "rights": "© {year} BEST WAY. Barcha huquqlar himoyalangan.",
+      "rights": "© {year} BestWay. Barcha huquqlar himoyalangan.",
       "slogan": "Do your best, forget the rest."
     }
   },

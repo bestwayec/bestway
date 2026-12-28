@@ -12,6 +12,9 @@ import { ContactMap } from "@/components/marketing/home/contact-map";
 import { getSessionRole } from "@/lib/auth";
 import { MobileLandingGate } from "@/components/mobile/mobile-landing-gate";
 import { getGalleryImages, getTeachersPublic } from "@/lib/public-api";
+import { CENTER } from "@/lib/config";
+import { formatPhone } from "@/lib/utils";
+import { buildFaqJsonLd, serializeJsonLd } from "@/seo/structured-data";
 
 export async function generateMetadata({
   params,
@@ -25,47 +28,48 @@ export async function generateMetadata({
   const description = tm("metaDescription");
 
   return {
-    title,
+    title: { absolute: title },
     description,
     keywords: [
-      "bestway",
-      "best way",
+      "BestWay",
       "bestwayec",
       "bestwayec.uz",
-      "bestway education",
-      "bestway o'quv markazi",
-      "best way english",
-      "ielts mock test",
-      "cefr mock test",
-      "dtm milliy sertifikat",
-      "bmb milliy sertifikat",
-      "speaking ai tekshirish",
-      "writing ai baholash",
+      "IELTS mock test",
+      "Multilevel CEFR mock test",
+      "Digital SAT mock exam",
+      "General English CBT",
+      "DTM milliy sertifikat",
+      "BMB milliy sertifikat",
+      "Shofirkon IELTS",
+      "Buxoro IELTS",
     ],
     alternates: {
       canonical: isEn ? "https://bestwayec.uz/en" : "https://bestwayec.uz",
       languages: {
         uz: "https://bestwayec.uz",
         en: "https://bestwayec.uz/en",
+        "x-default": "https://bestwayec.uz",
       },
     },
     openGraph: {
       title,
       description,
       url: isEn ? "https://bestwayec.uz/en" : "https://bestwayec.uz",
-      siteName: "BestWay Education",
-      images: [{ url: "/logo-800.png", width: 800, height: 800, alt: "BestWay Education Center" }],
+      siteName: "BestWay",
+      locale: isEn ? "en_US" : "uz_UZ",
+      type: "website",
     },
   };
 }
 
-/** Home page — design/bestway-home.html. Header and footer (#contact) come from the marketing layout. */
+/** Home page — BestWay landing. Header and footer (#contact) come from the marketing layout. */
 export default async function HomePage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
   setRequestLocale(locale);
 
-  const [t, galleryImages, role] = await Promise.all([
+  const [t, tFaq, galleryImages, role] = await Promise.all([
     getTranslations("home.teachers"),
+    getTranslations("home.faq"),
     getGalleryImages(),
     getSessionRole(),
   ]);
@@ -94,8 +98,21 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           profileUrl: teacher.socialUrl,
         }));
 
+  const faqJsonLd = serializeJsonLd(
+    buildFaqJsonLd([
+      { question: tFaq("q1"), answer: tFaq("a1") },
+      { question: tFaq("q2"), answer: tFaq("a2") },
+      { question: tFaq("q3"), answer: tFaq("a3") },
+      { question: tFaq("q4"), answer: tFaq("a4", { phone: formatPhone(CENTER.phone) }) },
+    ]),
+  );
+
   return (
     <MobileLandingGate locale={locale} isAuthenticated={isAuthenticated}>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: faqJsonLd }}
+      />
       <Hero />
       <Courses />
       <MockExams isAuthenticated={isAuthenticated} />

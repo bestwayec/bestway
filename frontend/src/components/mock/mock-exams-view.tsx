@@ -46,6 +46,8 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState, ErrorState, Skeleton } from "@/components/ui/feedback";
 import { PageHeader } from "@/components/app/page-header";
+import { AnimatePresence, m } from "motion/react";
+import { MOTION_DURATION, MOTION_EASE, SharedTabPill, StaggerGroup, StaggerItem } from "@/components/motion";
 import {
   useConfirmMockPurchase,
   useDeleteMockExam,
@@ -504,21 +506,25 @@ export function MockExamsView() {
                   data-testid={`mock-track-tab-${track.id}`}
                   onClick={() => handleSelectTrack(track.id)}
                   className={cn(
-                    "inline-flex min-h-11 items-center justify-center gap-2 rounded-field px-3.5 py-2 text-sm font-semibold transition-all duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 focus-visible:ring-offset-bg sm:min-h-10 sm:justify-start",
-                    active
-                      ? "bg-surface text-fg shadow-e1 ring-1 ring-border/80"
-                      : "text-fg-muted hover:bg-surface/60 hover:text-fg",
+                    "relative inline-flex min-h-11 items-center justify-center gap-2 rounded-field px-3.5 py-2 text-sm font-semibold transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 focus-visible:ring-offset-bg sm:min-h-10 sm:justify-start",
+                    active ? "text-fg" : "text-fg-muted hover:text-fg",
                   )}
                 >
+                  {active ? (
+                    <SharedTabPill
+                      layoutId="mock-track-switcher-pill"
+                      className="rounded-field border border-brand/25 bg-surface shadow-e1"
+                    />
+                  ) : null}
                   <Icon
-                    className={cn("size-4 shrink-0", active ? "text-brand" : "text-fg-subtle")}
+                    className={cn("relative z-10 size-4 shrink-0", active ? "text-brand" : "text-fg-subtle")}
                     aria-hidden
                   />
-                  <span className="truncate">{tTrack(track.labelKey)}</span>
+                  <span className="relative z-10 truncate">{tTrack(track.labelKey)}</span>
                   <span
                     data-testid={`mock-track-count-${track.id}`}
                     className={cn(
-                      "inline-flex min-w-6 items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums transition-colors duration-fast",
+                      "relative z-10 inline-flex min-w-6 items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums transition-colors duration-fast",
                       active
                         ? "bg-brand-subtle text-brand-subtle-fg"
                         : "bg-surface/80 text-fg-muted",
@@ -552,7 +558,7 @@ export function MockExamsView() {
                         data-testid={`mock-level-pill-${lvl}`}
                         onClick={() => setLevelFilter(lvl)}
                         className={cn(
-                          "min-h-10 rounded-full border px-3.5 text-sm font-medium transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 focus-visible:ring-offset-bg max-sm:min-h-11",
+                          "min-h-10 rounded-full border px-3.5 text-sm font-medium transition-colors duration-fast active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 focus-visible:ring-offset-bg max-sm:min-h-11",
                           selected
                             ? "border-brand bg-brand text-brand-fg shadow-e1"
                             : "border-border bg-surface text-fg-muted hover:border-brand/40 hover:text-fg",
@@ -579,7 +585,7 @@ export function MockExamsView() {
                       aria-pressed={progressFilter === f.id}
                       onClick={() => setProgressFilter(f.id)}
                       className={cn(
-                        "min-h-10 shrink-0 rounded-full border px-3.5 text-sm font-medium tabular-nums transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 focus-visible:ring-offset-bg max-sm:min-h-11",
+                        "min-h-10 shrink-0 rounded-full border px-3.5 text-sm font-medium tabular-nums transition-colors duration-fast active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 focus-visible:ring-offset-bg max-sm:min-h-11",
                         progressFilter === f.id
                           ? "border-fg bg-fg text-bg"
                           : "border-border bg-surface text-fg-muted hover:border-border-strong hover:text-fg",
@@ -627,72 +633,90 @@ export function MockExamsView() {
             <ExamCardSkeleton key={i} />
           ))}
         </div>
-      ) : isGeneralEnglishTab ? (
-        displayedGeExams.length === 0 ? (
-          <EmptyState
-            icon={BookOpenCheck}
-            title={hasActiveFilter ? tCat("noMatch") : tCat("noGeneralEnglish")}
-            action={
-              hasActiveFilter ? (
-                <Button variant="outline" size="sm" onClick={resetActiveFilters}>
-                  <RotateCcw className="size-3.5" aria-hidden />
-                  {tCat("resetFilters")}
-                </Button>
-              ) : undefined
-            }
-          />
-        ) : (
-          <div
-            role="tabpanel"
-            data-testid="mock-ge-exams-grid"
-            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
-          >
-            {displayedGeExams.map((ge) => (
-              <GeneralEnglishExamCard
-                key={ge.id}
-                exam={ge}
-                isStaff={isStaff}
-                onCreateLiveRoom={handleCreateLiveRoom}
-              />
-            ))}
-          </div>
-        )
-      ) : displayedMockExams.length === 0 ? (
-        <EmptyState
-          icon={ClipboardCheck}
-          title={hasActiveFilter ? tCat("noMatch") : t("noExams")}
-          action={
-            hasActiveFilter ? (
-              <Button variant="outline" size="sm" onClick={resetActiveFilters}>
-                <RotateCcw className="size-3.5" aria-hidden />
-                {tCat("resetFilters")}
-              </Button>
-            ) : undefined
-          }
-        />
       ) : (
-        <div
-          role="tabpanel"
-          data-testid={`mock-exams-grid-${activeTrack}`}
-          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
-        >
-          {displayedMockExams.map((e) => (
-            <MockExamCard
-              key={e.id}
-              exam={e}
-              isStaff={isStaff}
-              canDelete={role === "super_admin"}
-              isStudent={isStudent}
-              attempts={attemptsByExamId.get(e.id) ?? EMPTY_ATTEMPTS}
-              progress={progressById.get(e.id)}
-              buying={purchase.isPending && purchase.variables === e.id}
-              starting={start.isPending}
-              onBuy={onBuy}
-              onStart={onStart}
-              onDelete={onDeleteExam}
-            />
-          ))}
-        </div>
+        <AnimatePresence mode="wait" initial={false}>
+          <m.div
+            key={`${activeTrack}-${levelFilter}-${progressFilter}`}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: MOTION_DURATION.fast, ease: MOTION_EASE.out }}
+          >
+            {isGeneralEnglishTab ? (
+              displayedGeExams.length === 0 ? (
+                <EmptyState
+                  icon={BookOpenCheck}
+                  title={hasActiveFilter ? tCat("noMatch") : tCat("noGeneralEnglish")}
+                  action={
+                    hasActiveFilter ? (
+                      <Button variant="outline" size="sm" onClick={resetActiveFilters}>
+                        <RotateCcw className="size-3.5" aria-hidden />
+                        {tCat("resetFilters")}
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div role="tabpanel" data-testid="mock-ge-exams-grid">
+                  <StaggerGroup
+                    immediate
+                    stagger={0.035}
+                    className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                  >
+                    {displayedGeExams.map((ge) => (
+                      <StaggerItem key={ge.id} className="h-full">
+                        <GeneralEnglishExamCard
+                          exam={ge}
+                          isStaff={isStaff}
+                          onCreateLiveRoom={handleCreateLiveRoom}
+                        />
+                      </StaggerItem>
+                    ))}
+                  </StaggerGroup>
+                </div>
+              )
+            ) : displayedMockExams.length === 0 ? (
+              <EmptyState
+                icon={ClipboardCheck}
+                title={hasActiveFilter ? tCat("noMatch") : t("noExams")}
+                action={
+                  hasActiveFilter ? (
+                    <Button variant="outline" size="sm" onClick={resetActiveFilters}>
+                      <RotateCcw className="size-3.5" aria-hidden />
+                      {tCat("resetFilters")}
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              <div role="tabpanel" data-testid={`mock-exams-grid-${activeTrack}`}>
+                <StaggerGroup
+                  immediate
+                  stagger={0.035}
+                  className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                >
+                  {displayedMockExams.map((e) => (
+                    <StaggerItem key={e.id} className="h-full">
+                      <MockExamCard
+                        exam={e}
+                        isStaff={isStaff}
+                        canDelete={role === "super_admin"}
+                        isStudent={isStudent}
+                        attempts={attemptsByExamId.get(e.id) ?? EMPTY_ATTEMPTS}
+                        progress={progressById.get(e.id)}
+                        buying={purchase.isPending && purchase.variables === e.id}
+                        starting={start.isPending}
+                        onBuy={onBuy}
+                        onStart={onStart}
+                        onDelete={onDeleteExam}
+                      />
+                    </StaggerItem>
+                  ))}
+                </StaggerGroup>
+              </div>
+            )}
+          </m.div>
+        </AnimatePresence>
       )}
     </div>
   );
@@ -703,23 +727,23 @@ function ExamCardSkeleton() {
     <Card className="flex h-[296px] flex-col justify-between rounded-card border border-border bg-surface p-5">
       <div className="space-y-3.5">
         <div className="flex items-center gap-2">
-          <Skeleton className="h-6 w-20 rounded-full" />
-          <Skeleton className="h-6 w-24 rounded-full" />
+          <div className="bw-shimmer h-6 w-20 rounded-full" />
+          <div className="bw-shimmer h-6 w-24 rounded-full" />
         </div>
         <div className="space-y-2">
-          <Skeleton className="h-5 w-4/5" />
-          <Skeleton className="h-4 w-3/5" />
+          <div className="bw-shimmer h-5 w-4/5 rounded-chip" />
+          <div className="bw-shimmer h-4 w-3/5 rounded-chip" />
         </div>
         <div className="flex items-center gap-4">
-          <Skeleton className="h-4 w-20" />
-          <Skeleton className="h-4 w-24" />
+          <div className="bw-shimmer h-4 w-20 rounded-chip" />
+          <div className="bw-shimmer h-4 w-24 rounded-chip" />
         </div>
         <div className="grid grid-cols-2 gap-2 border-t border-border pt-3.5">
-          <Skeleton className="h-9 rounded-control" />
-          <Skeleton className="h-9 rounded-control" />
+          <div className="bw-shimmer h-9 rounded-control" />
+          <div className="bw-shimmer h-9 rounded-control" />
         </div>
       </div>
-      <Skeleton className="mt-4 h-11 w-full rounded-control" />
+      <div className="bw-shimmer mt-4 h-11 w-full rounded-control" />
     </Card>
   );
 }
@@ -757,7 +781,7 @@ const GeneralEnglishExamCard = React.memo(function GeneralEnglishExamCard({
       interactive
       data-testid={`mock-ge-card-${exam.id}`}
       className={cn(
-        "flex h-full flex-col justify-between rounded-card border bg-surface p-5 transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-e1",
+        "bw-card-interactive flex h-full flex-col justify-between rounded-card border bg-surface p-5",
         isEntry ? "border-brand/35" : "border-border",
       )}
     >
@@ -1033,7 +1057,7 @@ export const MockExamCard = React.memo(function MockExamCard({
   return (
     <Card
       interactive
-      className="flex h-full flex-col justify-between rounded-card border border-border bg-surface p-5 transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-e1"
+      className="bw-card-interactive flex h-full flex-col justify-between rounded-card border border-border bg-surface p-5"
       data-testid={`mock-card-${exam.id}`}
     >
       <div className="space-y-3">

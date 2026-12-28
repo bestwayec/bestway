@@ -17,9 +17,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState, ErrorState, Skeleton } from "@/components/ui/feedback";
 import { PageHeader } from "@/components/app/page-header";
+import { SharedTabPill } from "@/components/motion";
 import { PreviewDialog } from "@/components/exam-builder/PreviewDialog";
 import { ConfirmDialog } from "@/components/exam-builder/ConfirmDialog";
 import { JsonImportDialog } from "@/components/exam-builder/JsonImportDialog";
@@ -382,25 +382,44 @@ export function ExamBuilderList() {
       />
 
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as StatusTab)} className="w-full sm:w-auto">
-          <TabsList className="grid w-full grid-cols-3 sm:flex sm:w-auto" aria-label={tx(t, "lifecycleFilter", "Exam status")}>
-            <TabsTrigger panel={false} value="all" className="min-h-9 truncate px-2 text-xs sm:text-sm">
-              {tx(t, "tabAll", "All")} ({counts.all})
-            </TabsTrigger>
-            <TabsTrigger panel={false} value="drafts" className="min-h-9 truncate px-2 text-xs sm:text-sm">
-              {tx(t, "tabDrafts", "Drafts")} ({counts.drafts})
-            </TabsTrigger>
-            <TabsTrigger panel={false} value="published" className="min-h-9 truncate px-2 text-xs sm:text-sm">
-              {tx(t, "tabPublished", "Published")} ({counts.published})
-            </TabsTrigger>
-            <TabsTrigger panel={false} value="validated" className="min-h-9 truncate px-2 text-xs sm:text-sm">
-              {tx(t, "lifecycleValidated", "Validated")} ({counts.validated})
-            </TabsTrigger>
-            <TabsTrigger panel={false} value="archived" className="min-h-9 truncate px-2 text-xs sm:text-sm">
-              {tx(t, "lifecycleArchived", "Archived")} ({counts.archived})
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <div
+          role="tablist"
+          aria-label={tx(t, "lifecycleFilter", "Exam status")}
+          className="grid w-full grid-cols-3 gap-1 rounded-control border border-border bg-bg-subtle p-1 sm:inline-flex sm:w-auto"
+        >
+          {(
+            [
+              { id: "all", label: `${tx(t, "tabAll", "All")} (${counts.all})` },
+              { id: "drafts", label: `${tx(t, "tabDrafts", "Drafts")} (${counts.drafts})` },
+              { id: "published", label: `${tx(t, "tabPublished", "Published")} (${counts.published})` },
+              { id: "validated", label: `${tx(t, "lifecycleValidated", "Validated")} (${counts.validated})` },
+              { id: "archived", label: `${tx(t, "lifecycleArchived", "Archived")} (${counts.archived})` },
+            ] as const
+          ).map((st) => {
+            const active = tab === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(st.id)}
+                className={cn(
+                  "relative min-h-9 truncate rounded-field px-3 text-xs font-semibold tabular-nums transition-colors sm:text-sm",
+                  active ? "text-fg" : "text-fg-muted hover:text-fg",
+                )}
+              >
+                {active ? (
+                  <SharedTabPill
+                    layoutId="exam-builder-status-pill"
+                    className="rounded-field border border-brand/25 bg-surface shadow-e1"
+                  />
+                ) : null}
+                <span className="relative z-10">{st.label}</span>
+              </button>
+            );
+          })}
+        </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as BuilderTypeFilter)}>
             <SelectTrigger className="h-10 w-full min-w-0 sm:w-44" aria-label={tx(t, "filterType", "Filter by type")}>

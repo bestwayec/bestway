@@ -1,4 +1,10 @@
+import type { Metadata } from "next";
 import { setRequestLocale } from "next-intl/server";
+import { PRIVATE_ROBOTS } from "@/seo/structured-data";
+
+export const metadata: Metadata = {
+  robots: PRIVATE_ROBOTS,
+};
 
 /**
  * Chromeless group for full-screen experiences (demo exam runner).

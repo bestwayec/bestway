@@ -23,7 +23,7 @@ export function AppTopbar({ role }: { role: Role }) {
   return (
     <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 sm:gap-3 border-b border-border bg-bg/95 px-3 sm:px-6 backdrop-blur">
       <div className="flex min-w-0 items-center gap-3">
-        <Link href="/" className="lg:hidden" aria-label="BESTWAY EC">
+        <Link href="/" className="lg:hidden" aria-label="BestWay">
           <Brand showText={false} />
         </Link>
         <h1 className="hidden truncate text-base font-semibold text-fg lg:block">

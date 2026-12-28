@@ -112,9 +112,9 @@ export const IsolatedCountdownTimer = React.memo(function IsolatedCountdownTimer
         data-timer-alert={alert}
         data-timer-tone={tone}
         className={cn(
-          "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold tabular-nums transition-colors",
+          "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums transition-colors",
           tone === "danger"
-            ? "border-danger-border bg-danger-bg text-danger"
+            ? "border-danger-border bg-danger-bg text-danger ring-1 ring-danger/35"
             : tone === "warning"
               ? "border-warning-border bg-warning-bg text-warning"
               : "border-border bg-bg-subtle text-fg",
@@ -228,7 +228,7 @@ export const IsolatedDeadlineTimer = React.memo(function IsolatedDeadlineTimer({
         aria-label={`${label}: 00:00`}
         data-timer-tone="danger"
         data-timer-alert="none"
-        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border border-danger-border bg-danger-bg px-2.5 text-xs font-semibold text-danger"
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border border-danger-border bg-danger-bg px-2.5 font-mono text-xs font-semibold text-danger"
       >
         <Clock className="size-3.5" aria-hidden />
         {timeUpLabel}
@@ -244,9 +244,9 @@ export const IsolatedDeadlineTimer = React.memo(function IsolatedDeadlineTimer({
     <span className="relative inline-flex shrink-0">
       <span
         className={cn(
-          "inline-flex h-9 items-center gap-1.5 rounded-control border px-2 text-sm font-semibold tabular-nums transition-colors duration-base sm:px-2.5 sm:text-base md:h-8",
+          "inline-flex h-9 items-center gap-1.5 rounded-control border px-2 font-mono text-sm font-semibold tabular-nums transition-colors duration-base sm:px-2.5 sm:text-base md:h-8",
           tone === "danger"
-            ? "border-danger-border bg-danger-bg text-danger"
+            ? "border-danger-border bg-danger-bg text-danger ring-1 ring-danger/35"
             : tone === "warning"
               ? "border-warning-border bg-warning-bg text-warning"
               : "border-border bg-surface text-fg",

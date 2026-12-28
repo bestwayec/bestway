@@ -44,8 +44,9 @@ export function SiteFooter() {
           <div className="flex flex-[1_1_420px] flex-wrap gap-x-12 gap-y-8">
             <FooterColumn label={t("coursesLabel")}>
               <Link href="/#courses" className={link}>IELTS</Link>
-              <Link href="/#courses" className={link}>Multilevel</Link>
-              <Link href="/#courses" className={link}>SAT</Link>
+              <Link href="/#courses" className={link}>Multi-Level (CEFR)</Link>
+              <Link href="/#courses" className={link}>Digital SAT</Link>
+              <Link href="/#courses" className={link}>General English</Link>
             </FooterColumn>
             <FooterColumn label={t("platformLabel")}>
               <Link href="/login" className={link}>{t("signIn")}</Link>
@@ -66,12 +67,12 @@ export function SiteFooter() {
         </div>
       </div>
 
-      {/* Sized in vw so the whole word always fits the viewport; capped at the design's 290px. */}
+      {/* Sized in vw so the whole word always fits the viewport; capped at 280px. */}
       <p
         aria-hidden
-        className="font-display m-0 pt-2 pb-8 text-center text-[min(18vw,290px)] leading-[0.9] font-extrabold tracking-[-0.03em] whitespace-nowrap text-brand select-none"
+        className="font-display m-0 pt-2 pb-8 text-center text-[min(19vw,280px)] leading-[0.9] font-extrabold tracking-[-0.03em] whitespace-nowrap text-fg select-none"
       >
-        BEST <span className="text-bw-gold">WAY</span>
+        Best<span className="text-brand">Way</span>
       </p>
     </footer>
   );

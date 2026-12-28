@@ -7,6 +7,7 @@ import { AppTopbar } from "@/components/app/app-topbar";
 import { CommandPalette } from "@/components/app/command-palette";
 import { MobileNav } from "@/components/app/mobile-nav";
 import { TeacherGuardAlertsProvider } from "@/components/app/teacher-guard-alerts";
+import { PageTransition } from "@/components/motion";
 import type { Role } from "@/lib/types";
 
 export function AppLayoutShell({
@@ -54,7 +55,9 @@ export function AppLayoutShell({
         <AppSidebar role={role} />
         <div className="flex min-w-0 flex-1 flex-col">
           <AppTopbar role={role} />
-          <main className="min-w-0 flex-1 px-4 pt-6 pb-32 sm:px-6 sm:pb-36 lg:pb-8">{children}</main>
+          <main className="min-w-0 flex-1 px-4 pt-6 pb-32 sm:px-6 sm:pb-36 lg:pb-8">
+            <PageTransition transitionKey={pathname}>{children}</PageTransition>
+          </main>
         </div>
         <MobileNav role={role} />
         <CommandPalette role={role} />

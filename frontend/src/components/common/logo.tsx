@@ -33,7 +33,7 @@ export function WingedEmblem({
   return (
     <Image
       src="/brand/bestway-icon.png"
-      alt="Best Way"
+      alt="BestWay"
       width={48}
       height={48}
       className={cn(

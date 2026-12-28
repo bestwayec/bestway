@@ -1,46 +1,44 @@
 @import "tailwindcss";
-/* Inter (OFL) beyond the preloaded Latin file: Latin Extended and Cyrillic faces, fetched only when a page
-   contains those characters (unicode-range). The Latin face itself comes from next/font in layout.tsx. */
+/* Inter & JetBrains Mono (OFL) beyond the preloaded Latin files: Latin Extended and Cyrillic faces,
+   fetched locally only when a page contains those characters (unicode-range). Preloaded Latin faces
+   come from next/font/local in layout.tsx (100% offline, zero Google Fonts CDN). */
 @import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * BESTWAY LMS — Soddalashtirilgan toza dizayn tizimi (Light & Dark)
- * 1 asosiy brand yashil rang + neytral kulrang shkala + qizil (xato), yashil (muvaffaqiyat).
- * Neon, gradient, glow va soya effektlari olib tashlangan.
+ * BestWay — Crisp Green & White (Light) + Deep Obsidian-Emerald (Dark) Semantic Design System.
+ * Zero hardcoded component hexes; every contrast pair verified >= WCAG AA (src/design-system.spec.ts).
  */
 :root {
-  /* Redesign 2026-11 (docs/design/DIRECTION.md): warm "paper" neutrals, one brand green.
-     WCAG (computed, src/design-system.spec.ts): fg ≥ 15.6:1, fg-muted ≥ 6.8:1, fg-subtle ≥ 5.2:1 on
-     bg / bg-subtle / surface / surface-hover; input-border 3.6:1 on surface (non-text 3:1). */
-  --bg: #fafaf9;
-  --bg-subtle: #f4f4f2;
+  /* Light mode: pure white surfaces on whisper-clean emerald-tinted neutral canvas. */
+  --bg: #fbfcfb;
+  --bg-subtle: #f4f7f5;
   --surface: #ffffff;
-  --surface-hover: #f4f4f1;
+  --surface-hover: #f2f6f3;
   --surface-elevated: #ffffff;
 
-  --fg: #18181b;
-  --fg-muted: #52525b;
-  --fg-subtle: #63636b;
+  --fg: #0d1711;
+  --fg-muted: #415046;
+  --fg-subtle: #54655a;
 
-  --border: #e7e5e4;
-  --border-strong: #d6d3d1;
-  --input-border: #8c8781;
+  --border: #e3eae5;
+  --border-strong: #c8d5cc;
+  --input-border: #7a8b80;
 
-  /* Owner-approved brand green (2026-11-14). WCAG (computed): white on brand 5.0:1, white on
-     brand-hover 7.1:1, brand-subtle-fg on brand-subtle 6.8:1, brand text on surface-hover 4.55:1. */
+  /* BestWay Emerald Green (matching the winged crest logo). WCAG: white on brand 5.02:1,
+     white on brand-hover 7.1:1, brand-subtle-fg on brand-subtle 7.5:1. */
   --brand: #15803d;
-  /* Single-series chart mark; validated (dataviz validator) against the light surface. */
   --chart-series: #16a34a;
   --brand-hover: #166534;
   --brand-fg: #ffffff;
-  --brand-subtle: #f0fdf4;
-  --brand-subtle-fg: #166534;
+  --brand-subtle: #ecfdf3;
+  --brand-subtle-fg: #14532d;
 
   --accent: #16a34a;
   --accent-fg: #ffffff;
-  --accent-subtle: #f0fdf4;
+  --accent-subtle: #ecfdf3;
 
   --orange: #ea580c;
   --orange-fg: #ffffff;
@@ -49,7 +47,7 @@
   --highlight: #16a34a;
 
   --success: #15803d;
-  --success-bg: #f0fdf4;
+  --success-bg: #ecfdf3;
   --success-border: #bbf7d0;
 
   --danger: #b91c1c;
@@ -66,42 +64,40 @@
   --info-bg: #f0f9ff;
   --info-border: #bae6fd;
 
-  /* Elevation: flat cards (border only); shadows only for what floats. Never coloured. */
-  --shadow-1: 0 1px 2px rgb(24 24 27 / 0.06);
-  --shadow-2: 0 4px 12px rgb(24 24 27 / 0.08), 0 1px 3px rgb(24 24 27 / 0.06);
-  --shadow-3: 0 16px 40px rgb(24 24 27 / 0.14), 0 2px 6px rgb(24 24 27 / 0.08);
+  /* Elevation: crisp hairline borders; neutral elevation shadows only for floating surfaces. */
+  --shadow-1: 0 1px 2px rgb(13 23 17 / 0.05);
+  --shadow-2: 0 6px 18px rgb(13 23 17 / 0.07), 0 1px 3px rgb(13 23 17 / 0.05);
+  --shadow-3: 0 18px 44px rgb(13 23 17 / 0.13), 0 2px 6px rgb(13 23 17 / 0.07);
 
   color-scheme: light;
 }
 
 .dark {
-  /* Deeper, less blue dark theme for long reading. WCAG (computed): fg ≥ 14.7:1, fg-muted ≥ 7.1:1,
-     fg-subtle ≥ 5.1:1, danger ≥ 5.8:1 on every background. */
-  --bg: #0b0f0d;
-  --bg-subtle: #111613;
-  --surface: #141a17;
-  --surface-hover: #1b221e;
-  --surface-elevated: #19201c;
+  /* Dark mode: deep obsidian-emerald surfaces with luminous BestWay Green accents. */
+  --bg: #070c09;
+  --bg-subtle: #0d1410;
+  --surface: #111a14;
+  --surface-hover: #17231c;
+  --surface-elevated: #152019;
 
-  --fg: #f4f4f2;
-  --fg-muted: #a8aea9;
-  --fg-subtle: #8b928d;
+  --fg: #f4f7f5;
+  --fg-muted: #a6b5ac;
+  --fg-subtle: #87988e;
 
-  --border: #232b26;
-  --border-strong: #34403a;
-  --input-border: #66716a;
+  --border: #1e2c23;
+  --border-strong: #2d4034;
+  --input-border: #66786d;
 
   --brand: #22c55e;
-  /* #22c55e is too light for a chart mark on the dark surface (lightness band); #16a34a passes. */
   --chart-series: #16a34a;
-  --brand-hover: #16a34a;
-  --brand-fg: #052e16;
-  --brand-subtle: #14532d40;
+  --brand-hover: #4ade80;
+  --brand-fg: #041a0c;
+  --brand-subtle: #14532d48;
   --brand-subtle-fg: #4ade80;
 
   --accent: #22c55e;
-  --accent-fg: #052e16;
-  --accent-subtle: #14532d40;
+  --accent-fg: #041a0c;
+  --accent-subtle: #14532d48;
 
   --orange: #f97316;
   --orange-fg: #431407;
@@ -110,7 +106,7 @@
   --highlight: #22c55e;
 
   --success: #22c55e;
-  --success-bg: #14532d40;
+  --success-bg: #14532d48;
   --success-border: #166534;
 
   --danger: #f87171;
@@ -127,52 +123,48 @@
   --info-bg: #082f4940;
   --info-border: #075985;
 
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-2: 0 6px 16px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.4);
-  --shadow-3: 0 20px 48px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.4);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.42);
+  --shadow-2: 0 8px 20px rgb(0 0 0 / 0.48), 0 1px 3px rgb(0 0 0 / 0.4);
+  --shadow-3: 0 22px 52px rgb(0 0 0 / 0.58), 0 2px 8px rgb(0 0 0 / 0.42);
 
   color-scheme: dark;
 }
 
 /*
- * Marketing pages (home, /news, /demo, /desktop, /download) — always dark, BestWay landing palette
- * (design/bestway-home.html). Applied together with `.dark` on the marketing layout wrapper, so the
- * semantic tokens below override the app's dark theme only inside that subtree; the app and dashboard keep
- * the light/dark toggle. Contrast (computed): fg 16.1:1, fg-muted 10.3:1, fg-subtle 7.0:1 on bg;
- * fg-subtle 6.4:1 on surface; brand-fg on brand 9.6:1.
+ * Marketing pages (home, /news, /demo, /desktop, /download) — deep obsidian-emerald landing theme.
  */
 .bw-landing {
-  --bg: #0a0f0c;
-  --bg-subtle: #0e1511;
-  --surface: #111814;
-  --surface-hover: #16201a;
-  --surface-elevated: #141c17;
+  --bg: #070d0a;
+  --bg-subtle: #0c1410;
+  --surface: #101914;
+  --surface-hover: #15211a;
+  --surface-elevated: #141f18;
 
-  --fg: #e8efea;
-  --fg-muted: #b4c1b9;
-  --fg-subtle: #8fa197;
+  --fg: #f1f6f3;
+  --fg-muted: #b3c2b9;
+  --fg-subtle: #8ca094;
 
-  --border: #1c2620;
-  --border-strong: #26332b;
-  --input-border: #5e6f65;
+  --border: #1b2820;
+  --border-strong: #27392e;
+  --input-border: #5e7266;
 
   --brand: #22c55e;
   --brand-hover: #4ade80;
   --brand-fg: #04130a;
-  --brand-subtle: #16301f;
+  --brand-subtle: #143220;
   --brand-subtle-fg: #4ade80;
 
   --accent: #22c55e;
   --accent-fg: #04130a;
-  --accent-subtle: #16301f;
+  --accent-subtle: #143220;
 
   --orange: #f5b83d;
   --orange-fg: #1a1408;
   --orange-subtle: #1a1408;
 
   /* Landing-only tokens */
-  --bw-line-strong: #2e3d34;
-  --bw-dim: #5e6f65;
+  --bw-line-strong: #2d4034;
+  --bw-dim: #62756a;
   --bw-gold: #f5b83d;
   --bw-gold-surface: #1a1408;
   --bw-gold-border: #3a2c10;
@@ -292,6 +284,7 @@ body:has(.bw-landing) {
   --color-info-border: var(--info-border);
 
   --font-sans: var(--font-inter), "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-display: var(--font-landing-display), "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
   --font-landing: var(--font-landing-body), "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
 
@@ -376,6 +369,7 @@ body:has(.bw-landing) {
     background: var(--bg);
     color: var(--fg);
     -webkit-font-smoothing: antialiased;
+    font-size-adjust: from-font;
     overflow-x: clip;
     overflow-wrap: break-word;
     font-size: 16px;
@@ -567,6 +561,85 @@ body:has(.bw-landing) {
     outline: 2px solid var(--brand);
     outline-offset: 2px;
     border-radius: 3px;
+  }
+
+  /* BestWay ambient emerald surface depth (zero hardcoded hexes). */
+  .bw-ambient-surface {
+    background-image: radial-gradient(
+      ellipse 78% 48% at 50% -12%,
+      color-mix(in srgb, var(--brand) 9%, transparent),
+      transparent 70%
+    );
+  }
+
+  /* Tactile card surface with crisp BestWay Green edge-glow border transition on hover. */
+  .bw-card-interactive {
+    transition:
+      transform var(--duration-base) var(--ease-out),
+      border-color var(--duration-base) var(--ease-out),
+      box-shadow var(--duration-base) var(--ease-out),
+      background-color var(--duration-fast) var(--ease-out);
+  }
+  .bw-card-interactive:hover {
+    border-color: color-mix(in srgb, var(--brand) 48%, var(--border));
+    box-shadow: var(--shadow-2);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .bw-card-interactive:hover {
+      transform: translateY(-2px);
+    }
+  }
+
+  /* Semantic skeleton shimmer (GPU transform only, static when reduced-motion is requested). */
+  .bw-shimmer {
+    position: relative;
+    overflow: hidden;
+    background-color: var(--bg-subtle);
+  }
+  .bw-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--fg) 6%, transparent) 50%,
+      transparent 100%
+    );
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .bw-shimmer::after {
+      animation: bw-shimmer-sweep 1.5s var(--ease-out) infinite;
+    }
+  }
+
+  /* Minimal live radar pulse ring (GPU transform + opacity, opt-in for non-reduced motion). */
+  .bw-radar-ring {
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .bw-radar-ring {
+      animation: bw-radar-ping 2.1s cubic-bezier(0, 0, 0.2, 1) infinite;
+    }
+  }
+}
+
+@keyframes bw-shimmer-sweep {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes bw-radar-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  75%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
   }
 }
 

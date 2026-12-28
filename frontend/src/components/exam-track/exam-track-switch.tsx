@@ -5,10 +5,11 @@ import { useTranslations } from "next-intl";
 import { Loader2, Lock } from "lucide-react";
 import { useExamPrograms, useSetExamPrograms, type ExamProgram } from "@/hooks/use-exam-programs";
 import { Skeleton } from "@/components/ui/feedback";
+import { SharedTabPill } from "@/components/motion";
 import { cn } from "@/lib/utils";
 
 /**
- * The catalogue's track switch: one segmented control, IELTS | Multi-Level. A track the student is
+ * The catalogue's track switch: one segmented control, IELTS | Multi-Level | SAT. A track the student is
  * not enrolled in (staff-assigned centres) is shown locked. The profile page keeps the full cards.
  */
 export function ExamTrackSwitch() {
@@ -41,13 +42,21 @@ export function ExamTrackSwitch() {
                 disabled={!selectable || save.isPending}
                 onClick={() => { if (!active) save.mutate({ ...current, activeProgram: program }); }}
                 className={cn(
-                  "inline-flex min-h-10 items-center gap-1.5 rounded-field px-4 text-sm font-semibold transition-colors duration-fast disabled:cursor-not-allowed",
-                  active ? "bg-surface text-fg shadow-e1" : "text-fg-muted hover:text-fg disabled:opacity-60",
+                  "relative inline-flex min-h-10 items-center gap-1.5 rounded-field px-4 text-sm font-semibold transition-colors duration-fast disabled:cursor-not-allowed",
+                  active ? "text-fg" : "text-fg-muted hover:text-fg disabled:opacity-60",
                 )}
               >
-                {pending && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
-                {!selectable && <Lock className="size-3.5" aria-hidden />}
-                {name}
+                {active ? (
+                  <SharedTabPill
+                    layoutId="bw-exam-track-switch-pill"
+                    className="rounded-field border border-brand/25 bg-surface shadow-e1"
+                  />
+                ) : null}
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  {pending && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+                  {!selectable && <Lock className="size-3.5" aria-hidden />}
+                  {name}
+                </span>
               </button>
             </span>
           );

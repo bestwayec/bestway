@@ -5,19 +5,21 @@ import localFont from "next/font/local";
  * Only the marketing layout and its portalled overlays use them, so app routes never preload them.
  */
 const display = localFont({
-  src: "../../node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2",
+  src: "../app/fonts/bricolage-grotesque-latin-wght-normal.woff2",
   weight: "200 800",
   variable: "--font-landing-display",
   display: "swap",
+  preload: true,
   fallback: ["system-ui", "sans-serif"],
   adjustFontFallback: "Arial",
 });
 
 const body = localFont({
-  src: "../../node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2",
+  src: "../app/fonts/manrope-latin-wght-normal.woff2",
   weight: "200 800",
   variable: "--font-landing-body",
   display: "swap",
+  preload: true,
   fallback: ["system-ui", "sans-serif"],
   adjustFontFallback: "Arial",
 });
