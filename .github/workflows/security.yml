@@ -1,0 +1,39 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          VER=8.21.2
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz" | tar -xz -C /tmp gitleaks
+          sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
+
+      - name: Run gitleaks scan
+        run: gitleaks detect --source . --no-banner --redact --exit-code 1
+
+      - name: Fail if tracked secret files exist
+        run: |
+          TRACKED=$(git ls-files | grep -Ei '(^|/)(\.env($|\.)|.*\.pem$|.*\.key$|.*\.db$|.*\.sqlite3?$|.*\.dump$)' | grep -vEi '\.env\.(example|sample|template)$' || true)
+          if [ -n "$TRACKED" ]; then
+            echo "ERROR: tracked secret/binary file detected:"
+            echo "$TRACKED"
+            exit 1
+          fi
+          echo "No tracked secret files."

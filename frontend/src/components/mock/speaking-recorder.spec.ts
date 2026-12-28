@@ -60,10 +60,10 @@ class FakeRecorder {
 let host: HTMLDivElement;
 let root: Root;
 let mounted: boolean;
-let getUserMedia: ReturnType<typeof vi.fn>;
-let stopTrack: ReturnType<typeof vi.fn>;
+let getUserMedia: ReturnType<typeof vi.fn<() => Promise<MediaStream>>>;
+let stopTrack: ReturnType<typeof vi.fn<() => void>>;
 let input: MediaStream;
-let startPhase: ReturnType<typeof vi.fn>;
+let startPhase: ReturnType<typeof vi.fn<() => Promise<MediaPhase>>>;
 
 async function render(kind: 'legacy' | 'multilevel' = 'legacy', timed = false) {
   await act(async () => root.render(kind === 'legacy'

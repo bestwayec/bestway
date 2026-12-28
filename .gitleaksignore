@@ -1,0 +1,29 @@
+# Verified false positives and test fixtures (0 real secrets across 1097 commits):
+# - exam_import_templates/*.json: template media keys ('ielts-speaking-*', 'multilevel-*')
+# - seed_cd_record_mock_1.py: image asset key ('speaking_part*')
+# - test_milestone3_teacher_grading_gradebook.py & historical ci.yml: test/CI JWT fixtures
+578a61fb68af107eea76c64604d61d0bd15cbb58:.github/workflows/ci.yml:generic-api-key:33
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/ielts-academic-full.json:generic-api-key:1588
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/ielts-academic-full.json:generic-api-key:1610
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/ielts-academic-full.json:generic-api-key:1632
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/ielts-speaking.json:generic-api-key:37
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/ielts-speaking.json:generic-api-key:59
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/ielts-speaking.json:generic-api-key:81
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-full.json:generic-api-key:1526
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-full.json:generic-api-key:1537
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-full.json:generic-api-key:1548
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-full.json:generic-api-key:1571
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-full.json:generic-api-key:1582
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-full.json:generic-api-key:1593
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-full.json:generic-api-key:1617
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-full.json:generic-api-key:1640
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-speaking.json:generic-api-key:105
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-speaking.json:generic-api-key:129
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-speaking.json:generic-api-key:152
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-speaking.json:generic-api-key:38
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-speaking.json:generic-api-key:49
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-speaking.json:generic-api-key:60
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-speaking.json:generic-api-key:83
+6262f060230106c42f58f4e050c73bb2e9a19e6e:backend-django/tests/fixtures/exam_import_templates/multilevel-speaking.json:generic-api-key:94
+8a9bd4ec057ed0e28865879243072337bb994db5:backend-django/tests/test_milestone3_teacher_grading_gradebook.py:generic-api-key:194
+b92405a8e86e297c3668e9772d6c10fcdede4ffb:backend-django/apps/core/management/commands/seed_cd_record_mock_1.py:generic-api-key:900
