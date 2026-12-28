@@ -89,7 +89,7 @@ export function CertificateModal({ attempt, open, onClose }: CertificateModalPro
           {/* Header Branding */}
           <div className="text-center space-y-1 mb-6">
             <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-emerald-400 bg-emerald-950/60 px-3 py-1 rounded-full border border-emerald-800/40">
-              <ShieldCheck className="size-3.5" /> BestWay Education Assessment Center
+              <ShieldCheck className="size-3.5" /> BestWay Assessment Center
             </div>
             <h1 className="text-2xl font-black tracking-tight text-white uppercase mt-2">
               {isPartial ? (isIelts ? "IELTS Practice Performance Report" : "Multi-Level Skill Practice Report") : "Mock Examination Report"}

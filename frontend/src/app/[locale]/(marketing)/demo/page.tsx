@@ -17,6 +17,8 @@ const MOCK_TYPE_LABEL: Record<MockExamType, string> = {
   sat: "Digital SAT",
 };
 
+import { buildLocaleAlternates } from "@/seo/structured-data";
+
 export async function generateMetadata({
   params,
 }: {
@@ -24,7 +26,22 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = await getTranslations({ locale, namespace: "marketing" });
-  return { title: t("demoTitle") };
+  const title = t("demoTitle");
+  const description = t("demoHeroSubtitle");
+  const alternates = buildLocaleAlternates("/demo", locale);
+  return {
+    title,
+    description,
+    alternates,
+    openGraph: {
+      title: `${title} | BestWay`,
+      description,
+      url: alternates.canonical,
+      siteName: "BestWay",
+      locale: locale === "en" ? "en_US" : "uz_UZ",
+      type: "website",
+    },
+  };
 }
 
 export default async function DemoListingPage({ params }: { params: Promise<{ locale: string }> }) {

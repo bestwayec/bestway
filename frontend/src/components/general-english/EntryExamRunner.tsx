@@ -40,6 +40,7 @@ import {
 } from "@/lib/entry-exam";
 import { ExamQuestionNavigator, type NavigatorSection } from "./ExamQuestionNavigator";
 import { ExamResultsReview, type ReviewItemViewModel } from "./ExamResultsReview";
+import { AnimatedNumber, AnimatedProgressBar, CircularProgressRing } from "@/components/motion";
 import { cn } from "@/lib/utils";
 
 type EntryPartKey = "partA" | "partB" | "partC" | "partD";
@@ -631,32 +632,42 @@ export function EntryExamRunner({
           </div>
         )}
 
-        <Card className="space-y-4 border-brand/30 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">{result.examTitle}</p>
-              <div className="mt-2 flex flex-wrap items-center gap-2.5">
-                {isPendingAi ? (
-                  <Badge variant="info" className="gap-1.5 text-xs font-bold">
-                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                    {t("entryAiGradingInProgress")}
+        <Card className={cn("space-y-4 p-5", result.passed ? "border-brand/45 bg-surface" : "border-border bg-surface")}>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-start gap-4">
+              <CircularProgressRing
+                value={result.percent}
+                size={68}
+                strokeWidth={5.5}
+                tone={isPendingAi ? "brand" : result.passed ? "success" : "danger"}
+                ariaLabel={result.examTitle}
+                label={<span className="text-sm font-extrabold">{Math.round(result.percent)}%</span>}
+              />
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">{result.examTitle}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                  {isPendingAi ? (
+                    <Badge variant="info" className="gap-1.5 text-xs font-bold">
+                      <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                      {t("entryAiGradingInProgress")}
+                    </Badge>
+                  ) : (
+                    <Badge
+                      variant={result.passed ? "success" : "danger"}
+                      data-testid="entry-pass-fail-badge"
+                      className="gap-1 text-xs font-bold"
+                    >
+                      <Award className="size-3.5" aria-hidden />
+                      {result.passed ? t("entryPassed") : t("entryFailed")}
+                    </Badge>
+                  )}
+                  <Badge variant="outline" className="font-mono tabular-nums">
+                    <AnimatedNumber value={result.totalScore} />/{result.maxScore} ({result.percent}%)
                   </Badge>
-                ) : (
-                  <Badge
-                    variant={result.passed ? "success" : "danger"}
-                    data-testid="entry-pass-fail-badge"
-                    className="gap-1 text-xs font-bold"
-                  >
-                    <Award className="size-3.5" aria-hidden />
-                    {result.passed ? t("entryPassed") : t("entryFailed")}
-                  </Badge>
-                )}
-                <Badge variant="outline" className="tabular-nums">
-                  {result.totalScore}/{result.maxScore} ({result.percent}%)
-                </Badge>
-                <span className="text-xs text-fg-muted">
-                  {t("entryPassingThreshold", { percent: result.passingScorePercent })}
-                </span>
+                  <span className="text-xs text-fg-muted">
+                    {t("entryPassingThreshold", { percent: result.passingScorePercent })}
+                  </span>
+                </div>
               </div>
             </div>
             <Button
@@ -668,6 +679,7 @@ export function EntryExamRunner({
                 setResult(null);
                 setAutoSubmittedByViolations(false);
               }}
+              className="active:scale-[0.98]"
             >
               <RotateCcw className="size-3.5" aria-hidden />
               {t("retakeExam")}
@@ -688,14 +700,14 @@ export function EntryExamRunner({
                 <div key={key} className="rounded-field border border-border bg-bg-subtle p-3">
                   <div className="flex items-center justify-between gap-2 text-xs font-semibold text-fg-muted">
                     <span>{label}</span>
-                    <span className="tabular-nums text-fg">{pct}%</span>
+                    <span className="font-mono tabular-nums text-fg">
+                      <AnimatedNumber value={pct} suffix="%" />
+                    </span>
                   </div>
-                  <p className="mt-1 text-base font-bold tabular-nums text-fg">
+                  <p className="mt-1 font-mono text-base font-bold tabular-nums text-fg">
                     {score}/{max}
                   </p>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-border">
-                    <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
-                  </div>
+                  <AnimatedProgressBar value={pct} tone="auto" className="mt-2 h-1.5 bg-border" />
                 </div>
               );
             })}

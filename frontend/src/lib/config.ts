@@ -3,8 +3,8 @@
  * uchun faqat shu faylni tahrirlang.
  */
 export const CENTER = {
-  name: "BEST WAY",
-  shortName: "BESTWAY",
+  name: "BestWay",
+  shortName: "BestWay",
   tagline: "Ingliz tili va xalqaro imtihonlarga tayyorlov markazi",
   founder: "Aziz Akhtamov",
   established: 2007,

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/components/theme-provider";
+import { MotionProvider } from "@/components/motion/MotionProvider";
 import { Toaster } from "sonner";
 import { AUTH_CONTEXT_STORAGE } from "@/lib/auth-context";
 import { ApiError } from "@/lib/api-client";
@@ -48,18 +49,20 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider attribute="class" defaultTheme="light" storageKey="theme" disableTransitionOnChange>
-        {children}
-        <Toaster
-          position="top-center"
-          toastOptions={{
-            classNames: {
-              toast: "!bg-surface !text-fg !border-border !rounded-card !shadow-e2 !font-sans",
-              description: "!text-fg-muted",
-              success: "!text-success",
-              error: "!text-danger",
-            },
-          }}
-        />
+        <MotionProvider>
+          {children}
+          <Toaster
+            position="top-center"
+            toastOptions={{
+              classNames: {
+                toast: "!bg-surface !text-fg !border-border !rounded-card !shadow-e2 !font-sans",
+                description: "!text-fg-muted",
+                success: "!text-success",
+                error: "!text-danger",
+              },
+            }}
+          />
+        </MotionProvider>
       </ThemeProvider>
     </QueryClientProvider>
   );

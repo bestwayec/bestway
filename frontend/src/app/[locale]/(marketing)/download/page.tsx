@@ -9,37 +9,39 @@ export async function generateMetadata({
   const { locale } = await params;
   const isEn = locale === "en";
   const title = isEn
-    ? "Download BestWay App (Windows, macOS, Linux, Android APK) | BestWay"
-    : "BestWay Ilovasini Yuklab Olish (Windows, macOS, Linux, Android APK) | BestWay";
+    ? "Download BestWay App (Windows, macOS, Linux, Android APK)"
+    : "BestWay Ilovasini Yuklab Olish (Windows, macOS, Linux, Android APK)";
   const description = isEn
-    ? "Download the BestWay exam and learning app for Windows 10/11, macOS, Linux, and Android APK. Kiosk mode, offline auto-save, and Subway Vocab Runner."
-    : "BestWay imtihon va o'quv ilovasini Windows, macOS, Linux va Android smartfoningizga bepul yuklab oling. Kiosk rejim, avtosaqlash va Subway Vocab Runner o'yini.";
+    ? "Download the BestWay exam and learning app for Windows 10/11, macOS, Linux, and Android APK. Kiosk mode, offline auto-save, and vocabulary practice."
+    : "BestWay imtihon va o'quv ilovasini Windows, macOS, Linux va Android smartfoningizga bepul yuklab oling. Kiosk rejim va avtosaqlash bilan.";
 
   return {
     title,
     description,
     keywords: [
-      "bestway download",
-      "bestway yuklab olish",
-      "bestway app",
-      "bestway apk",
-      "bestway android",
-      "bestway windows setup",
-      "bestway desktop",
+      "BestWay download",
+      "BestWay yuklab olish",
+      "BestWay app",
+      "BestWay APK",
+      "BestWay Android",
+      "BestWay Windows",
+      "BestWay desktop",
     ],
     alternates: {
       canonical: isEn ? "https://bestwayec.uz/en/download" : "https://bestwayec.uz/download",
       languages: {
         uz: "https://bestwayec.uz/download",
         en: "https://bestwayec.uz/en/download",
+        "x-default": "https://bestwayec.uz/download",
       },
     },
     openGraph: {
-      title,
+      title: `${title} | BestWay`,
       description,
       url: isEn ? "https://bestwayec.uz/en/download" : "https://bestwayec.uz/download",
-      siteName: "BestWay Education",
-      images: [{ url: "/logo-800.png", width: 800, height: 800, alt: "BestWay App" }],
+      siteName: "BestWay",
+      locale: isEn ? "en_US" : "uz_UZ",
+      type: "website",
     },
   };
 }

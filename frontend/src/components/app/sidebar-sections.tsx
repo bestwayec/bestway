@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from "react";
+import { AnimatePresence, m, useReducedMotion } from "motion/react";
 import { ChevronDown } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Link, usePathname } from "@/i18n/navigation";
+import { MOTION_DURATION, MOTION_EASE, SharedTabPill } from "@/components/motion";
 import { groupedNavForRole, isActive, type NavItem, type NavSectionId } from "@/lib/nav";
 import { formatUnreadBadge } from "@/lib/chat-types";
 import type { Role } from "@/lib/types";
@@ -60,22 +62,34 @@ function NavLink({
       className={cn(
         "group relative flex items-center gap-3 rounded-card px-3 py-2.5 text-sm font-medium transition-colors",
         collapsed && "justify-center px-2",
-        active ? "bg-brand-subtle font-semibold text-brand-subtle-fg" : "text-fg-muted hover:bg-surface-hover hover:text-fg",
+        active ? "font-semibold text-brand-subtle-fg" : "text-fg-muted hover:bg-surface-hover hover:text-fg",
       )}
     >
+      {active ? (
+        <SharedTabPill
+          layoutId="bw-sidebar-staff-pill"
+          className="rounded-card border border-brand/20 bg-brand-subtle"
+        />
+      ) : null}
       <span
         aria-hidden
-        className={cn("absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-brand transition-opacity", active ? "opacity-100" : "opacity-0")}
+        className={cn(
+          "absolute left-0 top-1/2 z-10 h-5 w-1 -translate-y-1/2 rounded-r-full bg-brand transition-opacity",
+          active ? "opacity-100" : "opacity-0",
+        )}
       />
-      <Icon className={cn("size-[18px] shrink-0", active ? "text-brand" : "text-fg-muted group-hover:text-fg")} aria-hidden />
-      {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
+      <Icon
+        className={cn("relative z-10 size-[18px] shrink-0", active ? "text-brand" : "text-fg-muted group-hover:text-fg")}
+        aria-hidden
+      />
+      {!collapsed && <span className="relative z-10 min-w-0 flex-1 truncate">{label}</span>}
       {!collapsed && badge && (
-        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-danger px-1.5 text-[10px] font-semibold text-white tabular-nums">
+        <span className="relative z-10 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-danger px-1.5 text-[10px] font-semibold text-white tabular-nums">
           {badge}
         </span>
       )}
       {collapsed && badge && (
-        <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-danger" />
+        <span className="absolute top-1.5 right-1.5 z-10 size-2 rounded-full bg-danger" />
       )}
     </Link>
   );
@@ -97,6 +111,7 @@ export function SidebarSections({
   const t = useTranslations("nav");
   const ts = useTranslations("nav.sections");
   const pathname = usePathname();
+  const prefersReduced = useReducedMotion();
   const baseId = React.useId();
   const { top, sections } = React.useMemo(() => groupedNavForRole(role), [role]);
   const foldedRaw = React.useSyncExternalStore(subscribe, readFolded, () => "");
@@ -149,20 +164,34 @@ export function SidebarSections({
               )}
             >
               <span>{ts(section.id)}</span>
-              <ChevronDown className={cn("size-3.5 transition-transform duration-base", !open && "-rotate-90")} aria-hidden />
+              <ChevronDown className={cn("size-3.5 transition-transform duration-200", !open && "-rotate-90")} aria-hidden />
             </button>
-            <div id={panelId} role="group" aria-label={ts(section.id)} hidden={!open} className="mt-0.5 space-y-1">
-              {section.items.map((item) => (
-                <NavLink
-                  key={item.href}
-                  item={item}
-                  active={isActive(pathname, item.href)}
-                  collapsed={false}
-                  label={t(item.key)}
-                  badge={item.key === "messages" ? chatBadge : undefined}
-                />
-              ))}
-            </div>
+            <AnimatePresence initial={false}>
+              {open ? (
+                <m.div
+                  key={panelId}
+                  id={panelId}
+                  role="group"
+                  aria-label={ts(section.id)}
+                  initial={prefersReduced ? false : { opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={prefersReduced ? undefined : { opacity: 0, height: 0 }}
+                  transition={{ duration: MOTION_DURATION.fast, ease: MOTION_EASE.out }}
+                  className="mt-0.5 space-y-1 overflow-hidden"
+                >
+                  {section.items.map((item) => (
+                    <NavLink
+                      key={item.href}
+                      item={item}
+                      active={isActive(pathname, item.href)}
+                      collapsed={false}
+                      label={t(item.key)}
+                      badge={item.key === "messages" ? chatBadge : undefined}
+                    />
+                  ))}
+                </m.div>
+              ) : null}
+            </AnimatePresence>
           </div>
         );
       })}

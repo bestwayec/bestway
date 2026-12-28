@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { KeyRound, Play, Radio, ShieldCheck } from "lucide-react";
+import { KeyRound, Play, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { useJoinLiveExamRoom } from "@/hooks/use-mock";
 import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import { RadarPulseDot } from "@/components/motion";
 
 export function LiveExamPinCard({ className }: { className?: string }) {
   const tp = useTranslations("mock.livePin");
@@ -87,7 +88,7 @@ export function LiveExamPinCard({ className }: { className?: string }) {
   return (
     <Card
       className={cn(
-        "rounded-card border border-border bg-surface p-5",
+        "bw-card-interactive rounded-card border border-border bg-surface p-5",
         className,
       )}
     >
@@ -97,8 +98,8 @@ export function LiveExamPinCard({ className }: { className?: string }) {
       >
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className="gap-1.5 text-sm">
-              <Radio className="size-3.5 text-brand" />
+            <Badge variant="outline" className="gap-2 text-sm">
+              <RadarPulseDot tone="brand" size="sm" />
               {tp("badge")}
             </Badge>
             <span className="inline-flex items-center gap-1 text-sm font-medium text-fg-muted">
@@ -130,10 +131,10 @@ export function LiveExamPinCard({ className }: { className?: string }) {
           </div>
           <Button
             type="submit"
-            variant="outline"
+            variant="primary"
             loading={joinMut.isPending}
             disabled={pin.replace(/\D/g, "").length !== 6}
-            className="min-h-[44px] px-5 font-medium"
+            className="min-h-[44px] px-5 font-semibold active:scale-[0.98]"
           >
             <Play className="size-4 mr-1.5" />
             {tp("join")}

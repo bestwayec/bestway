@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/feedback";
+import { AnimatedNumber, AnimatedProgressBar, CircularProgressRing } from "@/components/motion";
 import { apiClient } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
@@ -53,12 +54,6 @@ export function useStudentExamAnalytics(enabled = true) {
     enabled,
     staleTime: 60_000,
   });
-}
-
-function accuracyBarClass(accuracy: number): string {
-  if (accuracy < 50) return "bg-danger";
-  if (accuracy < 75) return "bg-warning";
-  return "bg-success";
 }
 
 function accuracyTextClass(accuracy: number): string {
@@ -206,16 +201,26 @@ function WeakAreasAnalyticsCardBody({
       data-testid="weak-areas-analytics-card"
     >
       <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h3 className="flex items-center gap-2 text-base font-bold text-fg sm:text-lg">
-            <Target className="size-5 shrink-0 text-brand" aria-hidden />
-            <span>{t("title")}</span>
-          </h3>
-          <p className="mt-0.5 text-xs text-fg-muted">{t("subtitle")}</p>
+        <div className="flex min-w-0 items-center gap-3">
+          <CircularProgressRing
+            value={analytics.overallAccuracy}
+            size={48}
+            strokeWidth={4.5}
+            tone="auto"
+            decorative
+            label={<span className="text-[11px] font-bold">{Math.round(analytics.overallAccuracy)}%</span>}
+          />
+          <div className="min-w-0">
+            <h3 className="flex items-center gap-2 text-base font-bold text-fg sm:text-lg">
+              <Target className="size-4 shrink-0 text-brand" aria-hidden />
+              <span>{t("title")}</span>
+            </h3>
+            <p className="mt-0.5 text-xs text-fg-muted">{t("subtitle")}</p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline" className="border-border bg-bg-subtle px-2.5 py-1 text-xs font-semibold text-fg tabular-nums">
-            {t("overallAccuracy")}: {analytics.overallAccuracy}%
+            {t("overallAccuracy")}: <AnimatedNumber value={analytics.overallAccuracy} suffix="%" className="ml-1 font-mono" />
           </Badge>
           {compact ? (
             <Button asChild size="sm" variant="outline" className="h-8 text-xs">
@@ -235,10 +240,11 @@ function WeakAreasAnalyticsCardBody({
       <ul className="mt-4 space-y-3" data-testid="weak-areas-list">
         {areas.map((area) => {
           const clampedAccuracy = Math.max(0, Math.min(100, Math.round(area.accuracy)));
+          const tone = clampedAccuracy < 50 ? "danger" : clampedAccuracy < 75 ? "warning" : "success";
           return (
             <li
               key={area.key}
-              className="rounded-field border border-border bg-bg-subtle/60 p-3.5 transition-colors hover:border-border-strong"
+              className="bw-card-interactive rounded-field border border-border bg-bg-subtle/60 p-3.5"
               data-testid={`weak-area-item-${area.key}`}
             >
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -249,26 +255,19 @@ function WeakAreasAnalyticsCardBody({
                       {skillLabel(area.skill)}
                     </Badge>
                     <span
-                      className={cn("ml-auto text-sm font-bold tabular-nums sm:ml-1", accuracyTextClass(clampedAccuracy))}
+                      className={cn("ml-auto font-mono text-sm font-bold tabular-nums sm:ml-1", accuracyTextClass(clampedAccuracy))}
                       data-testid={`weak-area-accuracy-${area.key}`}
                     >
-                      {clampedAccuracy}%
+                      <AnimatedNumber value={clampedAccuracy} suffix="%" />
                     </span>
                   </div>
 
-                  <div
-                    className="h-2 w-full overflow-hidden rounded-full bg-border/60"
-                    role="progressbar"
-                    aria-label={area.label}
-                    aria-valuenow={clampedAccuracy}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                  >
-                    <div
-                      className={cn("h-full rounded-full transition-all", accuracyBarClass(clampedAccuracy))}
-                      style={{ width: `${Math.max(4, clampedAccuracy)}%` }}
-                    />
-                  </div>
+                  <AnimatedProgressBar
+                    value={clampedAccuracy}
+                    tone={tone}
+                    ariaLabel={area.label}
+                    className="h-2 bg-border/60"
+                  />
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
                     <span className="tabular-nums">

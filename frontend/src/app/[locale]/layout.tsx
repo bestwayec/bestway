@@ -7,6 +7,7 @@ import { getMessages, setRequestLocale } from "next-intl/server";
 import { Providers } from "@/components/providers";
 import { CENTER } from "@/lib/config";
 import { routing } from "@/i18n/routing";
+import { buildOrganizationGraph, serializeJsonLd } from "@/seo/structured-data";
 import "../globals.css";
 
 export const viewport: Viewport = {
@@ -17,15 +18,24 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-// Inter — lotin yozuvidagi uz/en uchun. globals.css uni --font-inter orqali oladi.
+// Inter & JetBrains Mono — 100% self-hosted locally in src/app/fonts (Latin + Uzbek oʻ/gʻ + Cyrillic via fontsource).
 const inter = localFont({
-  src: "../../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
+  src: "../fonts/inter-latin-wght-normal.woff2",
   weight: "400 700",
   variable: "--font-inter",
   display: "swap",
   preload: true,
   fallback: ["system-ui", "sans-serif"],
   adjustFontFallback: "Arial",
+});
+
+const jetbrainsMono = localFont({
+  src: "../fonts/jetbrains-mono-latin-wght-normal.woff2",
+  weight: "400 700",
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+  preload: true,
+  fallback: ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
 });
 
 // Qo'llab-quvvatlanadigan tillarni build vaqtida oldindan render qilamiz.
@@ -42,12 +52,12 @@ export async function generateMetadata({
 
   const title =
     locale === "en"
-      ? "BestWay — IELTS-style and Multi-Level (CEFR) mock exams | Do your best, forget the rest!"
-      : "BestWay — IELTS uslubidagi va Multi-Level (CEFR) mock imtihonlar | Do your best, forget the rest!";
+      ? "BestWay — IELTS, Multilevel (CEFR), SAT & General English CBT Exams"
+      : "BestWay — IELTS, Multilevel (CEFR), SAT va General English CBT Mock Imtihonlar";
   const description =
     locale === "en"
-      ? "BestWay Education Center — computer-delivered IELTS-style and Multi-Level (CEFR) mock exams, teacher grading of Writing and Speaking, and progress analytics."
-      : "BestWay o'quv markazi — kompyuterda IELTS uslubidagi va Multi-Level (CEFR) mock imtihonlar, Writing va Speaking bo'yicha o'qituvchi tekshiruvi hamda natijalar tahlili.";
+      ? "BestWay — computer-delivered IELTS, Multi-Level (CEFR), Digital SAT, and General English mock exams with proctoring, teacher grading, and progress analytics in Uzbekistan."
+      : "BestWay (Shofirkon, Buxoro) — kompyuterda IELTS, Multilevel (CEFR), Digital SAT va General English mock imtihonlar, onlayn nazorat, o'qituvchi tekshiruvi va natijalar tahlili.";
 
   const baseUrl = "https://bestwayec.uz";
   const canonicalUrl = locale === "uz" ? baseUrl : `${baseUrl}/${locale}`;
@@ -56,68 +66,49 @@ export async function generateMetadata({
     metadataBase: new URL(baseUrl),
     title: {
       default: title,
-      template: `%s · ${CENTER.name}`,
+      template: "%s | BestWay",
     },
     description,
-    applicationName: CENTER.name,
+    applicationName: "BestWay",
     keywords: [
-      "bestway",
-      "best way",
+      "BestWay",
       "bestwayec",
       "bestwayec.uz",
-      "bestway education",
-      "bestway o'quv markazi",
-      "best way english",
-      "bestway shofirkon",
-      "bestway buxoro",
-      "bestway ilova",
-      "bestway yuklab olish",
-      "ielts mock test",
-      "ielts mock imtihon",
-      "ielts cbt",
-      "multilevel mock",
-      "cefr mock test",
-      "dtm milliy sertifikat",
-      "bmb milliy sertifikat",
-      "speaking ai tekshirish",
-      "writing ai baholash",
-      "shofirkon ingliz tili",
-      "buxoro ielts",
-      "computer based test",
-      "subway vocab runner",
-      "bamboozle arena",
+      "BestWay Shofirkon",
+      "BestWay Buxoro",
+      "IELTS mock test Uzbekistan",
+      "IELTS CBT mock exam",
+      "Multilevel CEFR mock test",
+      "Digital SAT mock exam",
+      "General English CBT test",
+      "DTM milliy sertifikat",
+      "BMB milliy sertifikat",
+      "Shofirkon ingliz tili",
+      "Buxoro IELTS",
     ],
     authors: [{ name: CENTER.founder }],
-    creator: CENTER.name,
-    publisher: CENTER.name,
+    creator: "BestWay",
+    publisher: "BestWay",
     alternates: {
       canonical: canonicalUrl,
       languages: {
         uz: baseUrl,
         en: `${baseUrl}/en`,
+        "x-default": baseUrl,
       },
     },
     openGraph: {
       title,
       description,
       url: canonicalUrl,
-      siteName: "BestWay Education",
+      siteName: "BestWay",
       locale: locale === "uz" ? "uz_UZ" : "en_US",
       type: "website",
-      images: [
-        {
-          url: "/logo-800.png",
-          width: 800,
-          height: 800,
-          alt: "BestWay Education Center Logo",
-        },
-      ],
     },
     twitter: {
       card: "summary_large_image",
       title,
       description,
-      images: ["/logo-800.png"],
     },
     robots: {
       index: true,
@@ -151,95 +142,21 @@ export default async function LocaleLayout({
   setRequestLocale(locale);
 
   const messages = await getMessages();
-
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "WebSite",
-        "@id": "https://bestwayec.uz/#website",
-        url: "https://bestwayec.uz",
-        name: "BestWay",
-        alternateName: [
-          "BestWay Education",
-          "BestWay EC",
-          "bestwayec.uz",
-          "Best Way",
-          "BestWay O'quv Markazi",
-        ],
-        description:
-          "IELTS va Multi-Level (CEFR) kompyuterlashtirilgan mock imtihon va o'quv platformasi.",
-        inLanguage: ["uz", "en"],
-        publisher: {
-          "@id": "https://bestwayec.uz/#organization",
-        },
-      },
-      {
-        "@type": "EducationalOrganization",
-        "@id": "https://bestwayec.uz/#organization",
-        name: "BestWay",
-        legalName: "BestWay Education Center",
-        alternateName: [
-          "BestWay",
-          "bestway",
-          "bestwayec",
-          "Best Way",
-          "BestWay EC",
-          "Best Way O'quv Markazi",
-        ],
-        url: "https://bestwayec.uz",
-        logo: "https://bestwayec.uz/logo-800.png",
-        slogan: "Do your best, forget the rest!",
-        description:
-          "Ingliz tili, IELTS va Multi-Level (CEFR) xalqaro imtihonlariga tayyorlov platformasi va o'quv markazi.",
-        founder: {
-          "@type": "Person",
-          name: CENTER.founder,
-        },
-        foundingDate: "2007",
-        address: {
-          "@type": "PostalAddress",
-          streetAddress: CENTER.address,
-          addressLocality: "Shofirkon",
-          addressRegion: "Buxoro viloyati",
-          addressCountry: "UZ",
-        },
-        telephone: CENTER.phone,
-        email: CENTER.email,
-        sameAs: [CENTER.telegram, CENTER.instagram],
-      },
-      {
-        "@type": "Course",
-        "@id": "https://bestwayec.uz/#course-ielts-multilevel",
-        name: "IELTS & Multi-Level (CEFR) Mock Exam CBT Platform",
-        description:
-          "Real imtihon muhiti (Computer-Based Test), AI asosidagi tezkor Speaking va Writing tekshiruv tizimi, ball bashorati va zaif nuqtalar xaritasi.",
-        provider: {
-          "@id": "https://bestwayec.uz/#organization",
-        },
-        educationalCredentialAwarded: "CEFR B1-C1 / IELTS 4.0-9.0 Score Predictor",
-        hasCourseInstance: {
-          "@type": "CourseInstance",
-          courseMode: "Online & In-Person",
-          courseWorkload: "PT2H",
-        },
-      },
-    ],
-  };
+  const safeJsonLd = serializeJsonLd(buildOrganizationGraph(locale));
 
   return (
     // Light by default; THEME_INIT_SCRIPT applies a remembered dark choice before the first paint.
     <html
       lang={locale}
       data-scroll-behavior="smooth"
-      className={`${inter.variable} h-full`}
+      className={`${inter.variable} ${jetbrainsMono.variable} h-full`}
       suppressHydrationWarning
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{ __html: safeJsonLd }}
         />
       </head>
       <body className="flex min-h-full flex-col antialiased">

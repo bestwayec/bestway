@@ -2823,8 +2823,8 @@
     "benefit3Title": "Progress analytics",
     "benefit3Desc": "Results by section and over time, from your own attempts.",
     "toLessons": "Open the lessons",
-    "metaTitle": "BestWay — IELTS-style and Multi-Level (CEFR) mock exams | Do your best, forget the rest!",
-    "metaDescription": "BestWay Education Center — computer-delivered IELTS-style and Multi-Level (CEFR) mock exams, teacher grading of Writing and Speaking, progress analytics and vocabulary games.",
+    "metaTitle": "BestWay — IELTS, Multilevel (CEFR), SAT & General English CBT Exams",
+    "metaDescription": "BestWay — computer-delivered IELTS, Multi-Level (CEFR), Digital SAT, and General English mock exams with proctoring, teacher grading, and progress analytics.",
     "lmsBadge": "BestWay LMS — computer-delivered mock exams",
     "takeExam": "Take an exam",
     "download": {
@@ -5087,7 +5087,7 @@
       "language": "Language: {name}"
     },
     "hero": {
-      "eyebrow": "BestWay Education · Shofirkon, Bukhara · since 2007",
+      "eyebrow": "BestWay · Shofirkon, Bukhara · since 2007",
       "sloganLead": "Do your",
       "sloganAccent": "best,",
       "sloganRest": "forget the rest.",
@@ -5096,8 +5096,8 @@
       "ctaDemo": "Try a demo exam",
       "stat1Value": "2007",
       "stat1Label": "teaching since",
-      "stat2Value": "3",
-      "stat2Label": "tracks: IELTS, Multilevel, SAT",
+      "stat2Value": "4",
+      "stat2Label": "tracks: IELTS, Multilevel, SAT, General English",
       "stat3Value": "0 UZS",
       "stat3Label": "level test, A1–C1",
       "preview": {
@@ -5117,16 +5117,19 @@
     "courses": {
       "titleLine1": "Pick your exam.",
       "titleLine2": "We'll get you there.",
-      "lead": "Three tracks, one method: practise the real format, get marked on the real criteria, fix what holds you back.",
+      "lead": "Four tracks, one method: practise the real CBT format, get marked on official criteria, fix what holds you back.",
       "ieltsName": "IELTS",
       "ieltsText": "Academic and General Training. Intensive preparation for all four skills.",
       "ieltsTarget": "Target: Band 6.5+",
-      "multilevelName": "Multilevel",
+      "multilevelName": "Multi-Level (CEFR)",
       "multilevelText": "Structured preparation for the national CEFR certificate.",
       "multilevelTarget": "Target: B2–C1",
-      "satName": "SAT",
-      "satText": "US college admissions — Reading, Writing and Math.",
+      "satName": "Digital SAT",
+      "satText": "US college admissions — Reading, Writing and Math with Bluebook flow.",
       "satTarget": "Target: 1400+",
+      "generalEnglishName": "General English",
+      "generalEnglishText": "Proctored A1–C1 entry & grammar diagnostics with C1–C8 topic mastery.",
+      "generalEnglishTarget": "Levels: A1–C1",
       "tryFormat": "Try the exam format",
       "askCourse": "Ask about this course"
     },
@@ -5224,7 +5227,7 @@
       "news": "News",
       "founder": "Founder: {name}",
       "established": "Established {year}",
-      "rights": "© {year} BEST WAY. All rights reserved.",
+      "rights": "© {year} BestWay. All rights reserved.",
       "slogan": "Do your best, forget the rest."
     }
   },

@@ -8,6 +8,8 @@ import { EmptyState } from "@/components/ui/feedback";
 import { getArticles } from "@/lib/public-api";
 import { cn } from "@/lib/utils";
 
+import { buildLocaleAlternates } from "@/seo/structured-data";
+
 export async function generateMetadata({
   params,
 }: {
@@ -15,7 +17,22 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = await getTranslations({ locale, namespace: "marketing" });
-  return { title: t("newsTitle") };
+  const title = t("newsTitle");
+  const description = t("newsSubtitle");
+  const alternates = buildLocaleAlternates("/news", locale);
+  return {
+    title,
+    description,
+    alternates,
+    openGraph: {
+      title: `${title} | BestWay`,
+      description,
+      url: alternates.canonical,
+      siteName: "BestWay",
+      locale: locale === "en" ? "en_US" : "uz_UZ",
+      type: "website",
+    },
+  };
 }
 
 export default async function NewsPage({ params }: { params: Promise<{ locale: string }> }) {

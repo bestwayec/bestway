@@ -40,8 +40,16 @@ import {
 import { useGroups } from "@/hooks/use-groups";
 import { api, ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import { AnimatedProgressBar, RadarPulseDot } from "@/components/motion";
 import type { LiveRoomSimulatorMode } from "@/lib/types";
 import type { GeStoredExam } from "@/lib/general-english-checker";
+
+function studentInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "??";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 export function LiveExamRoomPanel({
   defaultGroupId,
@@ -258,10 +266,7 @@ export function LiveExamRoomPanel({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="relative flex size-3">
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-brand opacity-75" />
-                <span className="relative inline-flex size-3 rounded-full bg-brand" />
-              </span>
+              <RadarPulseDot tone="brand" size="md" active={activeRooms.length > 0} />
               <CardTitle className="text-base font-bold text-fg">
                 {compact ? t("titleCompact") : t("title")}
               </CardTitle>
@@ -489,8 +494,9 @@ export function LiveExamRoomPanel({
 
               {/* Large 6-digit PIN display */}
               <div className="flex flex-wrap items-center gap-2.5">
-                <div className="rounded-xl border-2 border-brand bg-bg px-4 py-2 text-center shadow-inner">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-fg-muted">
+                <div className="rounded-card border-2 border-brand bg-bg px-4 py-2 text-center shadow-e1">
+                  <p className="flex items-center justify-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-fg-muted">
+                    {currentRoom.status === "active" ? <RadarPulseDot tone="brand" size="sm" /> : null}
                     {t("pinLabel")}
                   </p>
                   <p className="font-mono text-2xl sm:text-3xl font-black tracking-[0.28em] text-brand tabular-nums">
@@ -504,7 +510,7 @@ export function LiveExamRoomPanel({
                     size="sm"
                     variant="outline"
                     onClick={() => void handleCopyPin(currentRoom.pin)}
-                    className="h-8 text-xs justify-start"
+                    className="h-8 text-xs justify-start active:scale-[0.98]"
                   >
                     {copiedPin ? <Check className="size-3.5 mr-1.5 text-brand" /> : <Copy className="size-3.5 mr-1.5" />}
                     {t("copyPin")}
@@ -514,7 +520,7 @@ export function LiveExamRoomPanel({
                     size="sm"
                     variant="outline"
                     onClick={() => void handleCopyInviteLink(currentRoom.pin)}
-                    className="h-8 text-xs justify-start"
+                    className="h-8 text-xs justify-start active:scale-[0.98]"
                   >
                     {copiedLink ? <Check className="size-3.5 mr-1.5 text-brand" /> : <Monitor className="size-3.5 mr-1.5" />}
                     {t("copyLink")}
@@ -523,26 +529,47 @@ export function LiveExamRoomPanel({
               </div>
             </div>
 
-            {/* Summary Metrics + Room Controls + Excel Export */}
+            {/* Summary Metrics + Clean Initials Chips (no fake avatar photos) + Room Controls */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="neutral" className="gap-1 py-1 px-2.5">
+                <Badge variant="neutral" className="gap-1.5 py-1 px-2.5">
                   <Users className="size-3.5 text-brand" />
-                  {t("joined")} <strong>{summary?.totalParticipants ?? summary?.totalStudents ?? participants.length}</strong>
+                  {t("joined")} <strong className="font-mono tabular-nums">{summary?.totalParticipants ?? summary?.totalStudents ?? participants.length}</strong>
                 </Badge>
+                {participants.length > 0 && (
+                  <div className="flex items-center -space-x-1.5" aria-hidden>
+                    {participants.slice(0, 4).map((p) => {
+                      const label = p.name || p.studentName || "?";
+                      return (
+                        <span
+                          key={p.attemptId || p.studentId}
+                          title={label}
+                          className="inline-flex size-7 items-center justify-center rounded-full border-2 border-surface bg-brand-subtle font-mono text-[10px] font-bold text-brand-subtle-fg"
+                        >
+                          {studentInitials(label)}
+                        </span>
+                      );
+                    })}
+                    {participants.length > 4 && (
+                      <span className="inline-flex size-7 items-center justify-center rounded-full border-2 border-surface bg-bg-subtle font-mono text-[10px] font-bold text-fg-muted">
+                        +{participants.length - 4}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <Badge variant="info" className="gap-1 py-1 px-2.5">
-                  {t("inProgress")} <strong>{summary?.inProgressCount ?? participants.filter((p) => p.status === "in_progress" || p.status === "warning").length}</strong>
+                  {t("inProgress")} <strong className="font-mono tabular-nums">{summary?.inProgressCount ?? participants.filter((p) => p.status === "in_progress" || p.status === "warning").length}</strong>
                 </Badge>
                 <Badge variant="success" className="gap-1 py-1 px-2.5">
-                  {t("finished")} <strong>{summary?.completedCount ?? participants.filter((p) => p.status === "completed").length}</strong>
+                  {t("finished")} <strong className="font-mono tabular-nums">{summary?.completedCount ?? participants.filter((p) => p.status === "completed").length}</strong>
                 </Badge>
                 <Badge variant={totalAntiCheatAlerts > 0 ? "warning" : "neutral"} className="gap-1 py-1 px-2.5">
                   <ShieldAlert className="size-3.5" aria-hidden />
-                  {t("antiCheatAlerts")} <strong>{totalAntiCheatAlerts}</strong>
+                  {t("antiCheatAlerts")} <strong className="font-mono tabular-nums">{totalAntiCheatAlerts}</strong>
                 </Badge>
                 {summary?.averageBand != null && (
                   <Badge variant="brand" className="gap-1 py-1 px-2.5">
-                    {t("averageBand")} <strong>{Number(summary.averageBand).toFixed(1)}</strong>
+                    {t("averageBand")} <strong className="font-mono tabular-nums">{Number(summary.averageBand).toFixed(1)}</strong>
                   </Badge>
                 )}
               </div>
@@ -555,6 +582,7 @@ export function LiveExamRoomPanel({
                     variant="outline"
                     loading={roomAction.isPending}
                     onClick={() => void handleRoomControlAction(currentRoom.id, "start_exam")}
+                    className="active:scale-[0.98]"
                   >
                     <Play className="size-3.5 mr-1.5" />
                     {t("startExam")}
@@ -573,6 +601,7 @@ export function LiveExamRoomPanel({
                         isCurrentRoomLocked ? "unlock_room" : "lock_room",
                       )
                     }
+                    className="active:scale-[0.98]"
                   >
                     {isCurrentRoomLocked ? (
                       <LockOpen className="size-3.5 mr-1.5" />
@@ -588,7 +617,7 @@ export function LiveExamRoomPanel({
                   size="sm"
                   loading={downloadingExcel}
                   onClick={() => void handleDownloadExcel(currentRoom.id, currentRoom.pin)}
-                  className="bg-brand text-brand-fg hover:bg-brand-hover"
+                  className="bg-brand text-brand-fg hover:bg-brand-hover active:scale-[0.98]"
                 >
                   <Download className="size-4 mr-1.5" />
                   {t("downloadExcel")}
@@ -601,6 +630,7 @@ export function LiveExamRoomPanel({
                     variant="danger"
                     loading={closeRoom.isPending}
                     onClick={() => void handleCloseRoom(currentRoom.id)}
+                    className="active:scale-[0.98]"
                   >
                     <Square className="size-3.5 mr-1.5" />
                     {t("closeRoom")}
@@ -680,24 +710,19 @@ export function LiveExamRoomPanel({
                                 </span>
                               )}
                             </div>
-                            <div className="h-2 w-full overflow-hidden rounded-full bg-bg-subtle">
-                              <div
-                                className="h-full rounded-full bg-brand transition-all duration-300"
-                                style={{ width: `${pct ?? 0}%` }}
-                              />
-                            </div>
+                            <AnimatedProgressBar value={pct ?? 0} tone="brand" instant className="h-2" />
                           </td>
 
                           <td className="px-3.5 py-3">
                             {(p.antiCheatCount ?? 0) > 0 ? (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-bg px-2.5 py-1 text-[11px] font-semibold text-warning">
+                              <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-bg px-2.5 py-1 font-mono text-[11px] font-semibold text-warning tabular-nums">
                                 <ShieldAlert className="size-3.5" aria-hidden />
-                                {t("recorded", { count: p.antiCheatCount ?? 0 })}
+                                {p.antiCheatCount ?? 0}/5 · {t("recorded", { count: p.antiCheatCount ?? 0 })}
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-brand">
+                              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-bg-subtle px-2.5 py-1 font-mono text-[11px] font-medium text-brand tabular-nums">
                                 <ShieldCheck className="size-3.5" aria-hidden />
-                                {t("nothingRecorded")}
+                                0/5
                               </span>
                             )}
                           </td>

@@ -62,20 +62,20 @@ export function SiteHeader({ themeClass }: { themeClass: string }) {
     : { href: "/login", label: t("signIn") };
 
   return (
-    <header className="border-b border-border">
+    <header className="sticky top-0 z-40 border-b border-border bg-bg/90 backdrop-blur-md">
       <nav
         aria-label={t("main")}
-        className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-5 py-[18px] min-[860px]:px-8"
+        className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-5 py-3.5 min-[860px]:px-8"
       >
-        <Link href="/" aria-label={t("home")} className="shrink-0 rounded-md">
+        <Link href="/" aria-label={t("home")} className="shrink-0 rounded-md transition-opacity hover:opacity-90">
           <Image
             src="/logo-transparent.png"
             alt="BestWay"
             width={1024}
             height={367}
-            preload
+            priority
             sizes="134px"
-            className="block h-10 w-auto min-[400px]:h-12"
+            className="block h-10 w-auto min-[400px]:h-11"
           />
         </Link>
 

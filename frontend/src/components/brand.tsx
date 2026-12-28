@@ -24,7 +24,7 @@ export function BrandMark({
   return (
     <Image
       src="/brand/bestway-icon.png"
-      alt="Best Way"
+      alt="BestWay"
       width={48}
       height={48}
       className={cn(
@@ -49,7 +49,7 @@ export function BrandImage({
   return (
     <Image
       src="/brand/bestway-logo-full.png"
-      alt="Best Way"
+      alt="BestWay"
       width={1024}
       height={367}
       priority={priority}
@@ -59,7 +59,7 @@ export function BrandImage({
 }
 
 /**
- * Asl Qanotli Best Way Emblemasi.
+ * Asl Qanotli BestWay Emblemasi.
  * `showText={false}` bo'lganda faqat markaziy 3D kubik nishoni ko'rsatiladi.
  * `showText={true}` bo'lganda to'liq qanotli va yozuvli rasmiy nishon aks etadi.
  */
@@ -81,7 +81,7 @@ export function Brand({
     return (
       <Image
         src="/brand/bestway-icon.png"
-        alt="Best Way"
+        alt="BestWay"
         width={48}
         height={48}
         priority
@@ -99,7 +99,7 @@ export function Brand({
     <span className={cn("inline-flex items-center select-none", className)}>
       <Image
         src="/brand/bestway-logo-full.png"
-        alt="Best Way"
+        alt="BestWay"
         width={1024}
         height={367}
         priority

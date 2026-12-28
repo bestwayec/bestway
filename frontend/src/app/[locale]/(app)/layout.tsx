@@ -1,9 +1,15 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { setRequestLocale } from "next-intl/server";
 import { AppLayoutShell } from "@/components/app/app-layout-shell";
 import { getRefreshToken, getSessionRole } from "@/lib/auth";
 import { getPathname } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
+import { PRIVATE_ROBOTS } from "@/seo/structured-data";
+
+export const metadata: Metadata = {
+  robots: PRIVATE_ROBOTS,
+};
 
 export default async function AppLayout({
   children,

@@ -5,6 +5,7 @@ import { Check, CheckCircle2, MinusCircle, Sparkles, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { CircularProgressRing, SharedTabPill } from "@/components/motion";
 import { cn } from "@/lib/utils";
 
 export type ResultsFilterMode = "all" | "incorrect" | "unanswered" | "correct";
@@ -359,19 +360,25 @@ export function ExamResultsReview({
               </button>
             )}
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             {topicBreakdown.map((topic) => {
               const active = selectedTopicKey === topic.key;
-              const barColor =
+              const tone =
                 topic.percent >= 80
-                  ? "bg-success"
+                  ? "success"
                   : topic.percent >= 50
+                    ? "warning"
+                    : "danger";
+              const barColor =
+                tone === "success"
+                  ? "bg-success"
+                  : tone === "warning"
                     ? "bg-warning"
                     : "bg-danger";
               const textColor =
-                topic.percent >= 80
+                tone === "success"
                   ? "text-success"
-                  : topic.percent >= 50
+                  : tone === "warning"
                     ? "text-warning"
                     : "text-danger";
               return (
@@ -382,31 +389,36 @@ export function ExamResultsReview({
                   data-testid={`${testIdPrefix}-topic-card-${topic.key}`}
                   onClick={() => handleSelectTopic(topic.key)}
                   className={cn(
-                    "flex flex-col gap-1.5 rounded-field border p-3 text-left transition-colors",
+                    "bw-card-interactive flex items-center gap-3 rounded-field border p-3 text-left transition-colors active:scale-[0.99]",
                     active
                       ? "border-brand bg-brand-subtle/40 ring-1 ring-brand/40"
                       : "border-border bg-bg-subtle/50 hover:border-brand/50 hover:bg-surface-hover",
                   )}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-fg" title={topic.label}>
-                      {topic.label}
-                    </span>
-                    <span className={cn("shrink-0 text-xs font-bold tabular-nums", textColor)}>
-                      {topic.percent}%
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-border">
+                  <CircularProgressRing
+                    value={topic.percent}
+                    size={46}
+                    strokeWidth={4.5}
+                    tone={tone}
+                    ariaLabel={topic.label}
+                    label={<span className="text-[11px] font-bold">{topic.percent}%</span>}
+                  />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-fg" title={topic.label}>
+                        {topic.label}
+                      </span>
+                      <span className={cn("shrink-0 font-mono text-[11px] font-bold tabular-nums", textColor)}>
+                        {topic.correct}/{topic.total}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
                       <div
                         data-testid={`${testIdPrefix}-topic-bar-${topic.key}`}
-                        className={cn("h-full rounded-full transition-all", barColor)}
-                        style={{ width: `${topic.percent}%` }}
+                        className={cn("h-full w-full origin-left rounded-full transition-transform duration-300", barColor)}
+                        style={{ transform: `scaleX(${Math.max(0, Math.min(1, topic.percent / 100))})` }}
                       />
                     </div>
-                    <span className="shrink-0 text-[11px] font-medium tabular-nums text-fg-muted">
-                      {topic.correct}/{topic.total}
-                    </span>
                   </div>
                 </button>
               );
@@ -437,13 +449,19 @@ export function ExamResultsReview({
                   data-testid={`${testIdPrefix}-results-filter-${tab.id}`}
                   onClick={() => setFilter(tab.id)}
                   className={cn(
-                    "min-h-8 rounded-field px-3 text-xs font-semibold tabular-nums transition-colors",
+                    "relative min-h-8 rounded-field px-3 text-xs font-semibold tabular-nums transition-colors",
                     active
-                      ? "bg-brand text-brand-fg shadow-xs"
-                      : "text-fg-muted hover:bg-surface-hover hover:text-fg",
+                      ? "text-brand-fg"
+                      : "text-fg-muted hover:text-fg",
                   )}
                 >
-                  {tab.label}
+                  {active ? (
+                    <SharedTabPill
+                      layoutId={`${testIdPrefix}-results-filter-pill`}
+                      className="rounded-field bg-brand shadow-xs"
+                    />
+                  ) : null}
+                  <span className="relative z-10">{tab.label}</span>
                 </button>
               );
             })}

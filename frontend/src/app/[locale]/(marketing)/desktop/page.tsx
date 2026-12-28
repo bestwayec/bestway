@@ -5,6 +5,8 @@ import { DesktopDownload } from "@/components/marketing/desktop-download";
 import { Reveal } from "@/components/marketing/reveal";
 import { Card } from "@/components/ui/card";
 
+import { buildLocaleAlternates } from "@/seo/structured-data";
+
 export async function generateMetadata({
   params,
 }: {
@@ -12,7 +14,22 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = await getTranslations({ locale, namespace: "marketing" });
-  return { title: t("desktopApp") };
+  const title = t("desktopApp");
+  const description = t("desktopSubtitle");
+  const alternates = buildLocaleAlternates("/desktop", locale);
+  return {
+    title,
+    description,
+    alternates,
+    openGraph: {
+      title: `${title} | BestWay`,
+      description,
+      url: alternates.canonical,
+      siteName: "BestWay",
+      locale: locale === "en" ? "en_US" : "uz_UZ",
+      type: "website",
+    },
+  };
 }
 
 const FEATURES = [
