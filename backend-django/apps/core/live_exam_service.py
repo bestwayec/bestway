@@ -31,6 +31,22 @@ from .attempt_signature import truncate_to_millis
 _live_tables_ensured = False
 
 
+def _live_tables_exist() -> bool:
+    with connection.cursor() as cursor:
+        if connection.vendor == "postgresql":
+            cursor.execute(
+                "SELECT to_regclass(%s) IS NOT NULL AND to_regclass(%s) IS NOT NULL",
+                ['"LiveExamSession"', '"LiveExamParticipant"'],
+            )
+            row = cursor.fetchone()
+            return bool(row and row[0])
+        cursor.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('LiveExamSession', 'LiveExamParticipant')"
+        )
+        row = cursor.fetchone()
+        return bool(row and row[0] >= 2)
+
+
 def ensure_live_exam_tables() -> None:
     global _live_tables_ensured
     if _live_tables_ensured:
@@ -168,9 +184,161 @@ def _generate_unique_pin() -> str:
     return str(random.randint(100000, 999999))
 
 
-def _session_row_to_dict(row) -> dict:
-    session_id, pin, exam_id, group_id, teacher_id, title, sim_mode, status, dur_min, created_at, ends_at, closed_at = row
+def _resolve_live_exam_target(exam_id: str) -> dict | None:
+    """Resolve either a MockExam or a General English / IELTS Entry Exam stored in Test."""
+    if not exam_id:
+        return None
     exam = MockExam.objects.filter(id=exam_id).first()
+    if exam is not None:
+        total_q = MockQuestion.objects.filter(group__section__exam_id=exam.id).count() or 40
+        return {
+            "kind": "mock",
+            "id": exam.id,
+            "title": exam.title,
+            "examType": exam.type,
+            "durationMinutes": 60,
+            "totalQuestions": total_q,
+            "mockExam": exam,
+        }
+
+    from apps.legacy_schema.models import Test
+    from . import entry_exam, general_english_checker
+
+    test = Test.objects.filter(id=exam_id).first()
+    if test is None or not isinstance(test.section_question_counts, dict):
+        return None
+    meta = test.section_question_counts
+    if meta.get("format") != general_english_checker.GE_EXAM_FORMAT_TAG:
+        return None
+    spec = meta.get("examSpec") if isinstance(meta.get("examSpec"), dict) else {}
+    is_entry = entry_exam.is_entry_exam_payload(spec) or meta.get("subtype") == entry_exam.ENTRY_EXAM_SUBTYPE
+    subtype = entry_exam.ENTRY_EXAM_SUBTYPE if is_entry else "general_english"
+    if is_entry:
+        parts = spec.get("parts") or {}
+        total_q = (
+            len(parts.get("partA") or [])
+            + len(parts.get("partB") or [])
+            + len(parts.get("partC") or [])
+            + len(((parts.get("partD") or {}).get("questions") or []))
+        ) or int(meta.get("grammar", 0) + meta.get("reading", 0) + meta.get("writing", 0)) or 75
+    else:
+        parts = spec.get("parts") or {}
+        total_q = (
+            len(parts.get("grammar") or [])
+            + len(((parts.get("reading") or {}).get("questions") or []))
+            + len(parts.get("writing") or [])
+        ) or int(meta.get("grammar", 0) + meta.get("reading", 0) + meta.get("writing", 0)) or 10
+
+    duration = int(test.duration_minutes or spec.get("durationMinutes") or (60 if is_entry else 45))
+    return {
+        "kind": "general_english",
+        "id": test.id,
+        "title": test.title,
+        "examType": subtype,
+        "durationMinutes": duration,
+        "totalQuestions": total_q,
+        "test": test,
+        "spec": spec,
+    }
+
+
+def has_active_live_room_access(student_id: str | None, exam_id: str | None) -> bool:
+    """Return True if the student is registered in an active LiveExamSession for this exam."""
+    if not student_id or not exam_id or not _live_tables_exist():
+        return False
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT 1
+            FROM "LiveExamParticipant" p
+            JOIN "LiveExamSession" s ON s."id" = p."session_id"
+            WHERE p."student_id"=%s AND s."exam_id"=%s AND s."status" IN ('active', 'waiting')
+            LIMIT 1
+            """,
+            [student_id, exam_id],
+        )
+        return cursor.fetchone() is not None
+
+
+def record_ge_violation_for_live_room(
+    student_id: str | None,
+    exam_id: str | None,
+    total_count: int,
+    *,
+    room_id: str | None = None,
+    room_pin: str | None = None,
+    auto_submitted: bool = False,
+) -> bool:
+    """Propagate a General English / Entry Exam violation count to an active LiveExamParticipant."""
+    if not student_id or not _live_tables_exist():
+        return False
+    clean_room_id = (room_id or "").strip()
+    clean_pin = re.sub(r"\D+", "", str(room_pin or "").strip())
+    with connection.cursor() as cursor:
+        part_id = None
+        if clean_room_id:
+            cursor.execute(
+                'SELECT "id" FROM "LiveExamParticipant" WHERE "session_id"=%s AND "student_id"=%s LIMIT 1',
+                [clean_room_id, student_id],
+            )
+            row = cursor.fetchone()
+            part_id = row[0] if row else None
+        elif len(clean_pin) == 6:
+            cursor.execute(
+                """
+                SELECT p."id"
+                FROM "LiveExamParticipant" p
+                JOIN "LiveExamSession" s ON s."id" = p."session_id"
+                WHERE s."pin"=%s AND p."student_id"=%s
+                ORDER BY p."joined_at" DESC
+                LIMIT 1
+                """,
+                [clean_pin, student_id],
+            )
+            row = cursor.fetchone()
+            part_id = row[0] if row else None
+        elif exam_id:
+            cursor.execute(
+                """
+                SELECT p."id"
+                FROM "LiveExamParticipant" p
+                JOIN "LiveExamSession" s ON s."id" = p."session_id"
+                WHERE s."exam_id"=%s AND p."student_id"=%s AND s."status"='active'
+                ORDER BY p."joined_at" DESC
+                LIMIT 1
+                """,
+                [exam_id, student_id],
+            )
+            row = cursor.fetchone()
+            part_id = row[0] if row else None
+
+        if not part_id:
+            return False
+
+        new_status = "completed" if auto_submitted else "warning"
+        cursor.execute(
+            """
+            UPDATE "LiveExamParticipant"
+            SET "anti_cheat_count"=CASE WHEN COALESCE("anti_cheat_count", 0) < %s THEN %s ELSE "anti_cheat_count" END,
+                "strikes_count"=CASE WHEN COALESCE("strikes_count", 0) < %s THEN %s ELSE "strikes_count" END,
+                "status"=CASE WHEN "status"='completed' THEN 'completed' ELSE %s END,
+                "last_heartbeat"=CURRENT_TIMESTAMP,
+                "updated_at"=CURRENT_TIMESTAMP
+            WHERE "id"=%s
+            """,
+            [total_count, total_count, total_count, total_count, new_status, part_id],
+        )
+        return True
+
+
+def _session_row_to_dict(row) -> dict:
+    if len(row) >= 13:
+        session_id, pin, exam_id, group_id, teacher_id, title, sim_mode, status, dur_min, created_at, ends_at, closed_at, exam_state = row[:13]
+    else:
+        session_id, pin, exam_id, group_id, teacher_id, title, sim_mode, status, dur_min, created_at, ends_at, closed_at = row[:12]
+        exam_state = "completed" if status == "completed" else "in_progress"
+
+    target = _resolve_live_exam_target(exam_id)
     group = Group.objects.filter(id=group_id).first() if group_id else None
     teacher = User.objects.filter(id=teacher_id).first()
 
@@ -178,22 +346,34 @@ def _session_row_to_dict(row) -> dict:
         cursor.execute('SELECT COUNT(*) FROM "LiveExamParticipant" WHERE "session_id"=%s', [session_id])
         part_count = cursor.fetchone()[0]
 
+    exam_type = target["examType"] if target else "ielts_academic"
+    exam_kind = target["kind"] if target else "mock"
+    default_sim = (
+        "proctored"
+        if exam_kind == "general_english"
+        else ("dtm" if exam_type == "multilevel" else "cdi")
+    )
+    resolved_exam_state = exam_state or ("completed" if status == "completed" else "in_progress")
+
     return {
         "id": session_id,
         "roomId": session_id,
         "pin": pin,
         "joinUrl": f"/mock/live?pin={pin}",
         "examId": exam_id,
-        "examTitle": exam.title if exam else (title or "Mock Exam"),
-        "examType": exam.type if exam else "ielts_academic",
+        "examTitle": target["title"] if target else (title or "Mock Exam"),
+        "examType": exam_type,
+        "examKind": exam_kind,
         "groupId": group_id,
         "groupName": group.name if group else None,
         "teacherId": teacher_id,
         "teacherName": teacher.name if teacher else None,
-        "title": title or (exam.title if exam else "Live Exam Room"),
-        "simulatorMode": sim_mode or ("dtm" if (exam and exam.type == "multilevel") else "cdi"),
+        "title": title or (target["title"] if target else "Live Exam Room"),
+        "simulatorMode": sim_mode or default_sim,
         "status": status,
-        "durationMinutes": int(dur_min or 60),
+        "examState": resolved_exam_state,
+        "isLocked": resolved_exam_state == "locked",
+        "durationMinutes": int(dur_min or (target["durationMinutes"] if target else 60)),
         "participantsCount": int(part_count or 0),
         "createdAt": _iso(created_at),
         "endsAt": _iso(ends_at),
@@ -227,8 +407,11 @@ def _session_join_metadata(session: dict) -> dict:
         "title": session["title"],
         "examTitle": session["examTitle"],
         "examType": session["examType"],
+        "examKind": session.get("examKind", "mock"),
         "simulatorMode": session["simulatorMode"],
         "status": session["status"],
+        "examState": session.get("examState", "in_progress"),
+        "isLocked": bool(session.get("isLocked", False)),
         "durationMinutes": session["durationMinutes"],
     }
 
@@ -258,7 +441,7 @@ def _is_session_participant_or_member(actor, session: dict) -> bool:
 
 
 def create_session(actor, data: dict) -> dict:
-    """Create a new Live Exam Session with a unique 6-digit PIN."""
+    """Create a new Live Exam Session with a unique 6-digit PIN (Mock, General English, or IELTS Entry Exam)."""
     ensure_live_exam_tables()
     if not actor or getattr(actor, "role", None) not in ("teacher", "admin", "super_admin"):
         raise ContractAPIException("FORBIDDEN", "Faqat o'qituvchi yoki admin jonli imtihon xonasini ocha oladi", 403)
@@ -267,8 +450,8 @@ def create_session(actor, data: dict) -> dict:
     if not exam_id:
         raise ContractAPIException("VALIDATION_ERROR", "examId ko'rsatilishi shart", 400)
 
-    exam = MockExam.objects.filter(id=exam_id).first()
-    if not exam:
+    target = _resolve_live_exam_target(exam_id)
+    if not target:
         raise ContractAPIException("MOCK_EXAM_NOT_FOUND", "Mock imtihon topilmadi", 404)
 
     group_id = (data.get("groupId") or data.get("group_id") or "").strip() or None
@@ -277,30 +460,37 @@ def create_session(actor, data: dict) -> dict:
         if not group:
             raise ContractAPIException("GROUP_NOT_FOUND", "Guruh topilmadi", 404)
 
-    default_sim = "dtm" if exam.type == "multilevel" else "cdi"
+    if target["kind"] == "general_english":
+        default_sim = "proctored"
+    elif target["examType"] == "multilevel":
+        default_sim = "dtm"
+    else:
+        default_sim = "cdi"
     sim_mode = str(data.get("simulatorMode") or data.get("mode") or default_sim).strip().lower()
-    if sim_mode not in ("cdi", "dtm"):
+    if sim_mode not in ("cdi", "dtm", "proctored"):
         sim_mode = default_sim
 
+    default_dur = int(target.get("durationMinutes") or 60)
     try:
-        duration_minutes = max(5, min(300, int(data.get("durationMinutes") or 60)))
+        duration_minutes = max(5, min(300, int(data.get("durationMinutes") or default_dur)))
     except (TypeError, ValueError):
-        duration_minutes = 60
+        duration_minutes = default_dur
 
-    title = (data.get("title") or "").strip() or f"{exam.title} — Live Session"
+    title = (data.get("title") or "").strip() or f"{target['title']} — Live Session"
     session_id = str(uuid4())
     pin = _generate_unique_pin()
     now_dt = timezone.now()
     ends_dt = now_dt + timedelta(minutes=duration_minutes)
+    initial_state = "locked" if data.get("startLocked") else ("waiting" if data.get("waitForStart") else "in_progress")
 
     with connection.cursor() as cursor:
         cursor.execute(
             """
             INSERT INTO "LiveExamSession"
-            ("id", "pin", "exam_id", "group_id", "teacher_id", "title", "simulator_mode", "status", "duration_minutes", "created_at", "ends_at")
-            VALUES (%s, %s, %s, %s, %s, %s, %s, 'active', %s, %s, %s)
+            ("id", "pin", "exam_id", "group_id", "teacher_id", "title", "simulator_mode", "status", "exam_state", "duration_minutes", "created_at", "ends_at")
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'active', %s, %s, %s, %s)
             """,
-            [session_id, pin, exam.id, group_id, actor.id, title, sim_mode, duration_minutes, now_dt, ends_dt],
+            [session_id, pin, target["id"], group_id, actor.id, title, sim_mode, initial_state, duration_minutes, now_dt, ends_dt],
         )
 
     return get_session_detail(actor, session_id)
@@ -329,7 +519,7 @@ def list_sessions(actor, group_id: str | None = None, status: str | None = None)
         cursor.execute(
             f"""
             SELECT "id", "pin", "exam_id", "group_id", "teacher_id", "title",
-                   "simulator_mode", "status", "duration_minutes", "created_at", "ends_at", "closed_at"
+                   "simulator_mode", "status", "duration_minutes", "created_at", "ends_at", "closed_at", "exam_state"
             FROM "LiveExamSession"
             {where_sql}
             ORDER BY "created_at" DESC
@@ -354,7 +544,7 @@ def _fetch_session_by_pin(pin: str) -> dict:
         cursor.execute(
             """
             SELECT "id", "pin", "exam_id", "group_id", "teacher_id", "title",
-                   "simulator_mode", "status", "duration_minutes", "created_at", "ends_at", "closed_at"
+                   "simulator_mode", "status", "duration_minutes", "created_at", "ends_at", "closed_at", "exam_state"
             FROM "LiveExamSession"
             WHERE "pin"=%s
             ORDER BY "created_at" DESC
@@ -383,7 +573,7 @@ def get_session_detail(actor, room_id: str) -> dict:
         cursor.execute(
             """
             SELECT "id", "pin", "exam_id", "group_id", "teacher_id", "title",
-                   "simulator_mode", "status", "duration_minutes", "created_at", "ends_at", "closed_at"
+                   "simulator_mode", "status", "duration_minutes", "created_at", "ends_at", "closed_at", "exam_state"
             FROM "LiveExamSession"
             WHERE "id"=%s OR "pin"=%s
             ORDER BY "created_at" DESC
@@ -472,10 +662,70 @@ def join_by_pin(student_user, pin: str, simulator_mode_override: str | None = No
     if session["status"] == "completed":
         raise ContractAPIException("LIVE_ROOM_CLOSED", "Bu imtihon xonasi allaqachon yakunlangan", 400)
 
-    exam = MockExam.objects.filter(id=session["examId"]).first()
-    if not exam:
+    # Check if room is locked for new joiners (already-joined participants may resume)
+    if session.get("examState") == "locked" and not _is_session_manager(student_user, session):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT 1 FROM "LiveExamParticipant" WHERE "session_id"=%s AND "student_id"=%s LIMIT 1',
+                [session["id"], student_user.id],
+            )
+            already_joined = cursor.fetchone() is not None
+        if not already_joined:
+            raise ContractAPIException("LIVE_ROOM_LOCKED", "Bu imtihon xonasi o'qituvchi tomonidan qulflangan", 403)
+
+    target = _resolve_live_exam_target(session["examId"])
+    if not target:
         raise ContractAPIException("MOCK_EXAM_NOT_FOUND", "Mock imtihon topilmadi", 404)
 
+    if target["kind"] == "general_english":
+        sim_mode = (simulator_mode_override or session["simulatorMode"] or "proctored").lower()
+        curr_skill = "partA" if target["examType"] == "ielts_entry_exam" else "grammar"
+        total_q = int(target.get("totalQuestions") or 10)
+        attempt_id = f"ge:{session['id']}:{student_user.id}"
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT "id", "attempt_id" FROM "LiveExamParticipant" WHERE "session_id"=%s AND "student_id"=%s',
+                [session["id"], student_user.id],
+            )
+            existing_row = cursor.fetchone()
+            if existing_row:
+                attempt_id = existing_row[1] or attempt_id
+                cursor.execute(
+                    """
+                    UPDATE "LiveExamParticipant"
+                    SET "status"=CASE WHEN "status"='completed' THEN 'completed' ELSE 'in_progress' END,
+                        "total_questions"=%s, "last_heartbeat"=CURRENT_TIMESTAMP, "updated_at"=CURRENT_TIMESTAMP
+                    WHERE "id"=%s
+                    """,
+                    [total_q, existing_row[0]],
+                )
+            else:
+                cursor.execute(
+                    """
+                    INSERT INTO "LiveExamParticipant"
+                    ("id", "session_id", "student_id", "attempt_id", "status", "current_skill",
+                     "current_question_number", "answered_count", "flagged_count", "total_questions",
+                     "anti_cheat_count", "joined_at", "last_heartbeat", "updated_at")
+                    VALUES (%s, %s, %s, %s, 'in_progress', %s, 1, 0, 0, %s, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    """,
+                    [str(uuid4()), session["id"], student_user.id, attempt_id, curr_skill, total_q],
+                )
+        return {
+            "session": get_session_detail(student_user, session["id"]),
+            "roomId": session["id"],
+            "pin": session["pin"],
+            "examId": target["id"],
+            "examType": target["examType"],
+            "examKind": "general_english",
+            "attemptId": attempt_id,
+            "attemptToken": "",
+            "sessionSignature": "",
+            "simulatorMode": sim_mode,
+            "redirectUrl": f"/mock/general-english/{target['id']}?room={session['id']}&pin={session['pin']}",
+            "attempt": None,
+        }
+
+    exam = target["mockExam"]
     start_payload = _start_or_resume_live_attempt(student_user, exam, session["durationMinutes"])
     attempt_id = start_payload["attemptId"]
     signature = start_payload["sessionSignature"]
@@ -518,6 +768,8 @@ def join_by_pin(student_user, pin: str, simulator_mode_override: str | None = No
         "roomId": session["id"],
         "pin": session["pin"],
         "examId": exam.id,
+        "examType": exam.type,
+        "examKind": "mock",
         "attemptId": attempt_id,
         "attemptToken": signature,
         "sessionSignature": signature,
@@ -528,16 +780,19 @@ def join_by_pin(student_user, pin: str, simulator_mode_override: str | None = No
 
 
 def update_progress(user, room_id_or_pin: str, data: dict) -> dict:
-    """Update real-time question number, answered count, and flagged count for a live participant."""
+    """Update real-time question number, answered count, flagged count, score, and anti-cheat count for a live participant."""
     ensure_live_exam_tables()
     session = get_session_detail(user, room_id_or_pin)
-    curr_q = data.get("currentQuestionNumber") or data.get("questionNumber") or 1
+    curr_q = data.get("currentQuestionNumber") or data.get("questionNumber")
     answered = data.get("answeredCount")
     flagged = data.get("flaggedCount")
     skill = data.get("currentSkill") or data.get("skill")
     status = data.get("status")
+    anti_cheat = data.get("antiCheatCount") if "antiCheatCount" in data else data.get("violationsCount")
+    raw_score = data.get("rawScore")
+    cefr_level = data.get("cefrLevel")
 
-    sets = ['"updated_at"=CURRENT_TIMESTAMP']
+    sets = ['"last_heartbeat"=CURRENT_TIMESTAMP', '"updated_at"=CURRENT_TIMESTAMP']
     params = []
 
     if curr_q is not None:
@@ -552,7 +807,22 @@ def update_progress(user, room_id_or_pin: str, data: dict) -> dict:
     if skill:
         sets.append('"current_skill"=%s')
         params.append(str(skill))
-    if status in ("in_progress", "completed"):
+    if anti_cheat is not None:
+        ac_val = max(0, int(anti_cheat))
+        sets.append('"anti_cheat_count"=CASE WHEN COALESCE("anti_cheat_count", 0) < %s THEN %s ELSE "anti_cheat_count" END')
+        params.extend([ac_val, ac_val])
+        sets.append('"strikes_count"=CASE WHEN COALESCE("strikes_count", 0) < %s THEN %s ELSE "strikes_count" END')
+        params.extend([ac_val, ac_val])
+    if raw_score is not None:
+        try:
+            sets.append('"raw_score"=%s')
+            params.append(float(raw_score))
+        except (TypeError, ValueError):
+            pass
+    if cefr_level:
+        sets.append('"cefr_level"=%s')
+        params.append(str(cefr_level)[:10])
+    if status in ("in_progress", "completed", "grading"):
         sets.append('"status"=%s')
         params.append(status)
         if status == "completed":
@@ -575,7 +845,7 @@ def close_session(actor, room_id: str) -> dict:
         cursor.execute(
             """
             UPDATE "LiveExamSession"
-            SET "status"='completed', "closed_at"=CURRENT_TIMESTAMP
+            SET "status"='completed', "exam_state"='completed', "closed_at"=CURRENT_TIMESTAMP
             WHERE "id"=%s
             """,
             [session["id"]],
@@ -589,8 +859,11 @@ def get_monitor_data(actor, room_id: str) -> dict:
     session = get_session_detail(actor, room_id)
     assert_session_manager(actor, session)
 
+    target = _resolve_live_exam_target(session["examId"])
     total_exam_questions = (
-        MockQuestion.objects.filter(group__section__exam_id=session["examId"]).count() or 40
+        int(target["totalQuestions"])
+        if target and target.get("totalQuestions")
+        else (MockQuestion.objects.filter(group__section__exam_id=session["examId"]).count() or 40)
     )
 
     with connection.cursor() as cursor:
@@ -624,6 +897,18 @@ def get_monitor_data(actor, room_id: str) -> dict:
 
     participants_out: list[dict] = []
     seen_student_ids: set[str] = set()
+
+    entry_attempts_by_student: dict[str, object] = {}
+    if session.get("examType") == "ielts_entry_exam" and part_rows:
+        from apps.core.models import EntryExamAttempt
+
+        student_ids_in_room = [r[1] for r in part_rows if r[1]]
+        for ea in (
+            EntryExamAttempt.objects.filter(exam_id=session["examId"], student_id__in=student_ids_in_room)
+            .order_by("-submitted_at", "-updated_at")
+        ):
+            if ea.student_id not in entry_attempts_by_student:
+                entry_attempts_by_student[ea.student_id] = ea
 
     for r in part_rows:
         (
@@ -680,6 +965,14 @@ def get_monitor_data(actor, room_id: str) -> dict:
                         """,
                         [ans_cnt, cheat_cnt, raw_sc, band_sc, ml_sc, cefr_lvl, p_id],
                     )
+        elif s_id in entry_attempts_by_student:
+            ea = entry_attempts_by_student[s_id]
+            cheat_cnt = max(int(cheat_cnt or 0), int(getattr(ea, "violations_count", 0) or 0))
+            if getattr(ea, "submitted_at", None):
+                ea_status = "completed" if getattr(ea, "status", "") == "completed" else "grading"
+                p_status = ea_status
+                finished_at = getattr(ea, "submitted_at", None) or finished_at
+                raw_sc = getattr(ea, "total_score", None)
 
         tot_q = int(tot_q or total_exam_questions or 40)
         progress_pct = min(100, round(((ans_cnt or 0) / max(1, tot_q)) * 100))
@@ -688,11 +981,12 @@ def get_monitor_data(actor, room_id: str) -> dict:
             {
                 "participantId": p_id,
                 "studentId": s_id,
+                "name": s_name,
                 "studentName": s_name,
                 "phone": s_phone,
                 "attemptId": att_id,
                 "status": p_status,
-                "currentSkill": curr_skill or "reading",
+                "currentSkill": curr_skill or ("partA" if session.get("examType") == "ielts_entry_exam" else ("grammar" if session.get("examKind") == "general_english" else "reading")),
                 "currentQuestionNumber": int(curr_q or 1),
                 "answeredCount": int(ans_cnt or 0),
                 "flaggedCount": int(flag_cnt or 0),
@@ -722,11 +1016,13 @@ def get_monitor_data(actor, room_id: str) -> dict:
         for sp in roster:
             if sp.user_id in seen_student_ids:
                 continue
+            stu_name = sp.user.name if sp.user else "Student"
             participants_out.append(
                 {
                     "participantId": None,
                     "studentId": sp.user_id,
-                    "studentName": sp.user.name if sp.user else "Student",
+                    "name": stu_name,
+                    "studentName": stu_name,
                     "phone": sp.user.phone if sp.user else "",
                     "attemptId": None,
                     "status": "not_joined",
@@ -748,14 +1044,15 @@ def get_monitor_data(actor, room_id: str) -> dict:
                 }
             )
 
-    in_prog_cnt = sum(1 for p in participants_out if p["status"] == "in_progress")
-    comp_cnt = sum(1 for p in participants_out if p["status"] == "completed")
+    in_prog_cnt = sum(1 for p in participants_out if p["status"] in ("in_progress", "warning"))
+    comp_cnt = sum(1 for p in participants_out if p["status"] in ("completed", "grading"))
     not_joined_cnt = sum(1 for p in participants_out if p["status"] == "not_joined")
     alerts_cnt = sum(p["antiCheatCount"] for p in participants_out)
 
     return {
         "session": session,
         "summary": {
+            "totalParticipants": len(participants_out),
             "totalStudents": len(participants_out),
             "inProgressCount": in_prog_cnt,
             "completedCount": comp_cnt,
@@ -1030,8 +1327,11 @@ def get_proctor_status(actor, room_pin_or_id: str) -> dict:
     session = get_session_detail(actor, room_pin_or_id)
     assert_session_manager(actor, session)
 
+    target = _resolve_live_exam_target(session["examId"])
     total_exam_questions = (
-        MockQuestion.objects.filter(group__section__exam_id=session["examId"]).count() or 40
+        int(target["totalQuestions"])
+        if target and target.get("totalQuestions")
+        else (MockQuestion.objects.filter(group__section__exam_id=session["examId"]).count() or 40)
     )
 
     now = timezone.now()
@@ -1108,8 +1408,8 @@ def get_proctor_status(actor, room_pin_or_id: str) -> dict:
             "phone": s_phone,
             "attemptId": att_id,
             "status": final_status,
-            "currentSkill": curr_skill or "reading",
-            "currentSection": curr_skill or "reading",
+            "currentSkill": curr_skill or ("partA" if session.get("examType") == "ielts_entry_exam" else ("grammar" if session.get("examKind") == "general_english" else "reading")),
+            "currentSection": curr_skill or ("partA" if session.get("examType") == "ielts_entry_exam" else ("grammar" if session.get("examKind") == "general_english" else "reading")),
             "currentQuestionNumber": int(curr_q or 1),
             "currentQuestionIndex": int(curr_q or 1),
             "answeredCount": int(ans_cnt or 0),
@@ -1135,6 +1435,8 @@ def get_proctor_status(actor, room_pin_or_id: str) -> dict:
         "examType": session["examType"],
         "simulatorMode": session["simulatorMode"],
         "status": session["status"],
+        "examState": session.get("examState", "in_progress"),
+        "isLocked": bool(session.get("isLocked", False)),
         "durationMinutes": session["durationMinutes"],
         "participants": participants,
         "totalCount": len(participants),
@@ -1147,7 +1449,7 @@ def get_proctor_status(actor, room_pin_or_id: str) -> dict:
 
 
 def handle_proctor_action(actor, room_pin_or_id: str, data: dict) -> dict:
-    """Execute teacher live invigilation actions (start_exam, disqualify_student, warn_student, end_room)."""
+    """Execute teacher live invigilation actions (start_exam, lock_room, unlock_room, disqualify_student, warn_student, extend_time, end_room)."""
     ensure_live_exam_tables()
     session = get_session_detail(actor, room_pin_or_id)
     assert_session_manager(actor, session)
@@ -1174,6 +1476,30 @@ def handle_proctor_action(actor, room_pin_or_id: str, data: dict) -> dict:
                 [session["id"]],
             )
         return {"success": True, "action": "start_exam", "session": get_session_detail(actor, session["id"])}
+
+    elif action == "lock_room":
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE "LiveExamSession"
+                SET "exam_state"='locked'
+                WHERE "id"=%s AND "status"='active'
+                """,
+                [session["id"]],
+            )
+        return {"success": True, "action": "lock_room", "session": get_session_detail(actor, session["id"])}
+
+    elif action == "unlock_room":
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE "LiveExamSession"
+                SET "exam_state"='in_progress'
+                WHERE "id"=%s AND "status"='active'
+                """,
+                [session["id"]],
+            )
+        return {"success": True, "action": "unlock_room", "session": get_session_detail(actor, session["id"])}
 
     elif action == "disqualify_student":
         if not student_id:
@@ -1238,7 +1564,7 @@ def handle_proctor_action(actor, room_pin_or_id: str, data: dict) -> dict:
                     """
                     UPDATE "LiveExamParticipant"
                     SET "time_remaining_seconds" = COALESCE("time_remaining_seconds", 3600) + %s,
-                        "updated_at" = NOW()
+                        "updated_at" = CURRENT_TIMESTAMP
                     WHERE "session_id" = %s AND "student_id" = %s
                     """,
                     [seconds_to_add, session["id"], student_id],
@@ -1248,7 +1574,7 @@ def handle_proctor_action(actor, room_pin_or_id: str, data: dict) -> dict:
                     """
                     UPDATE "LiveExamParticipant"
                     SET "time_remaining_seconds" = COALESCE("time_remaining_seconds", 3600) + %s,
-                        "updated_at" = NOW()
+                        "updated_at" = CURRENT_TIMESTAMP
                     WHERE "session_id" = %s
                     """,
                     [seconds_to_add, session["id"]],

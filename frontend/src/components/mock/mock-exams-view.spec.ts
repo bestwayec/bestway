@@ -18,7 +18,7 @@ const apiMocks = vi.hoisted(() => ({
 }));
 
 const mockHookState = vi.hoisted(() => ({
-  role: "student" as "student" | "teacher" | "admin",
+  role: "student" as "student" | "teacher" | "admin" | "super_admin",
   program: "IELTS" as "IELTS" | "MULTILEVEL" | "SAT" | undefined,
   needsProgramSelection: false,
   exams: [] as MockExamListItem[],
@@ -53,12 +53,17 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/api-client", () => ({
   api: apiMocks,
+  ApiError: class ApiError extends Error {},
 }));
 
 vi.mock("@/hooks/use-me", () => ({
   useMe: () => ({
     data: { user: { id: "stu-1", role: mockHookState.role, name: "Student Ali" } },
   }),
+}));
+
+vi.mock("@/hooks/use-groups", () => ({
+  useGroups: () => ({ data: [], isPending: false }),
 }));
 
 vi.mock("@/hooks/use-exam-programs", () => ({
@@ -88,6 +93,11 @@ vi.mock("@/hooks/use-mock", () => ({
   usePurchaseMock: () => ({ mutate: vi.fn(), isPending: false, variables: null }),
   useDeleteMockExam: () => ({ mutateAsync: vi.fn() }),
   useStartMock: () => ({ mutate: mockHookState.startMutate, isPending: false }),
+  useLiveExamRooms: () => ({ data: [], isPending: false, isLoading: false, refetch: vi.fn() }),
+  useCreateLiveExamRoom: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
+  useCloseLiveExamRoom: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
+  useLiveExamRoomAction: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
+  useLiveExamRoomMonitor: () => ({ data: null, isPending: false, refetch: vi.fn() }),
 }));
 
 import { MockExamsView, matchesCefrLevel, parseTrackParam } from "./mock-exams-view";
@@ -370,5 +380,53 @@ describe("MockExamsView — 4-Tab Hub, Open Access & Contextual Filters", () => 
     expect(matchesCefrLevel("A1–C1", "Diagnostic", "A2")).toBe(true);
     expect(matchesCefrLevel("B2", "CEFR Mock", "B2")).toBe(true);
     expect(matchesCefrLevel("B2", "CEFR Mock", "B1")).toBe(false);
+  });
+
+  it("replaces Start Proctored/Entry Exam CTA with Create Live Room (PIN), Results, and Preview for teacher/admin/super_admin, shows Draft badge and clean Part 3: Writing chip", async () => {
+    for (const staffRole of ["teacher", "admin", "super_admin"] as const) {
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(host);
+      mockHookState.role = staffRole;
+      navMocks.searchTrack = "general_english";
+      window.history.replaceState(null, "", "/en/mock?track=general_english");
+      await renderView();
+
+      const entryCard = document.querySelector('[data-testid="mock-ge-card-ge-entry-1"]');
+      const draftCard = document.querySelector('[data-testid="mock-ge-card-ge-draft-dummy"]');
+      expect(entryCard).not.toBeNull();
+      expect(draftCard).not.toBeNull();
+
+      // Staff NEVER sees student proctoring start CTAs on either card
+      expect(document.querySelector('[data-testid="mock-ge-start-ge-entry-1"]')).toBeNull();
+      expect(document.querySelector('[data-testid="mock-ge-start-ge-draft-dummy"]')).toBeNull();
+      expect(entryCard?.textContent).not.toContain("Start Proctored Exam");
+      expect(entryCard?.textContent).not.toContain("Start Entry Exam");
+      expect(draftCard?.textContent).not.toContain("Start Proctored Exam");
+
+      // Staff sees Create Live Room (PIN), Results, and Preview (non-proctored ?preview=1)
+      const liveBtn = document.querySelector<HTMLButtonElement>('[data-testid="mock-ge-live-room-ge-entry-1"]');
+      const resultsLink = document.querySelector<HTMLAnchorElement>('[data-testid="mock-ge-results-ge-entry-1"]');
+      const previewLink = document.querySelector<HTMLAnchorElement>('[data-testid="mock-ge-preview-ge-entry-1"]');
+      expect(liveBtn?.textContent).toContain("Create Live Room (PIN)");
+      expect(resultsLink?.getAttribute("href")).toBe("/exam-builder/ge-entry-1/entry-results");
+      expect(previewLink?.getAttribute("href")).toBe("/mock/general-english/ge-entry-1?preview=1");
+
+      // Draft GE card displays singular Draft badge and clean "Part 3: Writing" chip (no truncated "(UZ...")
+      expect(draftCard?.textContent).toContain("Draft");
+      expect(draftCard?.textContent).not.toContain("Drafts");
+      expect(draftCard?.textContent).toContain("Part 3: Writing");
+      expect(draftCard?.textContent).not.toContain("(UZ");
+
+      // Clicking Create Live Room (PIN) opens the Live Exam Room tab with exam pre-selected
+      await act(async () => liveBtn!.click());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const examSelect = document.querySelector<HTMLSelectElement>('select');
+      expect(examSelect).not.toBeNull();
+      expect(examSelect?.value).toBe("ge-entry-1");
+    }
   });
 });

@@ -660,6 +660,35 @@ def _call_openrouter_translation_check(
     return None
 
 
+_MODEL_PREFIX_RE = re.compile(
+    r"(?:^|\s+)(?:compare\s+with\s+)?model\s+(?:answer|translation)\s*:\s*['\"“”]?.*$",
+    re.IGNORECASE,
+)
+
+
+def _clean_translation_feedback(feedback: str, model_translation: str = "", *, is_blank: bool = False) -> str:
+    """Ensure translation feedback never duplicates the model translation or creates double periods (`'.`)."""
+    if is_blank:
+        return "No translation entered."
+    cleaned = WS_RE.sub(" ", (feedback or "").strip())
+    if not cleaned:
+        return ""
+    # Strip redundant trailing "Model answer: '...'" / "Model translation: '...'" clauses
+    stripped = _MODEL_PREFIX_RE.sub("", cleaned).strip()
+    if stripped != cleaned:
+        cleaned = stripped
+    if not cleaned:
+        return ""
+    if model_translation:
+        norm_fb = _normalize_translation_text(cleaned, "uz_to_en")
+        norm_model = _normalize_translation_text(model_translation, "uz_to_en")
+        if norm_model and (norm_fb == norm_model or (len(norm_model) >= 12 and norm_model in norm_fb)):
+            return ""
+    # Guard against accidental double period artifacts like `'.`
+    cleaned = re.sub(r"\.(['\"])\.", r".\1", cleaned)
+    return cleaned
+
+
 def check_translation(
     student_answer: str,
     reference_answers: str | list[str],
@@ -684,13 +713,13 @@ def check_translation(
         return {
             "isCorrect": False,
             "score": 0.0,
-            "status": "incorrect",
+            "status": "unanswered",
             "direction": dir_norm,
             "sourceText": source_text,
             "userAnswer": "",
             "corrected": canonical,
             "referenceAnswers": references,
-            "explanation": f"No translation entered. Model answer: '{canonical}'." if canonical else "No translation entered.",
+            "explanation": "No translation entered.",
             "source": "deterministic",
         }
 
@@ -737,6 +766,11 @@ def check_translation(
         if ai_res:
             is_ok = bool(ai_res.get("isCorrect"))
             score = float(ai_res.get("score", 1.0 if is_ok else round(best_sim, 2)))
+            resolved_corrected = ai_res.get("corrected") or canonical
+            raw_expl = str(ai_res.get("explanation") or "").strip()
+            clean_expl = _clean_translation_feedback(raw_expl, resolved_corrected)
+            if not clean_expl and is_ok:
+                clean_expl = "Accurate translation."
             return {
                 "isCorrect": is_ok,
                 "score": round(max(0.0, min(1.0, score)), 2),
@@ -744,11 +778,9 @@ def check_translation(
                 "direction": dir_norm,
                 "sourceText": source_text,
                 "userAnswer": original,
-                "corrected": ai_res.get("corrected") or canonical,
+                "corrected": resolved_corrected,
                 "referenceAnswers": references,
-                "explanation": ai_res.get("explanation") or (
-                    "Accurate translation." if is_ok else f"Compare with model translation: '{canonical}'."
-                ),
+                "explanation": clean_expl,
                 "source": ai_res.get("source", "openrouter_ai"),
             }
 
@@ -764,9 +796,9 @@ def check_translation(
         "corrected": canonical,
         "referenceAnswers": references,
         "explanation": (
-            f"Close meaning, but check grammar and wording against: '{canonical}'."
+            "Close meaning — review grammar and wording carefully."
             if partial_score >= 0.5
-            else f"Model translation: '{canonical}'."
+            else ""
         ),
         "source": "deterministic",
     }
@@ -854,6 +886,7 @@ def evaluate_general_english_exam(
                 "prompt": prompt,
                 "userAnswer": user_val,
                 "correctAnswer": canonical,
+                "acceptedAnswers": accepted,
                 "isCorrect": is_ok,
                 "score": 1.0 if is_ok else 0.0,
                 "maxScore": 1.0,
@@ -890,6 +923,7 @@ def evaluate_general_english_exam(
                 "prompt": prompt,
                 "userAnswer": user_val,
                 "correctAnswer": canonical,
+                "acceptedAnswers": accepted,
                 "isCorrect": is_ok,
                 "score": 1.0 if is_ok else 0.0,
                 "maxScore": 1.0,

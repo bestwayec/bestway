@@ -92,7 +92,7 @@ export interface EntryExamTranslationResultItem {
   userAnswer: string;
   score: number;
   maxScore: number;
-  verdict: "correct" | "partial" | "incorrect" | "pending";
+  verdict: "correct" | "partial" | "incorrect" | "unanswered" | "pending";
   modelTranslation: string;
   feedback: string;
   errorHighlights: EntryExamTranslationErrorHighlight[];
@@ -138,6 +138,7 @@ export interface EntryExamAttemptResult {
         isCorrect: boolean;
         userAnswer: string | string[];
         correctAnswer: string | string[];
+        acceptedAnswers?: string[];
         explanation: string;
       }>;
     };
@@ -153,6 +154,7 @@ export interface EntryExamAttemptResult {
         isCorrect: boolean;
         userAnswer: string;
         correctAnswer: string;
+        acceptedAnswers?: string[];
         explanation: string;
       }>;
     };

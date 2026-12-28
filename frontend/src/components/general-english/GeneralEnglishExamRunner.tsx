@@ -58,6 +58,12 @@ export interface GeneralEnglishExamRunnerProps {
   autoStart?: boolean;
   /** Max anti-cheat violations before automatic exam submission (default 5). */
   maxViolations?: number;
+  /** Non-proctored staff preview: disables ExamLocker, fullscreen, and violation alerts. */
+  previewMode?: boolean;
+  /** Optional Live Exam Room ID when launched via 6-digit PIN. */
+  liveRoomId?: string | null;
+  /** Optional Live Exam Room 6-digit PIN. */
+  liveRoomPin?: string | null;
   /** Reports whether the exam is currently active (started and not yet submitted). */
   onExamActiveChange?: (isActive: boolean) => void;
 }
@@ -95,6 +101,9 @@ export function GeneralEnglishExamRunner({
   disableRemoteEval = false,
   autoStart = false,
   maxViolations = DEFAULT_MAX_VIOLATIONS,
+  previewMode = false,
+  liveRoomId = null,
+  liveRoomPin = null,
   onExamActiveChange,
 }: GeneralEnglishExamRunnerProps) {
   const t = useTranslations("generalEnglish");
@@ -236,6 +245,8 @@ export function GeneralEnglishExamRunner({
           answers: latestAnswers,
           violations: latestViolations.map((v) => v.event),
           useAiFallback: true,
+          ...(liveRoomId ? { roomId: liveRoomId } : {}),
+          ...(liveRoomPin ? { roomPin: liveRoomPin } : {}),
         });
         if (remote && remote.cefrLevel) {
           draftSync.clearDraft();
@@ -260,10 +271,22 @@ export function GeneralEnglishExamRunner({
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [disableRemoteEval, draftSync, selectedExamId, spec, t]);
+  }, [disableRemoteEval, draftSync, liveRoomId, liveRoomPin, selectedExamId, spec, t]);
+
+  React.useEffect(() => {
+    if (previewMode || disableRemoteEval || !isExamActive || isEntry || !liveRoomId) return;
+    void api
+      .post(`/mock/live-rooms/${encodeURIComponent(liveRoomId)}/progress`, {
+        currentSkill: activePart,
+        answeredCount,
+        status: "in_progress",
+      })
+      .catch(() => {});
+  }, [previewMode, disableRemoteEval, isExamActive, isEntry, liveRoomId, activePart, answeredCount]);
 
   const handleViolation = React.useCallback(
     (event: string) => {
+      if (previewMode) return;
       const nextEntry = { event, at: new Date().toISOString() };
       const nextList = [...violationsRef.current, nextEntry];
       violationsRef.current = nextList;
@@ -272,6 +295,9 @@ export function GeneralEnglishExamRunner({
 
       const exceeded = maxViolations > 0 && nextCount >= maxViolations;
       if (exceeded) {
+        if (typeof window !== "undefined") {
+          window.getSelection?.()?.removeAllRanges?.();
+        }
         setAutoSubmittedByViolations(true);
       }
 
@@ -292,6 +318,8 @@ export function GeneralEnglishExamRunner({
               count: nextCount,
               maxViolations,
               autoSubmitted: exceeded,
+              ...(liveRoomId ? { roomId: liveRoomId } : {}),
+              ...(liveRoomPin ? { roomPin: liveRoomPin } : {}),
             },
             { keepalive: true },
           )
@@ -302,7 +330,7 @@ export function GeneralEnglishExamRunner({
         void handleSubmitExam();
       }
     },
-    [disableRemoteEval, selectedExamId, spec.title, maxViolations, handleSubmitExam, t],
+    [previewMode, disableRemoteEval, selectedExamId, spec.title, maxViolations, liveRoomId, liveRoomPin, handleSubmitExam, t],
   );
 
   const handleNavigationBlocked = React.useCallback(() => {
@@ -314,7 +342,7 @@ export function GeneralEnglishExamRunner({
   }, [tLocker]);
 
   const handleStartExam = () => {
-    requestDocumentFullscreenSafe();
+    if (!previewMode) requestDocumentFullscreenSafe();
     draftSync.clearDraft();
     setSessionId(`ge-exam-${Date.now()}`);
     violationsRef.current = [];
@@ -360,6 +388,9 @@ export function GeneralEnglishExamRunner({
           disableRemoteEval={disableRemoteEval}
           autoStart={autoStart}
           maxViolations={maxViolations}
+          previewMode={previewMode}
+          liveRoomId={liveRoomId}
+          liveRoomPin={liveRoomPin}
           onExamActiveChange={onExamActiveChange}
         />
       </div>
@@ -457,7 +488,12 @@ export function GeneralEnglishExamRunner({
         prompt: item.prompt,
         userAnswer: item.userAnswer,
         modelAnswer: item.correctAnswer,
-        status: (item.isCorrect ? "correct" : "incorrect") as "correct" | "incorrect",
+        acceptedAnswers: item.acceptedAnswers,
+        status: item.isCorrect
+          ? ("correct" as const)
+          : !(item.userAnswer ?? "").trim()
+            ? ("unanswered" as const)
+            : ("incorrect" as const),
         explanation: item.explanation,
       })),
       ...result.parts.reading.items.map((item) => ({
@@ -469,7 +505,12 @@ export function GeneralEnglishExamRunner({
         prompt: item.prompt,
         userAnswer: item.userAnswer,
         modelAnswer: item.correctAnswer,
-        status: (item.isCorrect ? "correct" : "incorrect") as "correct" | "incorrect",
+        acceptedAnswers: item.acceptedAnswers,
+        status: item.isCorrect
+          ? ("correct" as const)
+          : !(item.userAnswer ?? "").trim()
+            ? ("unanswered" as const)
+            : ("incorrect" as const),
         explanation: item.explanation,
       })),
       ...result.parts.writing.items.map((item) => ({
@@ -481,7 +522,13 @@ export function GeneralEnglishExamRunner({
         prompt: item.sourceText,
         userAnswer: item.userAnswer,
         modelAnswer: item.correctAnswer,
-        status: item.isCorrect ? ("correct" as const) : item.status === "partial" ? ("partial" as const) : ("incorrect" as const),
+        status: item.isCorrect
+          ? ("correct" as const)
+          : item.status === "partial"
+            ? ("partial" as const)
+            : item.status === "unanswered" || !(item.userAnswer ?? "").trim()
+              ? ("unanswered" as const)
+              : ("incorrect" as const),
         explanation: item.explanation,
         isTranslation: true,
       })),
@@ -499,10 +546,10 @@ export function GeneralEnglishExamRunner({
           <div
             role="alert"
             data-testid="ge-auto-submitted-banner"
-            className="flex items-start gap-2.5 rounded-card border border-danger-border bg-danger-bg p-4 text-sm font-medium text-danger"
+            className="flex select-none items-start gap-2.5 rounded-card border border-danger-border bg-danger-bg p-4 text-sm font-medium text-danger selection:bg-danger/15 selection:text-danger"
           >
             <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <span>
+            <span className="bg-transparent text-danger">
               {t("autoSubmittedByViolations", { count: Math.max(result.violationsCount, maxViolations), max: maxViolations })}
             </span>
           </div>
@@ -600,11 +647,15 @@ export function GeneralEnglishExamRunner({
   // Active Proctored Exam Workspace wrapped in Strict Lockdown ExamLocker
   return (
     <ExamLocker
-      active={isExamActive}
-      clientLockdown
+      active={isExamActive && !previewMode}
+      clientLockdown={!previewMode}
       maxViolations={maxViolations}
       violationCount={violations.length}
       onMaxViolations={() => {
+        if (previewMode) return;
+        if (typeof window !== "undefined") {
+          window.getSelection?.()?.removeAllRanges?.();
+        }
         setAutoSubmittedByViolations(true);
         void handleSubmitExam();
       }}
@@ -621,34 +672,42 @@ export function GeneralEnglishExamRunner({
         <div className="sticky top-0 z-30 rounded-t-card bg-surface/95 shadow-xs backdrop-blur-sm">
           <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
-              <Badge variant="brand" size="sm">{t("proctoredBadge")}</Badge>
+              <Badge variant={previewMode ? "info" : "brand"} size="sm">
+                {previewMode ? t("staffPreviewBadge") : t("proctoredBadge")}
+              </Badge>
               <h2 className="truncate text-sm font-bold text-fg">{spec.title}</h2>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <ExamSyncPill
-                status={draftSync.status}
-                onRetry={() => void draftSync.flushPending()}
-              />
-              <span
-                data-testid="ge-violation-count"
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums",
-                  highViolationRisk
-                    ? "border-danger-border bg-danger-bg text-danger"
-                    : violations.length > 0
-                      ? "border-warning-border bg-warning-bg text-warning"
-                      : "border-border bg-bg-subtle text-fg-muted",
-                )}
-              >
-                <ShieldAlert className="size-3.5" aria-hidden />
-                {t("violationsFraction", { count: violations.length, max: maxViolations })}
-              </span>
+              {!previewMode && (
+                <>
+                  <ExamSyncPill
+                    status={draftSync.status}
+                    onRetry={() => void draftSync.flushPending()}
+                  />
+                  <span
+                    data-testid="ge-violation-count"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums",
+                      highViolationRisk
+                        ? "border-danger-border bg-danger-bg text-danger"
+                        : violations.length > 0
+                          ? "border-warning-border bg-warning-bg text-warning"
+                          : "border-border bg-bg-subtle text-fg-muted",
+                    )}
+                  >
+                    <ShieldAlert className="size-3.5" aria-hidden />
+                    {t("violationsFraction", { count: violations.length, max: maxViolations })}
+                  </span>
+                </>
+              )}
               <IsolatedCountdownTimer
                 key={timerKey}
-                active={isExamActive}
+                active={isExamActive && !previewMode}
                 initialSeconds={timerInitialSeconds}
                 testId="ge-exam-timer"
-                onExpire={() => void handleSubmitExam()}
+                onExpire={() => {
+                  if (!previewMode) void handleSubmitExam();
+                }}
                 onSnapshot={draftSync.persistTimerSnapshot}
               />
               <Button

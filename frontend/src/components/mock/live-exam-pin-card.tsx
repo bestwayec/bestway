@@ -59,11 +59,22 @@ export function LiveExamPinCard({ className }: { className?: string }) {
       }
 
       toast.success(tp("joined"));
-      router.push(
-        `/mock/attempt/${res.attemptId}?simulator=${encodeURIComponent(simMode)}${
-          roomId ? `&room=${encodeURIComponent(roomId)}` : ""
-        }`,
-      );
+      const isGeneralEnglishRoom =
+        res.examKind === "general_english" ||
+        res.examType === "general_english" ||
+        res.examType === "ielts_entry_exam" ||
+        res.redirectUrl?.startsWith("/mock/general-english/");
+      if (isGeneralEnglishRoom && res.examId) {
+        router.push(
+          `/mock/general-english/${encodeURIComponent(res.examId)}?room=${encodeURIComponent(roomId)}&pin=${encodeURIComponent(cleanPin)}`,
+        );
+      } else {
+        router.push(
+          `/mock/attempt/${res.attemptId}?simulator=${encodeURIComponent(simMode)}${
+            roomId ? `&room=${encodeURIComponent(roomId)}` : ""
+          }`,
+        );
+      }
     } catch (err) {
       toast.error(
         err instanceof ApiError
