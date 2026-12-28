@@ -53,17 +53,6 @@ export function GeneralEnglishExamPageView({
     };
   }, [previewRequested, liveRoomId, liveRoomPin]);
 
-  const meQ = useQuery({
-    queryKey: ["me", "ge-preview-role"],
-    queryFn: () => api.get<{ user?: { role?: string } }>("/auth/me"),
-    enabled: urlParams.preview,
-    staleTime: 60_000,
-    retry: false,
-  });
-  const role = meQ.data?.user?.role;
-  const isStaff = role === "teacher" || role === "admin" || role === "super_admin";
-  const previewMode = urlParams.preview && isStaff;
-
   const examQ = useQuery({
     queryKey: ["general-english", "exam", examId, urlParams.room ?? ""],
     queryFn: async () => {
@@ -85,6 +74,18 @@ export function GeneralEnglishExamPageView({
       return failureCount < 2;
     },
   });
+
+  const meQ = useQuery({
+    queryKey: ["me", "ge-preview-role"],
+    queryFn: () => api.get<{ user?: { id?: string; role?: string } }>("/auth/me"),
+    enabled: urlParams.preview || (!disableRemoteEval && Boolean(examQ.data)),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const role = meQ.data?.user?.role;
+  const userId = meQ.data?.user?.id ?? null;
+  const isStaff = role === "teacher" || role === "admin" || role === "super_admin";
+  const previewMode = urlParams.preview && isStaff;
 
   const exam = examQ.data ?? null;
   const apiError = examQ.error instanceof ApiError ? examQ.error : null;
@@ -164,6 +165,7 @@ export function GeneralEnglishExamPageView({
         <GeneralEnglishExamRunner
           key={exam.id}
           examId={exam.id}
+          userId={userId}
           examSpec={exam.examSpec}
           autoStart={autoStart}
           disableRemoteEval={disableRemoteEval}

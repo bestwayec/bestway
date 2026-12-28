@@ -349,3 +349,108 @@ describe("GeneralEnglishImportModal — Teacher/Admin Template Loader, Validatio
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
+
+describe("GeneralEnglishExamRunner — User-Scoped Autosave Draft, 502 Persistence & Retry Submit", () => {
+  it("persists answers by examId+userId, keeps draft on 502, shows Retry Submit, and clears draft only after 200", async () => {
+    const studentSpec = {
+      ...DEFAULT_GENERAL_ENGLISH_EXAM,
+      parts: {
+        grammar: DEFAULT_GENERAL_ENGLISH_EXAM.parts.grammar.map(({ correctAnswers: _c, explanation: _e, ...rest }) => rest),
+        reading: {
+          ...DEFAULT_GENERAL_ENGLISH_EXAM.parts.reading,
+          questions: DEFAULT_GENERAL_ENGLISH_EXAM.parts.reading.questions.map(
+            ({ correctAnswers: _c, explanation: _e, ...rest }) => rest,
+          ),
+        },
+        writing: DEFAULT_GENERAL_ENGLISH_EXAM.parts.writing.map(({ referenceAnswers: _r, ...rest }) => rest),
+      },
+    };
+
+    const storageKey = "bw_exam_draft_v1:ge:exam-502:student-42";
+    apiMocks.post.mockRejectedValueOnce(new Error("Server error (502)"));
+
+    await act(async () => {
+      root.render(
+        React.createElement(GeneralEnglishExamRunner, {
+          examId: "exam-502",
+          userId: "student-42",
+          examSpec: studentSpec,
+          autoStart: true,
+        }),
+      );
+    });
+
+    const gr1Choice = host.querySelector<HTMLButtonElement>('[data-testid="ge-gr-opt-gr-1-B"]')!;
+    await act(async () => gr1Choice.click());
+
+    const rawBeforeSubmit = localStorage.getItem(storageKey);
+    expect(rawBeforeSubmit).not.toBeNull();
+    expect(JSON.parse(rawBeforeSubmit!).answers["gr-1"]).toBe("has lived");
+
+    // Submit fails with 502 -> draft MUST remain intact & Retry Submit banner MUST appear
+    const submitBtn = host.querySelector<HTMLButtonElement>('[data-testid="ge-submit-exam-btn"]')!;
+    await act(async () => submitBtn.click());
+
+    expect(localStorage.getItem(storageKey)).not.toBeNull();
+    expect(host.querySelector('[data-testid="ge-submit-error-banner"]')?.textContent).toContain("502");
+    expect(host.querySelector('[data-testid="ge-exam-results"]')).toBeNull();
+
+    // Retry Submit succeeds with 200 -> clears draft and shows results
+    apiMocks.post.mockResolvedValueOnce({
+      examTitle: studentSpec.title,
+      totalScore: 1,
+      maxScore: 7,
+      percentage: 14,
+      cefrLevel: "A1",
+      violationsCount: 0,
+      ieltsReadiness: {
+        ready: false,
+        verdictCode: "build_foundation",
+        label: "Build General English Foundation",
+        weakestPart: "reading",
+        summary: "Keep practicing.",
+      },
+      parts: {
+        grammar: { score: 1, maxScore: 3, accuracy: 33, items: [] },
+        reading: { score: 0, maxScore: 2, accuracy: 0, items: [] },
+        writing: { score: 0, maxScore: 2, accuracy: 0, items: [] },
+      },
+    });
+
+    const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="ge-retry-submit-btn"]')!;
+    await act(async () => retryBtn.click());
+
+    expect(localStorage.getItem(storageKey)).toBeNull();
+    expect(host.querySelector('[data-testid="ge-exam-results"]')).not.toBeNull();
+  });
+
+  it("restores saved answers from localStorage on remount/reload and shows restored banner", async () => {
+    const storageKey = "bw_exam_draft_v1:ge:exam-restore:student-7";
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        version: 1,
+        key: "ge:exam-restore:student-7",
+        answers: { "gr-2": "have" },
+        position: { partId: "grammar" },
+        pendingSync: true,
+        updatedAt: Date.now(),
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        React.createElement(GeneralEnglishExamRunner, {
+          examId: "exam-restore",
+          userId: "student-7",
+          examSpec: DEFAULT_GENERAL_ENGLISH_EXAM,
+          autoStart: true,
+        }),
+      );
+    });
+
+    expect(host.querySelector('[data-testid="ge-draft-restored-banner"]')).not.toBeNull();
+    const gr2Input = host.querySelector<HTMLInputElement>('[data-testid="ge-gr-input-gr-2"]')!;
+    expect(gr2Input.value).toBe("have");
+  });
+});

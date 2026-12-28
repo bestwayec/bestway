@@ -27,7 +27,7 @@ import { ExamLocker } from "@/components/mock/exam-locker";
 import { ExamProgressBar } from "@/components/mock/exam-response-progress";
 import { ExamSyncPill } from "@/components/mock/exam-sync-pill";
 import { IsolatedCountdownTimer } from "@/components/mock/isolated-exam-timer";
-import { loadExamDraft, useExamDraftSync } from "@/lib/exam-draft-sync";
+import { clearExamDraft, loadExamDraft, saveExamDraftAnswers, useExamDraftSync } from "@/lib/exam-draft-sync";
 import { api } from "@/lib/api-client";
 import {
   DEFAULT_GENERAL_ENGLISH_EXAM,
@@ -51,6 +51,8 @@ export interface GeneralEnglishExamRunnerProps {
   /** Optional custom or imported exam spec (defaults to built-in 3-part A1–C1 exam). */
   examSpec?: GeneralEnglishExamSpec | EntryExamSpec;
   examId?: string | null;
+  /** Authenticated user ID used to isolate localStorage autosave drafts per user + exam. */
+  userId?: string | null;
   /** Available imported General English exams fetched from backend. */
   availableExams?: GeStoredExam[];
   /** Disable network evaluation (useful for deterministic unit tests). */
@@ -98,6 +100,7 @@ function requestDocumentFullscreenSafe(): void {
 export function GeneralEnglishExamRunner({
   examSpec: initialSpec,
   examId: initialExamId = null,
+  userId = null,
   availableExams = [],
   disableRemoteEval = false,
   autoStart = false,
@@ -119,8 +122,14 @@ export function GeneralEnglishExamRunner({
   const isEntry = isEntryExamSpec(rawSpec);
   const spec = isEntry ? DEFAULT_GENERAL_ENGLISH_EXAM : rawSpec;
 
-  const draftKey = `ge:${selectedExamId || "default"}`;
-  const [initialDraft] = React.useState(() => loadExamDraft(draftKey));
+  const legacyDraftKey = `ge:${selectedExamId || "default"}`;
+  const draftKey = userId ? `${legacyDraftKey}:${userId}` : legacyDraftKey;
+  const [initialDraft] = React.useState(() => loadExamDraft(draftKey) ?? loadExamDraft(legacyDraftKey));
+  const hasRestoredAnswers = Boolean(
+    initialDraft && Object.values(initialDraft.answers).some((v) => v.trim().length > 0),
+  );
+  const [draftRestored, setDraftRestored] = React.useState<boolean>(hasRestoredAnswers);
+  const [submitError, setSubmitError] = React.useState<string | null>(null);
 
   const [started, setStarted] = React.useState(autoStart);
   const [activePart, setActivePart] = React.useState<GeExamPart>(() =>
@@ -149,6 +158,24 @@ export function GeneralEnglishExamRunner({
 
   const isExamActive = started && !result;
 
+  // Hydrate or migrate draft when userId resolves asynchronously after mount.
+  const migratedDraftKeyRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!userId || !isExamActive || isEntry) return;
+    if (migratedDraftKeyRef.current === draftKey) return;
+    migratedDraftKeyRef.current = draftKey;
+    const scoped = loadExamDraft(draftKey);
+    if (scoped && Object.values(scoped.answers).some((v) => v.trim().length > 0)) {
+      if (Object.values(answersRef.current).every((v) => v.trim().length === 0)) {
+        setAnswers(scoped.answers);
+        answersRef.current = scoped.answers;
+        setDraftRestored(true);
+      }
+    } else if (Object.values(answersRef.current).some((v) => v.trim().length > 0)) {
+      saveExamDraftAnswers(draftKey, answersRef.current, { pendingSync: false });
+    }
+  }, [userId, draftKey, isExamActive, isEntry]);
+
   React.useEffect(() => {
     if (isEntry) return;
     onExamActiveChange?.(isExamActive);
@@ -158,6 +185,20 @@ export function GeneralEnglishExamRunner({
     scopeKey: draftKey,
     enabled: isExamActive && !isEntry,
   });
+
+  const draftClearedRef = React.useRef(false);
+  const handleTimerSnapshot = React.useCallback(
+    (secondsLeft: number) => {
+      if (draftClearedRef.current) return;
+      draftSync.persistTimerSnapshot(secondsLeft);
+    },
+    [draftSync],
+  );
+  const clearAllDrafts = React.useCallback(() => {
+    draftClearedRef.current = true;
+    draftSync.clearDraft();
+    if (draftKey !== legacyDraftKey) clearExamDraft(legacyDraftKey);
+  }, [draftKey, draftSync, legacyDraftKey]);
 
   const updateAnswer = React.useCallback(
     (qid: string, value: string) => {
@@ -235,6 +276,9 @@ export function GeneralEnglishExamRunner({
     if (submittingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
+    setSubmitError(null);
+    // Guarantee the latest answers are persisted to localStorage before network submission.
+    saveExamDraftAnswers(draftKey, answersRef.current, { pendingSync: true });
     try {
       await draftSync.flushPending();
       const latestAnswers = answersRef.current;
@@ -250,29 +294,41 @@ export function GeneralEnglishExamRunner({
           ...(liveRoomPin ? { roomPin: liveRoomPin } : {}),
         });
         if (remote && remote.cefrLevel) {
-          draftSync.clearDraft();
+          clearAllDrafts();
+          setDraftRestored(false);
+          setSubmitError(null);
           setResult(remote);
           return;
         }
+        if (selectedExamId) {
+          const msg = t("submitFailedGeneric");
+          setSubmitError(msg);
+          toast.error(msg);
+          return;
+        }
       }
-      draftSync.clearDraft();
+      clearAllDrafts();
       setResult(evaluateGeneralEnglishExamLocal(spec, latestAnswers, latestViolations.length));
     } catch (err) {
       const hasLocalAnswerKeys =
         spec.parts.grammar.some((g) => Array.isArray(g.correctAnswers) && g.correctAnswers.length > 0) ||
         spec.parts.reading.questions.some((r) => Array.isArray(r.correctAnswers) && r.correctAnswers.length > 0);
       if (disableRemoteEval || !selectedExamId || hasLocalAnswerKeys) {
-        draftSync.clearDraft();
+        clearAllDrafts();
         setResult(evaluateGeneralEnglishExamLocal(spec, answersRef.current, violationsRef.current.length));
       } else {
-        // Student spec has answer keys stripped — do not fabricate a 0% result or wipe the saved draft.
-        toast.error(err instanceof Error && err.message ? err.message : t("examLoadFailed"));
+        // Student spec has answer keys stripped — keep the localStorage draft intact
+        // so the student can immediately retry submission without losing any answers.
+        const errText = err instanceof Error && err.message ? err.message : "";
+        const bannerMsg = errText ? t("submitFailedBanner", { error: errText }) : t("submitFailedGeneric");
+        setSubmitError(bannerMsg);
+        toast.error(bannerMsg);
       }
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [disableRemoteEval, draftSync, liveRoomId, liveRoomPin, selectedExamId, spec, t]);
+  }, [clearAllDrafts, disableRemoteEval, draftKey, draftSync, liveRoomId, liveRoomPin, selectedExamId, spec, t]);
 
   React.useEffect(() => {
     if (previewMode || disableRemoteEval || !isExamActive || isEntry || !liveRoomId) return;
@@ -344,6 +400,7 @@ export function GeneralEnglishExamRunner({
 
   const handleStartExam = () => {
     if (!previewMode) requestDocumentFullscreenSafe();
+    draftClearedRef.current = false;
     draftSync.clearDraft();
     setSessionId(`ge-exam-${Date.now()}`);
     violationsRef.current = [];
@@ -720,7 +777,7 @@ export function GeneralEnglishExamRunner({
                 onExpire={() => {
                   if (!previewMode) void handleSubmitExam();
                 }}
-                onSnapshot={draftSync.persistTimerSnapshot}
+                onSnapshot={handleTimerSnapshot}
               />
               <Button
                 type="button"
@@ -737,6 +794,7 @@ export function GeneralEnglishExamRunner({
                 type="button"
                 size="sm"
                 loading={submitting}
+                disabled={submitting}
                 onClick={() => void handleSubmitExam()}
                 data-testid="ge-submit-exam-btn"
               >
@@ -745,6 +803,41 @@ export function GeneralEnglishExamRunner({
               </Button>
             </div>
           </header>
+
+          {draftRestored && !submitError && (
+            <div
+              data-testid="ge-draft-restored-banner"
+              className="flex items-center gap-2 border-b border-info-border bg-info-bg px-4 py-1.5 text-xs font-medium text-info"
+            >
+              <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+              <span>{t("draftRestoredNotice")}</span>
+            </div>
+          )}
+
+          {submitError && (
+            <div
+              role="alert"
+              data-testid="ge-submit-error-banner"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-danger-border bg-danger-bg px-4 py-2 text-xs font-medium text-danger"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertTriangle className="size-4 shrink-0" aria-hidden />
+                <span>{submitError}</span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                loading={submitting}
+                disabled={submitting}
+                onClick={() => void handleSubmitExam()}
+                data-testid="ge-retry-submit-btn"
+              >
+                <RotateCcw className="size-3.5" aria-hidden />
+                {t("retrySubmit")}
+              </Button>
+            </div>
+          )}
 
           {/* Live Slim Progress Bar */}
           <ExamProgressBar answered={answeredCount} total={totalQuestions} className="lg:mx-0" />
@@ -1005,6 +1098,7 @@ export function GeneralEnglishExamRunner({
                 type="button"
                 size="sm"
                 loading={submitting}
+                disabled={submitting}
                 onClick={() => void handleSubmitExam()}
                 data-testid="ge-finish-exam-btn"
               >
