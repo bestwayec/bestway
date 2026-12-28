@@ -7,6 +7,16 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 98-BLOK: Closed PIN-Only Live Exam Room Access for Draft General English & Entry Exams (branch `fix/live-room-draft-exam-access`)
+- **Backend — Room-Verified Draft Exam Access (`live_exam_service.py`, `general_english_checker.py`, `assessment_views.py`, `entry_exam_grading.py`)**:
+  - `GET /v1/general-english/exams/<exam_id>?room=<room_id>` endpointi qo‘shildi (`PATCH`/`DELETE` qat’iy staff RBAC bilan saqlangan): nashr qilinmagan (`Draft`) General English va IELTS Entry Exam imtihonlari `/mock` ro‘yxatidan hamda xonasiz/boshqa xonadagi/yopilgan xonadagi talabalardan `404` bilan yashirin qoladi, lekin faol yopilmagan Live Exam Room ga autentifikatsiyalangan ishtirokchi sifatida qo‘shilgan talabaga (`LiveExamParticipant` + `LiveExamSession` tekshiruvi, faqat `pin` ga ishonmaydi, javob/izohlarni to‘liq olib tashlaydi) `200` bilan beriladi va `roomId` orqali topshirishga ruxsat beriladi; yopilgan xona uchun aniq `404 LIVE_ROOM_CLOSED` qaytariladi (**0 ta DB migratsiya**, VULN-5 minimal pre-join PIN metama’lumotlari saqlangan).
+- **Frontend — Room Forwarding, Specific Closed-Room Errors & Staff Draft Hint (`GeneralEnglishExamPageView.tsx`, `live-exam-room-panel.tsx`, `ExamBuilderList.tsx`, `en.json`, `uz.json`)**:
+  - `GeneralEnglishExamPageView` endi ro‘yxat o‘rniga `GET /general-english/exams/<id>?room=<roomId>` ni chaqiradi, `GeneralEnglishExamRunner` va `EntryExamRunner` esa topshirishda `roomId` ni uzatadi; yopilgan yoki o‘chirilgan jonli xona uchun umumiy `"Exam not found or no longer published."` o‘rniga aniq EN/UZ xabarlar chiqariladi.
+  - O‘qituvchi/admin interfeysida (`LiveExamRoomPanel` va `ExamBuilderList`) `Draft` imtihonlar uchun ixcham **`PIN-only (Draft)`** / **`Faqat PIN (Qoralama)`** nishon va izohi qo‘shildi.
+- **Testlar va Tekshiruvlar (`test_staff_ge_live_room_and_review.py`, `GeneralEnglishLaunch.spec.ts`)**:
+  - Backend: `manage.py makemigrations --check --dry-run --settings=config.settings.test` (**0 migratsiya**); `pytest` (xonasiz `404`, faqat PIN bilan `404`, qo‘shilgan faol xonada `200` + submit, boshqa xonada `404`, yopilgan xonada `404 LIVE_ROOM_CLOSED` + xavfsizlik suitlari) — **67/67 passed**.
+  - Frontend: `GeneralEnglishLaunch.spec.ts` ga `?room=` uzatish, `roomId` submit va `LIVE_ROOM_CLOSED` xato testlari qo‘shildi; `npx tsc --noEmit` (**0 errors**), `npm run lint` (**0 errors**), `npm test` — **211/211** test fayl, **1,401/1,401** test passed.
+
 ### 97-BLOK: BestWay Green & White Motion-Graphics UI, Local Offline Fonts & Technical SEO (branch `feat/bestway-premium-green-white-ui-local-fonts-and-seo`)
 - **Milestone 1 — Concise `BestWay` Brand, 100% Local Offline Fonts & Green/White Semantic Tokens (`globals.css`, `layout.tsx`, `landing-fonts.ts`, `config.ts`, `en.json`, `uz.json`, `src/app/fonts/*.woff2`)**:
   - Barcha brend yozuvlari, sarlavha shablonlari (`%s | BestWay`), header/footer/eyebrow, metadata va JSON-LD qisqa **`BestWay`** ga keltirildi (`"Education"` olib tashlandi; qanotli emblem saqlandi).

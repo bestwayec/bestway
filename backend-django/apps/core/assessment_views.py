@@ -147,11 +147,21 @@ def general_english_exams_view(request):
     return success({"exams": general_english_checker.list_general_english_exams(request.user)})
 
 
-@api_view(['PATCH', 'DELETE'])
-@permission_classes([roles('teacher', 'admin', 'super_admin')])
+@api_view(['GET', 'PATCH', 'DELETE'])
+@permission_classes([Authenticated])
 def general_english_exam_detail_view(request, exam_id: str):
-    """Update (publish/unpublish) or delete a General English exam from Exam Builder."""
+    """Fetch a General English / Entry Exam (supporting PIN live-room Draft access), or update/delete as staff."""
     from . import general_english_checker
+    if request.method == 'GET':
+        room_id = str(request.query_params.get('room') or request.query_params.get('roomId') or '').strip() or None
+        exam = general_english_checker.get_general_english_exam_for_actor(
+            exam_id,
+            actor=request.user,
+            room_id=room_id,
+        )
+        return success({"exam": exam})
+    if getattr(request.user, 'role', None) not in ('teacher', 'admin', 'super_admin'):
+        assessment.fail("FORBIDDEN", "Permission denied", 403)
     if request.method == 'DELETE':
         return success(general_english_checker.delete_general_english_exam(exam_id, actor=request.user))
     return success(general_english_checker.update_general_english_exam(exam_id, request.data or {}, actor=request.user))
@@ -191,6 +201,7 @@ def general_english_evaluate_exam_view(request):
 
     data = request.data or {}
     exam_id = str(data.get('examId') or '').strip()
+    room_id = str(data.get('roomId') or data.get('room') or request.query_params.get('room') or '').strip() or None
     is_staff = getattr(request.user, 'role', None) in ('teacher', 'admin', 'super_admin')
     exam_spec = None
     if exam_id:
@@ -201,8 +212,12 @@ def general_english_evaluate_exam_view(request):
             or test.section_question_counts.get('format') != general_english_checker.GE_EXAM_FORMAT_TAG
         ):
             assessment.fail("TEST_NOT_FOUND", "General English exam not found", 404)
-        if not test.is_active and not is_staff and not live_exam_service.has_active_live_room_access(getattr(request.user, 'id', None), exam_id):
-            assessment.fail("TEST_NOT_FOUND", "General English exam not found", 404)
+        if not test.is_active and not is_staff:
+            actor_id = getattr(request.user, 'id', None)
+            if not room_id or not live_exam_service.has_active_live_room_access(actor_id, exam_id, room_id=room_id):
+                if room_id and live_exam_service.is_participant_in_closed_room(actor_id, exam_id, room_id):
+                    assessment.fail("LIVE_ROOM_CLOSED", "This live exam room has been closed.", 404)
+                assessment.fail("TEST_NOT_FOUND", "General English exam not found", 404)
         exam_spec = test.section_question_counts.get('examSpec')
     if exam_spec is None:
         raw_spec = data.get('examSpec')
@@ -224,7 +239,7 @@ def general_english_evaluate_exam_view(request):
         violations=violations,
         use_ai_fallback=use_ai,
     )
-    room_ref = str(data.get('roomId') or data.get('roomPin') or '').strip()
+    room_ref = str(room_id or data.get('roomPin') or '').strip()
     if room_ref:
         try:
             answered_cnt = len([v for v in answers.values() if isinstance(v, str) and v.strip()])
@@ -264,10 +279,16 @@ def general_english_violation_view(request):
 
     exam_id = str(data.get('examId') or '').strip()
     exam_title = str(data.get('examTitle') or '').strip()
+    room_id = str(data.get("roomId") or data.get("room") or "").strip() or None
+    room_pin = str(data.get("roomPin") or "").strip() or None
     is_staff = getattr(request.user, 'role', None) in ('teacher', 'admin', 'super_admin')
     if not exam_title and exam_id:
         test = Test.objects.filter(id=exam_id).first()
-        if test is not None and (test.is_active or is_staff or live_exam_service.has_active_live_room_access(getattr(request.user, 'id', None), exam_id)):
+        if test is not None and (
+            test.is_active
+            or is_staff
+            or (room_id and live_exam_service.has_active_live_room_access(getattr(request.user, 'id', None), exam_id, room_id=room_id))
+        ):
             spec = general_english_checker.get_general_english_exam_spec(exam_id)
             if spec:
                 exam_title = str(spec.get('title') or '').strip()
@@ -284,8 +305,6 @@ def general_english_violation_view(request):
         "auto_submit_violations",
     }
 
-    room_id = str(data.get("roomId") or "").strip() or None
-    room_pin = str(data.get("roomPin") or "").strip() or None
     live_room_recorded = live_exam_service.record_ge_violation_for_live_room(
         getattr(request.user, "id", None),
         exam_id or None,
@@ -328,7 +347,10 @@ def entry_exam_submit_view(request, exam_id: str):
     """Submit a 4-part IELTS Entry Exam: grades Part C & D immediately, queues Part A & B to assessment-worker."""
     from . import entry_exam_grading
 
-    data = request.data or {}
+    data = dict(request.data or {})
+    query_room = str(request.query_params.get("room") or request.query_params.get("roomId") or "").strip()
+    if query_room and not data.get("roomId") and not data.get("room"):
+        data["roomId"] = query_room
     sync_flag = bool(data.get("sync", False))
     return success(
         entry_exam_grading.submit_entry_exam_attempt(

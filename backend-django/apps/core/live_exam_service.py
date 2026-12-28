@@ -242,9 +242,60 @@ def _resolve_live_exam_target(exam_id: str) -> dict | None:
     }
 
 
-def has_active_live_room_access(student_id: str | None, exam_id: str | None) -> bool:
-    """Return True if the student is registered in an active LiveExamSession for this exam."""
+def has_active_live_room_access(
+    student_id: str | None,
+    exam_id: str | None,
+    *,
+    room_id: str | None = None,
+) -> bool:
+    """Return True if the student is a joined participant in a non-closed LiveExamSession for this exam.
+
+    When `room_id` is supplied, verifies membership in that exact room (never trusting PIN alone).
+    """
     if not student_id or not exam_id or not _live_tables_exist():
+        return False
+    clean_room = (room_id or "").strip()
+    with connection.cursor() as cursor:
+        if clean_room:
+            cursor.execute(
+                """
+                SELECT 1
+                FROM "LiveExamParticipant" p
+                JOIN "LiveExamSession" s ON s."id" = p."session_id"
+                WHERE p."student_id"=%s
+                  AND s."id"=%s
+                  AND s."exam_id"=%s
+                  AND s."status" IN ('active', 'waiting')
+                  AND s."closed_at" IS NULL
+                LIMIT 1
+                """,
+                [student_id, clean_room, exam_id],
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT 1
+                FROM "LiveExamParticipant" p
+                JOIN "LiveExamSession" s ON s."id" = p."session_id"
+                WHERE p."student_id"=%s
+                  AND s."exam_id"=%s
+                  AND s."status" IN ('active', 'waiting')
+                  AND s."closed_at" IS NULL
+                LIMIT 1
+                """,
+                [student_id, exam_id],
+            )
+        return cursor.fetchone() is not None
+
+
+def is_participant_in_closed_room(
+    student_id: str | None,
+    exam_id: str | None,
+    room_id: str | None,
+) -> bool:
+    """Return True only when the student actually joined this exact room for this exam and it is now closed."""
+    clean_room = (room_id or "").strip()
+    if not student_id or not exam_id or not clean_room or not _live_tables_exist():
         return False
     with connection.cursor() as cursor:
         cursor.execute(
@@ -252,10 +303,13 @@ def has_active_live_room_access(student_id: str | None, exam_id: str | None) -> 
             SELECT 1
             FROM "LiveExamParticipant" p
             JOIN "LiveExamSession" s ON s."id" = p."session_id"
-            WHERE p."student_id"=%s AND s."exam_id"=%s AND s."status" IN ('active', 'waiting')
+            WHERE p."student_id"=%s
+              AND s."id"=%s
+              AND s."exam_id"=%s
+              AND (s."status" = 'completed' OR s."closed_at" IS NOT NULL)
             LIMIT 1
             """,
-            [student_id, exam_id],
+            [student_id, clean_room, exam_id],
         )
         return cursor.fetchone() is not None
 

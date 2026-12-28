@@ -162,6 +162,19 @@ export function LiveExamRoomPanel({
   const isCurrentRoomLocked =
     currentRoom?.isLocked === true || currentRoom?.examState === "locked";
   const isCurrentRoomWaiting = currentRoom?.examState === "waiting";
+  const isExamDraft = React.useCallback(
+    (examId?: string | null) => {
+      if (!examId) return false;
+      const geMatch = geExams.find((x) => x.id === examId);
+      if (geMatch) return geMatch.isPublished === false;
+      const mockMatch = mockExams.find((x) => x.id === examId);
+      if (mockMatch) return mockMatch.isPublished === false;
+      return false;
+    },
+    [geExams, mockExams],
+  );
+  const isSelectedExamDraft = isExamDraft(selectedExamId);
+  const isCurrentRoomExamDraft = isExamDraft(currentRoom?.examId);
 
   async function handleCreateRoom(e: React.FormEvent) {
     e.preventDefault();
@@ -411,6 +424,18 @@ export function LiveExamRoomPanel({
               </div>
             </div>
 
+            {isSelectedExamDraft && (
+              <div
+                data-testid="live-room-draft-pin-hint"
+                className="flex flex-wrap items-center gap-2 rounded-field border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning"
+              >
+                <Badge variant="warning" className="shrink-0">
+                  {t("pinOnlyDraftBadge")}
+                </Badge>
+                <span>{t("pinOnlyDraftHint")}</span>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Input
                 value={roomTitle}
@@ -477,6 +502,15 @@ export function LiveExamRoomPanel({
                       {t("roomLocked")}
                     </Badge>
                   )}
+                  {isCurrentRoomExamDraft && (
+                    <Badge
+                      variant="warning"
+                      title={t("pinOnlyDraftHint")}
+                      data-testid="live-room-active-draft-badge"
+                    >
+                      {t("pinOnlyDraftBadge")}
+                    </Badge>
+                  )}
                   <Badge variant="info">
                     {simulatorBadgeLabel(currentRoom.simulatorMode)}
                   </Badge>
@@ -488,7 +522,7 @@ export function LiveExamRoomPanel({
                   {currentRoom.title || currentRoom.examTitle || t("untitled")}
                 </h4>
                 <p className="text-xs text-fg-muted">
-                  {t("joinHint")}
+                  {isCurrentRoomExamDraft ? t("pinOnlyDraftHint") : t("joinHint")}
                 </p>
               </div>
 

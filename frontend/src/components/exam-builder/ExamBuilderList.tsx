@@ -563,6 +563,15 @@ export function ExamBuilderList() {
                     <Badge variant={ge.isPublished ? "success" : "warning"}>
                       {ge.isPublished ? tx(t, "published", "Published") : tx(t, "draft", "Draft")}
                     </Badge>
+                    {!ge.isPublished && (
+                      <Badge
+                        variant="neutral"
+                        className="text-[10px]"
+                        title={tx(t, "pinOnlyDraftHint", "Hidden from /mock — students can only open it via Live Room PIN.")}
+                      >
+                        {tx(t, "pinOnlyDraftBadge", "PIN-only (Draft)")}
+                      </Badge>
+                    )}
                     <Badge variant="brand">{isEntry ? tx(t, "entryExamBadge", "IELTS Entry Exam") : "General English"}</Badge>
                   </span>
                 </div>
@@ -811,9 +820,19 @@ export function ExamBuilderList() {
                       {ge.targetLevel || "A1–C1"}
                     </td>
                     <td className="border-b border-border/60 px-3 py-3 group-last:border-b-0">
-                      <Badge variant={ge.isPublished ? "success" : "warning"} data-testid="exam-lifecycle">
-                        {ge.isPublished ? tx(t, "published", "Published") : tx(t, "draft", "Draft")}
-                      </Badge>
+                      <div className="flex flex-col items-start gap-1">
+                        <Badge variant={ge.isPublished ? "success" : "warning"} data-testid="exam-lifecycle">
+                          {ge.isPublished ? tx(t, "published", "Published") : tx(t, "draft", "Draft")}
+                        </Badge>
+                        {!ge.isPublished && (
+                          <span
+                            className="text-[11px] font-medium text-fg-muted whitespace-nowrap"
+                            title={tx(t, "pinOnlyDraftHint", "Hidden from /mock — students can only open it via Live Room PIN.")}
+                          >
+                            {tx(t, "pinOnlyDraftBadge", "PIN-only (Draft)")}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="max-w-[240px] border-b border-border/60 px-3 py-3 text-xs text-fg-muted tabular-nums group-last:border-b-0">
                       {isEntry ? (

@@ -754,10 +754,18 @@ def submit_entry_exam_attempt(
     """
     test, spec = _load_entry_exam_spec(exam_id)
     is_staff = getattr(actor, "role", None) in ("teacher", "admin", "super_admin")
+    room_id = str(payload.get("roomId") or payload.get("room") or "").strip() or None
     if not test.is_active and not is_staff:
         from . import live_exam_service
 
-        if not live_exam_service.has_active_live_room_access(getattr(actor, "id", None), test.id):
+        actor_id = getattr(actor, "id", None)
+        if not room_id or not live_exam_service.has_active_live_room_access(
+            actor_id,
+            test.id,
+            room_id=room_id,
+        ):
+            if room_id and live_exam_service.is_participant_in_closed_room(actor_id, test.id, room_id):
+                raise ContractAPIException("LIVE_ROOM_CLOSED", "This live exam room has been closed.", 404)
             raise ContractAPIException("TEST_NOT_FOUND", "Entry exam not found.", 404)
     answers = payload.get("answers")
     if not isinstance(answers, dict):

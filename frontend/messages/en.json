@@ -3513,7 +3513,9 @@
     "entryResultsBtn": "Results",
     "liveRoomPin": "Live Room (PIN)",
     "downloadJson": "Download JSON",
-    "entryPassingScoreSaved": "Passing score updated."
+    "entryPassingScoreSaved": "Passing score updated.",
+    "pinOnlyDraftBadge": "PIN-only (Draft)",
+    "pinOnlyDraftHint": "Hidden from /mock — students can only open it via Live Room PIN."
   },
   "teacherAiRanking": {
     "title": "Writing and Speaking AI ranking",
@@ -4232,7 +4234,9 @@
     "antiCheatAlerts": "Alerts:",
     "statusWarning": "Warning",
     "statusDisqualified": "Disqualified",
-    "statusNotJoined": "Not joined"
+    "statusNotJoined": "Not joined",
+    "pinOnlyDraftBadge": "PIN-only (Draft)",
+    "pinOnlyDraftHint": "This Draft exam is hidden from /mock — students can only access it by entering this room PIN."
   },
   "uiText": {
     "cd": {
@@ -5812,6 +5816,8 @@
     "backToExams": "Back to Exams",
     "examNotFound": "Exam not found or no longer published.",
     "examLoadFailed": "Could not load the exam.",
+    "liveRoomClosedOrUnavailable": "This live exam room has been closed by the teacher.",
+    "liveRoomExamUnavailable": "This live exam room is no longer available or its exam was removed.",
     "violationsFraction": "Violations: {count}/{max}",
     "violationToast": "Violation {count}/{max} recorded — teacher notified.",
     "autoSubmittedByViolations": "Auto-submitted: violation limit ({count}/{max}) reached. Your teacher was alerted.",
