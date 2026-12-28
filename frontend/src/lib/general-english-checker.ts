@@ -666,7 +666,31 @@ export interface GeTranslationResult {
   source: "reference_match" | "openrouter_ai" | "deterministic";
 }
 
+export interface GeReviewMetadataFields {
+  gradedBy?: "ai" | "fallback" | "auto" | "teacher" | string;
+  scorePercent?: number;
+  appealStatus?: "none" | "pending" | "accepted" | "rejected";
+  appealNote?: string;
+  teacherComment?: string;
+  originalScore?: number;
+  originalStatus?: string;
+  numericMismatch?: string | null;
+}
+
 export interface GeExamEvaluationResult {
+  attemptId?: string;
+  examId?: string;
+  reviewStatus?: "auto_graded" | "appeal_pending" | "finalized" | string;
+  finalizedAt?: string | null;
+  finalizedBy?: string | null;
+  pendingAppealsCount?: number;
+  resolvedAppealsCount?: number;
+  fallbackItemCount?: number;
+  usedFallback?: boolean;
+  originalTotalScore?: number;
+  scoreDelta?: number;
+  roomPin?: string;
+  topicAccuracy?: Array<{ key: string; label: string; correct: number; total: number; percent: number }>;
   examTitle: string;
   totalScore: number;
   maxScore: number;
@@ -685,53 +709,60 @@ export interface GeExamEvaluationResult {
       score: number;
       maxScore: number;
       accuracy: number;
-      items: Array<{
-        id: string;
-        kind: string;
-        prompt: string;
-        userAnswer: string;
-        correctAnswer: string;
-        acceptedAnswers?: string[];
-        isCorrect: boolean;
-        score: number;
-        maxScore: number;
-        explanation: string;
-      }>;
+      items: Array<
+        {
+          id: string;
+          kind: string;
+          prompt: string;
+          userAnswer: string;
+          correctAnswer: string;
+          acceptedAnswers?: string[];
+          isCorrect: boolean;
+          score: number;
+          maxScore: number;
+          explanation: string;
+        } & GeReviewMetadataFields
+      >;
     };
     reading: {
       score: number;
       maxScore: number;
       accuracy: number;
-      items: Array<{
-        id: string;
-        kind: string;
-        prompt: string;
-        userAnswer: string;
-        correctAnswer: string;
-        acceptedAnswers?: string[];
-        isCorrect: boolean;
-        score: number;
-        maxScore: number;
-        explanation: string;
-      }>;
+      items: Array<
+        {
+          id: string;
+          kind: string;
+          prompt: string;
+          userAnswer: string;
+          correctAnswer: string;
+          acceptedAnswers?: string[];
+          isCorrect: boolean;
+          score: number;
+          maxScore: number;
+          explanation: string;
+        } & GeReviewMetadataFields
+      >;
     };
     writing: {
       score: number;
       maxScore: number;
       accuracy: number;
-      items: Array<{
-        id: string;
-        direction: GeTranslationDirection;
-        sourceText: string;
-        userAnswer: string;
-        correctAnswer: string;
-        isCorrect: boolean;
-        status: "correct" | "partial" | "incorrect" | "unanswered";
-        score: number;
-        maxScore: number;
-        explanation: string;
-        source: string;
-      }>;
+      items: Array<
+        {
+          id: string;
+          direction: GeTranslationDirection;
+          sourceText: string;
+          userAnswer: string;
+          correctAnswer: string;
+          acceptedAnswers?: string[];
+          isCorrect: boolean;
+          status: "correct" | "partial" | "incorrect" | "unanswered";
+          score: number;
+          maxScore: number;
+          explanation: string;
+          source: string;
+        } & GeReviewMetadataFields
+      >;
     };
   };
 }

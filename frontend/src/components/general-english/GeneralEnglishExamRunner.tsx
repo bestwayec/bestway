@@ -398,6 +398,30 @@ export function GeneralEnglishExamRunner({
     }
   }, [tLocker]);
 
+  const handleSubmitAppeal = React.useCallback(
+    async (itemId: string, note: string, partKey: string) => {
+      const targetExamId = result?.examId || selectedExamId;
+      const targetAttemptId = result?.attemptId;
+      if (!targetExamId || !targetAttemptId) {
+        throw new Error("Missing exam attempt identifier");
+      }
+      const updated = await api.post<Partial<GeExamEvaluationResult>>(
+        `/exams/${encodeURIComponent(targetExamId)}/attempts/${encodeURIComponent(targetAttemptId)}/appeals`,
+        { itemId, note, part: partKey },
+      );
+      setResult((prev) => {
+        if (!prev || !updated) return prev;
+        return {
+          ...prev,
+          reviewStatus: updated.reviewStatus ?? "appeal_pending",
+          pendingAppealsCount: updated.pendingAppealsCount ?? (prev.pendingAppealsCount ?? 0) + 1,
+          parts: updated.parts ?? prev.parts,
+        };
+      });
+    },
+    [result?.attemptId, result?.examId, selectedExamId],
+  );
+
   const handleStartExam = () => {
     if (!previewMode) requestDocumentFullscreenSafe();
     draftClearedRef.current = false;
@@ -535,6 +559,15 @@ export function GeneralEnglishExamRunner({
   // Results Screen: CEFR Level (A1-C1) + IELTS Readiness Verdict + Full Filterable Review (Grammar + Reading + Translation)
   if (result) {
     const isReady = result.ieltsReadiness.ready;
+    const isFinalized = result.reviewStatus === "finalized";
+    const resolvedExamId = result.examId || selectedExamId;
+    const resolvedAttemptId = result.attemptId;
+    const pdfUrl =
+      resolvedExamId && resolvedAttemptId
+        ? `/api/backend/exams/${encodeURIComponent(resolvedExamId)}/attempts/${encodeURIComponent(resolvedAttemptId)}/export?format=pdf`
+        : undefined;
+    const canSubmitAppeal = Boolean(!disableRemoteEval && !isFinalized && resolvedExamId && resolvedAttemptId);
+
     let reviewNum = 1;
     const reviewItems: ReviewItemViewModel[] = [
       ...result.parts.grammar.items.map((item) => ({
@@ -553,6 +586,14 @@ export function GeneralEnglishExamRunner({
             ? ("unanswered" as const)
             : ("incorrect" as const),
         explanation: item.explanation,
+        gradedBy: item.gradedBy,
+        score: item.score,
+        scorePercent: item.scorePercent,
+        appealStatus: item.appealStatus,
+        appealNote: item.appealNote,
+        teacherComment: item.teacherComment,
+        originalScore: item.originalScore,
+        originalStatus: item.originalStatus,
       })),
       ...result.parts.reading.items.map((item) => ({
         id: item.id,
@@ -570,6 +611,14 @@ export function GeneralEnglishExamRunner({
             ? ("unanswered" as const)
             : ("incorrect" as const),
         explanation: item.explanation,
+        gradedBy: item.gradedBy,
+        score: item.score,
+        scorePercent: item.scorePercent,
+        appealStatus: item.appealStatus,
+        appealNote: item.appealNote,
+        teacherComment: item.teacherComment,
+        originalScore: item.originalScore,
+        originalStatus: item.originalStatus,
       })),
       ...result.parts.writing.items.map((item) => ({
         id: item.id,
@@ -580,6 +629,7 @@ export function GeneralEnglishExamRunner({
         prompt: item.sourceText,
         userAnswer: item.userAnswer,
         modelAnswer: item.correctAnswer,
+        acceptedAnswers: item.acceptedAnswers,
         status: item.isCorrect
           ? ("correct" as const)
           : item.status === "partial"
@@ -589,6 +639,14 @@ export function GeneralEnglishExamRunner({
               : ("incorrect" as const),
         explanation: item.explanation,
         isTranslation: true,
+        gradedBy: item.gradedBy,
+        score: item.score,
+        scorePercent: item.scorePercent,
+        appealStatus: item.appealStatus,
+        appealNote: item.appealNote,
+        teacherComment: item.teacherComment,
+        originalScore: item.originalScore,
+        originalStatus: item.originalStatus,
       })),
     ];
 
@@ -703,7 +761,14 @@ export function GeneralEnglishExamRunner({
         </Card>
 
         {/* Full Filterable Review: All / Incorrect / Correct across Part 1 Grammar, Part 2 Reading, Part 3 Translation AI Review */}
-        <ExamResultsReview items={reviewItems} parts={reviewParts} testIdPrefix="ge" />
+        <ExamResultsReview
+          items={reviewItems}
+          parts={reviewParts}
+          testIdPrefix="ge"
+          finalized={isFinalized}
+          pdfUrl={pdfUrl}
+          onAppeal={canSubmitAppeal ? handleSubmitAppeal : undefined}
+        />
       </div>
     );
   }

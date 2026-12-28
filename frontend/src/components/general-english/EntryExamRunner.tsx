@@ -439,6 +439,28 @@ export function EntryExamRunner({
     }
   }, [tLocker]);
 
+  const handleSubmitAppeal = React.useCallback(
+    async (itemId: string, note: string, partKey: string) => {
+      const targetExamId = result?.examId || examId;
+      const targetAttemptId = result?.attemptId;
+      if (!targetExamId || !targetAttemptId) {
+        throw new Error("Missing exam attempt identifier");
+      }
+      const updated = await api.post<EntryExamAttemptResult>(
+        `/exams/${encodeURIComponent(targetExamId)}/attempts/${encodeURIComponent(targetAttemptId)}/appeals`,
+        { itemId, note, part: partKey },
+      );
+      if (updated && updated.attemptId) {
+        setResult(updated);
+      } else {
+        setResult((prev) =>
+          prev ? { ...prev, reviewStatus: "appeal_pending" } : prev,
+        );
+      }
+    },
+    [examId, result?.attemptId, result?.examId],
+  );
+
   const handleStart = () => {
     if (!previewMode) requestDocumentFullscreenSafe();
     draftSync.clearDraft();
@@ -524,6 +546,15 @@ export function EntryExamRunner({
 
   if (result) {
     const isPendingAi = result.gradingStatus === "PENDING" || result.gradingStatus === "PROCESSING";
+    const isFinalized = result.reviewStatus === "finalized";
+    const resolvedExamId = result.examId || examId;
+    const resolvedAttemptId = result.attemptId;
+    const pdfUrl =
+      resolvedExamId && resolvedAttemptId
+        ? `/api/backend/exams/${encodeURIComponent(resolvedExamId)}/attempts/${encodeURIComponent(resolvedAttemptId)}/export?format=pdf`
+        : undefined;
+    const canSubmitAppeal = Boolean(!disableRemoteEval && !isFinalized && resolvedExamId && resolvedAttemptId);
+
     let reviewNum = 1;
     const reviewItems: ReviewItemViewModel[] = [
       ...(result.parts.partA?.items ?? []).map((item) => ({
@@ -545,6 +576,17 @@ export function EntryExamRunner({
         explanation: item.feedback,
         isTranslation: true,
         errorHighlights: item.errorHighlights,
+        gradedBy: item.gradedBy,
+        score: item.maxScore > 0 ? item.score / item.maxScore : item.score,
+        scorePercent: item.scorePercent,
+        appealStatus: item.appealStatus,
+        appealNote: item.appealNote,
+        teacherComment: item.teacherComment,
+        originalScore:
+          typeof item.originalScore === "number" && item.maxScore > 0
+            ? item.originalScore / item.maxScore
+            : item.originalScore,
+        originalStatus: item.originalStatus,
       })),
       ...(result.parts.partB?.items ?? []).map((item) => ({
         id: item.id,
@@ -565,6 +607,17 @@ export function EntryExamRunner({
         explanation: item.feedback,
         isTranslation: true,
         errorHighlights: item.errorHighlights,
+        gradedBy: item.gradedBy,
+        score: item.maxScore > 0 ? item.score / item.maxScore : item.score,
+        scorePercent: item.scorePercent,
+        appealStatus: item.appealStatus,
+        appealNote: item.appealNote,
+        teacherComment: item.teacherComment,
+        originalScore:
+          typeof item.originalScore === "number" && item.maxScore > 0
+            ? item.originalScore / item.maxScore
+            : item.originalScore,
+        originalStatus: item.originalStatus,
       })),
       ...(result.parts.partC?.items ?? []).map((item) => {
         const formattedUser = formatAnswerValue(item.userAnswer);
@@ -588,6 +641,17 @@ export function EntryExamRunner({
                 : ("incorrect" as const),
           scoreText: `${item.score}/${item.maxScore}`,
           explanation: item.explanation,
+          gradedBy: item.gradedBy,
+          score: item.maxScore > 0 ? item.score / item.maxScore : item.score,
+          scorePercent: item.scorePercent,
+          appealStatus: item.appealStatus,
+          appealNote: item.appealNote,
+          teacherComment: item.teacherComment,
+          originalScore:
+            typeof item.originalScore === "number" && item.maxScore > 0
+              ? item.originalScore / item.maxScore
+              : item.originalScore,
+          originalStatus: item.originalStatus,
         };
       }),
       ...(result.parts.partD?.items ?? []).map((item) => ({
@@ -607,6 +671,17 @@ export function EntryExamRunner({
             : ("incorrect" as const),
         scoreText: `${item.score}/${item.maxScore}`,
         explanation: item.explanation,
+        gradedBy: item.gradedBy,
+        score: item.maxScore > 0 ? item.score / item.maxScore : item.score,
+        scorePercent: item.scorePercent,
+        appealStatus: item.appealStatus,
+        appealNote: item.appealNote,
+        teacherComment: item.teacherComment,
+        originalScore:
+          typeof item.originalScore === "number" && item.maxScore > 0
+            ? item.originalScore / item.maxScore
+            : item.originalScore,
+        originalStatus: item.originalStatus,
       })),
     ];
 
@@ -724,7 +799,14 @@ export function EntryExamRunner({
         </Card>
 
         {/* Full Filterable Review: All / Incorrect / Correct across Part A, Part B, Part C Grammar, Part D Reading */}
-        <ExamResultsReview items={reviewItems} parts={reviewParts} testIdPrefix="entry" />
+        <ExamResultsReview
+          items={reviewItems}
+          parts={reviewParts}
+          testIdPrefix="entry"
+          finalized={isFinalized}
+          pdfUrl={pdfUrl}
+          onAppeal={canSubmitAppeal ? handleSubmitAppeal : undefined}
+        />
       </div>
     );
   }

@@ -85,7 +85,18 @@ export interface EntryExamTranslationErrorHighlight {
   reason: string;
 }
 
-export interface EntryExamTranslationResultItem {
+export interface EntryExamReviewMetadataFields {
+  gradedBy?: "ai" | "fallback" | "auto" | "teacher" | string;
+  scorePercent?: number;
+  appealStatus?: "none" | "pending" | "accepted" | "rejected";
+  appealNote?: string;
+  teacherComment?: string;
+  originalScore?: number;
+  originalStatus?: string;
+  numericMismatch?: string | null;
+}
+
+export interface EntryExamTranslationResultItem extends EntryExamReviewMetadataFields {
   id: string;
   part: "partA" | "partB";
   sourceText: string;
@@ -106,6 +117,15 @@ export interface EntryExamAttemptResult {
   examTitle: string;
   status: "in_progress" | "grading" | "completed";
   gradingStatus: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+  reviewStatus?: "auto_graded" | "appeal_pending" | "finalized" | string;
+  finalizedAt?: string | null;
+  finalizedBy?: string | null;
+  pendingAppealsCount?: number;
+  resolvedAppealsCount?: number;
+  fallbackItemCount?: number;
+  usedFallback?: boolean;
+  originalTotalScore?: number;
+  scoreDelta?: number;
   passingScorePercent: number;
   partAScore: number;
   partAMax: number;
@@ -127,36 +147,40 @@ export interface EntryExamAttemptResult {
     partC: {
       score: number;
       maxScore: number;
-      items: Array<{
-        id: string;
-        subsection: string;
-        subsectionLabel: string;
-        kind: string;
-        prompt: string;
-        score: number;
-        maxScore: number;
-        isCorrect: boolean;
-        userAnswer: string | string[];
-        correctAnswer: string | string[];
-        acceptedAnswers?: string[];
-        explanation: string;
-      }>;
+      items: Array<
+        {
+          id: string;
+          subsection: string;
+          subsectionLabel: string;
+          kind: string;
+          prompt: string;
+          score: number;
+          maxScore: number;
+          isCorrect: boolean;
+          userAnswer: string | string[];
+          correctAnswer: string | string[];
+          acceptedAnswers?: string[];
+          explanation: string;
+        } & EntryExamReviewMetadataFields
+      >;
     };
     partD: {
       score: number;
       maxScore: number;
-      items: Array<{
-        id: string;
-        kind: string;
-        prompt: string;
-        score: number;
-        maxScore: number;
-        isCorrect: boolean;
-        userAnswer: string;
-        correctAnswer: string;
-        acceptedAnswers?: string[];
-        explanation: string;
-      }>;
+      items: Array<
+        {
+          id: string;
+          kind: string;
+          prompt: string;
+          score: number;
+          maxScore: number;
+          isCorrect: boolean;
+          userAnswer: string;
+          correctAnswer: string;
+          acceptedAnswers?: string[];
+          explanation: string;
+        } & EntryExamReviewMetadataFields
+      >;
     };
   };
 }

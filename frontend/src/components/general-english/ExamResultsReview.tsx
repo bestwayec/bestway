@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, CheckCircle2, MinusCircle, Sparkles, X } from "lucide-react";
+import { Check, CheckCircle2, Download, Info, MinusCircle, Sparkles, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -34,6 +34,14 @@ export interface ReviewItemViewModel {
   explanation?: string;
   isTranslation?: boolean;
   errorHighlights?: ReviewErrorHighlight[];
+  gradedBy?: "ai" | "fallback" | "auto" | "teacher" | string;
+  score?: number;
+  scorePercent?: number;
+  appealStatus?: "none" | "pending" | "accepted" | "rejected";
+  appealNote?: string;
+  teacherComment?: string;
+  originalScore?: number;
+  originalStatus?: string;
 }
 
 export interface ReviewPartSummary {
@@ -45,6 +53,9 @@ export interface ExamResultsReviewProps {
   items: ReviewItemViewModel[];
   parts: ReviewPartSummary[];
   testIdPrefix?: string;
+  finalized?: boolean;
+  onAppeal?: (itemId: string, note: string, partKey: string) => Promise<void> | void;
+  pdfUrl?: string;
 }
 
 export interface ParsedPromptPrefixes {
@@ -217,6 +228,192 @@ function getInitialFilter(items: ReviewItemViewModel[]): ResultsFilterMode {
   return "all";
 }
 
+type TranslateFn = (key: string, values?: Record<string, string | number>) => string;
+
+function pillLabel(item: ReviewItemViewModel, status: ReviewItemStatus, t: TranslateFn): string {
+  if (status === "unanswered") {
+    return item.scoreText ? `${t("unanswered")} · ${item.scoreText}` : t("unanswered");
+  }
+  if (item.scoreText) return item.scoreText;
+  const base =
+    status === "correct"
+      ? t("correct")
+      : status === "partial"
+        ? t("partialCredit")
+        : status === "pending"
+          ? t("entryPendingShort")
+          : t("incorrect");
+  if (typeof item.scorePercent === "number" && (status === "partial" || status === "incorrect")) {
+    return `${base} · ${Math.round(item.scorePercent)}%`;
+  }
+  return base;
+}
+
+function ReviewItemExtras({
+  item,
+  effectiveStatus,
+  finalized,
+  onAppeal,
+  testIdPrefix,
+}: {
+  item: ReviewItemViewModel;
+  effectiveStatus: ReviewItemStatus;
+  finalized: boolean;
+  onAppeal?: (itemId: string, note: string, partKey: string) => Promise<void> | void;
+  testIdPrefix: string;
+}) {
+  const t = useTranslations("generalEnglish");
+  const [open, setOpen] = React.useState(false);
+  const [note, setNote] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState(false);
+  const [localPending, setLocalPending] = React.useState(false);
+
+  const baseAppeal = item.appealStatus ?? "none";
+  const appealStatus = localPending && baseAppeal === "none" ? "pending" : baseAppeal;
+  const canAppeal =
+    Boolean(onAppeal) &&
+    !finalized &&
+    appealStatus === "none" &&
+    (effectiveStatus === "incorrect" || effectiveStatus === "partial");
+  const reviewedByTeacher = item.gradedBy === "teacher";
+
+  const submit = async () => {
+    if (!onAppeal) return;
+    setBusy(true);
+    setError(false);
+    try {
+      await onAppeal(item.id, note.trim().slice(0, 500), item.partKey);
+      setLocalPending(true);
+      setOpen(false);
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {item.gradedBy === "fallback" && (
+          <Badge
+            variant="warning"
+            size="sm"
+            data-testid={`${testIdPrefix}-review-gradedby-${item.id}`}
+            className="text-[11px]"
+          >
+            {t("gradedByFallback")}
+          </Badge>
+        )}
+        {item.gradedBy === "ai" && (
+          <Badge
+            variant="neutral"
+            size="sm"
+            data-testid={`${testIdPrefix}-review-gradedby-${item.id}`}
+            className="text-[11px]"
+          >
+            {t("gradedByAi")}
+          </Badge>
+        )}
+        {reviewedByTeacher && (
+          <Badge
+            variant="success"
+            size="sm"
+            data-testid={`${testIdPrefix}-review-gradedby-${item.id}`}
+            className="text-[11px]"
+          >
+            {t("reviewedByTeacher")}
+          </Badge>
+        )}
+        {appealStatus === "pending" && (
+          <Badge variant="warning" size="sm" data-testid={`${testIdPrefix}-appeal-status-${item.id}`} className="text-[11px]">
+            {t("appealPending")}
+          </Badge>
+        )}
+        {appealStatus === "accepted" && (
+          <Badge variant="success" size="sm" data-testid={`${testIdPrefix}-appeal-status-${item.id}`} className="text-[11px]">
+            {t("appealAccepted")}
+          </Badge>
+        )}
+        {appealStatus === "rejected" && (
+          <Badge variant="neutral" size="sm" data-testid={`${testIdPrefix}-appeal-status-${item.id}`} className="text-[11px]">
+            {t("appealRejected")}
+          </Badge>
+        )}
+        {canAppeal && !open && (
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-appeal-open-${item.id}`}
+            onClick={() => setOpen(true)}
+            className="min-h-7 rounded-chip border border-border bg-surface px-2.5 text-[11px] font-semibold text-fg-muted transition-colors hover:border-brand/60 hover:text-fg"
+          >
+            {t("appealButton")}
+          </button>
+        )}
+      </div>
+
+      {reviewedByTeacher && (
+        <div
+          data-testid={`${testIdPrefix}-teacher-review-${item.id}`}
+          className="rounded-field border border-success-border bg-success-bg/30 px-3 py-2 text-xs text-fg"
+        >
+          {typeof item.originalScore === "number" && typeof item.score === "number" && (
+            <p className="font-semibold tabular-nums">
+              {t("teacherScoreChange", {
+                from: Math.round(item.originalScore * 100),
+                to: Math.round(item.score * 100),
+              })}
+            </p>
+          )}
+          {item.teacherComment && <p className="mt-1 text-fg-muted">{item.teacherComment}</p>}
+        </div>
+      )}
+
+      {open && canAppeal && (
+        <div className="space-y-2 rounded-field border border-border bg-bg-subtle/60 p-3">
+          <label className="block text-[11px] font-semibold text-fg-muted" htmlFor={`${testIdPrefix}-appeal-note-${item.id}`}>
+            {t("appealNoteLabel")}
+          </label>
+          <textarea
+            id={`${testIdPrefix}-appeal-note-${item.id}`}
+            data-testid={`${testIdPrefix}-appeal-note-${item.id}`}
+            value={note}
+            maxLength={500}
+            rows={2}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder={t("appealNotePlaceholder")}
+            className="w-full rounded-field border border-border bg-surface px-2.5 py-1.5 text-xs text-fg"
+          />
+          {error && (
+            <p role="alert" className="text-[11px] text-danger">
+              {t("appealError")}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              data-testid={`${testIdPrefix}-appeal-submit-${item.id}`}
+              onClick={submit}
+              className="min-h-8 rounded-field bg-brand px-3 text-xs font-semibold text-brand-fg disabled:opacity-60"
+            >
+              {t("appealSubmit")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="min-h-8 rounded-field border border-border px-3 text-xs font-semibold text-fg-muted"
+            >
+              {t("appealCancel")}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Filterable Results Review covering Grammar, Reading, and Translation AI Review:
  * - Clickable C1–C8 Grammar Topic Accuracy Breakdown grid
@@ -228,8 +425,15 @@ export function ExamResultsReview({
   items,
   parts,
   testIdPrefix = "ge",
+  finalized = false,
+  onAppeal,
+  pdfUrl,
 }: ExamResultsReviewProps) {
   const t = useTranslations("generalEnglish");
+  const fallbackCount = React.useMemo(
+    () => items.filter((item) => item.gradedBy === "fallback").length,
+    [items],
+  );
   const [filter, setFilter] = React.useState<ResultsFilterMode>(() => getInitialFilter(items));
   const [selectedPart, setSelectedPart] = React.useState<string>("all");
   const [selectedTopicKey, setSelectedTopicKey] = React.useState<string | null>(null);
@@ -341,6 +545,34 @@ export function ExamResultsReview({
 
   return (
     <div className="space-y-4">
+      {fallbackCount > 0 && (
+        <div
+          data-testid={`${testIdPrefix}-fallback-banner`}
+          className="flex items-start gap-2 rounded-field border border-warning-border bg-warning-bg/40 px-3 py-2 text-xs text-warning"
+        >
+          <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <span>{t("fallbackBanner", { count: fallbackCount })}</span>
+        </div>
+      )}
+      {(finalized || pdfUrl) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-field border border-success-border bg-success-bg/30 px-3 py-2 text-xs">
+          {finalized && (
+            <span data-testid={`${testIdPrefix}-finalized-note`} className="font-semibold text-success">
+              {t("reviewFinalized")}
+            </span>
+          )}
+          {finalized && pdfUrl && (
+            <a
+              href={pdfUrl}
+              data-testid={`${testIdPrefix}-download-pdf`}
+              className="inline-flex min-h-8 items-center gap-1 rounded-field border border-border bg-surface px-3 font-semibold text-fg hover:border-brand/60"
+            >
+              <Download className="size-3.5" aria-hidden />
+              {t("downloadPdf")}
+            </a>
+          )}
+        </div>
+      )}
       {/* Compact Grammar Topic Accuracy Breakdown (C1–C8) */}
       {topicBreakdown.length > 0 && (
         <Card className="space-y-3 p-4 sm:p-5" data-testid={`${testIdPrefix}-topic-breakdown`}>
@@ -619,20 +851,8 @@ export function ExamResultsReview({
                             ) : effectiveStatus === "unanswered" ? (
                               <MinusCircle className="size-3" aria-hidden />
                             ) : null}
-                            <span>
-                              {effectiveStatus === "unanswered"
-                                ? item.scoreText
-                                  ? `${t("unanswered")} · ${item.scoreText}`
-                                  : t("unanswered")
-                                : item.scoreText
-                                  ? item.scoreText
-                                  : effectiveStatus === "correct"
-                                    ? t("correct")
-                                    : effectiveStatus === "partial"
-                                      ? t("partialCredit")
-                                      : effectiveStatus === "pending"
-                                        ? t("entryPendingShort")
-                                        : t("incorrect")}
+                            <span data-testid={`${testIdPrefix}-review-pill-text-${item.id}`}>
+                              {pillLabel(item, effectiveStatus, t)}
                             </span>
                           </span>
                         </div>
@@ -697,6 +917,14 @@ export function ExamResultsReview({
                             {cleanExplanation}
                           </p>
                         )}
+
+                        <ReviewItemExtras
+                          item={item}
+                          effectiveStatus={effectiveStatus}
+                          finalized={finalized}
+                          onAppeal={onAppeal}
+                          testIdPrefix={testIdPrefix}
+                        />
 
                         {item.errorHighlights && item.errorHighlights.length > 0 && (
                           <ul className="space-y-1">

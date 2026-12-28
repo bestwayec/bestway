@@ -342,3 +342,241 @@ class GeneralEnglishCheckerTests(SimpleTestCase):
         self.assertLess(elapsed, 1.5)
         self.assertEqual(len(res["parts"]["writing"]["items"]), 20)
         self.assertTrue(all(it["source"] == "deterministic" for it in res["parts"]["writing"]["items"]))
+
+    def test_fix1_graded_by_and_submission_fallback_summary(self):
+        from apps.core.general_english_checker import evaluate_general_english_exam
+
+        spec = {
+            "title": "GradedBy Transparency Test",
+            "parts": {
+                "grammar": [],
+                "reading": {"questions": []},
+                "writing": [
+                    {
+                        "id": "wr-ai",
+                        "direction": "uz_to_en",
+                        "sourceText": "Odamlar ko'proq kitob o'qishi kerak.",
+                        "referenceAnswers": ["People should read more books."],
+                    },
+                    {
+                        "id": "wr-fb",
+                        "direction": "uz_to_en",
+                        "sourceText": "Shahar aholisi tez o'smoqda.",
+                        "referenceAnswers": ["The urban population is growing rapidly."],
+                    },
+                    {
+                        "id": "wr-exact",
+                        "direction": "uz_to_en",
+                        "sourceText": "Men har kuni ingliz tilini o'rganaman.",
+                        "referenceAnswers": ["I study English every day."],
+                    },
+                ],
+            },
+        }
+        answers = {
+            "wr-ai": "Citizens ought to read a greater number of books.",
+            "wr-fb": "City residents expand very quickly nowadays.",
+            "wr-exact": "I study English every day.",
+        }
+
+        def partial_batch(chunk):
+            # Return AI only for wr-ai; omit wr-fb so it falls back deterministically
+            return {
+                "wr-ai": {
+                    "isCorrect": True,
+                    "score": 0.96,
+                    "corrected": "People should read more books.",
+                    "explanation": "Natural equivalent paraphrase.",
+                    "source": "openrouter_ai",
+                }
+            }
+
+        res = evaluate_general_english_exam(
+            spec,
+            answers,
+            use_ai_fallback=True,
+            ai_batch_caller=partial_batch,
+        )
+        items = {it["id"]: it for it in res["parts"]["writing"]["items"]}
+        self.assertEqual(items["wr-ai"]["gradedBy"], "ai")
+        self.assertEqual(items["wr-fb"]["gradedBy"], "fallback")
+        self.assertEqual(items["wr-exact"]["gradedBy"], "auto")
+        self.assertEqual(res["fallbackItemCount"], 1)
+        self.assertTrue(res["usedFallback"])
+
+    def test_fix2_granular_numeric_scores_and_actionable_feedback(self):
+        from apps.core.general_english_checker import check_translation
+
+        near_correct = check_translation(
+            "Governments should spent more money on improving public transport.",
+            ["Governments should invest more money in improving public transport."],
+            direction="uz_to_en",
+            source_text="Hukumatlar jamoat transportini yaxshilashga ko'proq mablag' sarflashi kerak.",
+            use_ai_fallback=False,
+        )
+        weak_partial = check_translation(
+            "Governments need money for roads and buses.",
+            ["Governments should invest more money in improving public transport."],
+            direction="uz_to_en",
+            source_text="Hukumatlar jamoat transportini yaxshilashga ko'proq mablag' sarflashi kerak.",
+            use_ai_fallback=False,
+        )
+        wrong = check_translation(
+            "The blue elephant danced on Monday.",
+            ["Governments should invest more money in improving public transport."],
+            direction="uz_to_en",
+            source_text="Hukumatlar jamoat transportini yaxshilashga ko'proq mablag' sarflashi kerak.",
+            use_ai_fallback=False,
+        )
+
+        self.assertEqual(near_correct["status"], "partial")
+        self.assertGreaterEqual(near_correct["score"], 0.80)
+        self.assertLess(near_correct["score"], 0.90)
+        self.assertIn("should spend", near_correct["explanation"])
+        self.assertGreater(near_correct["score"], weak_partial["score"] + 0.15)
+
+        self.assertEqual(wrong["status"], "incorrect")
+        self.assertEqual(wrong["score"], 0.0)
+        self.assertTrue(wrong["explanation"].strip())
+
+    def test_fix3_task1_numeric_percentage_fraction_and_year_verification(self):
+        from apps.core.general_english_checker import check_translation
+
+        # Equivalents accepted: 28% <-> 28 percent, a third <-> 1/3
+        pct_ok = check_translation(
+            "Electricity usage reached 28 percent in 2020.",
+            ["Electricity usage reached 28% in 2020."],
+            source_text="2020-yilda elektr energiyasi iste'moli 28 foizga yetdi.",
+            use_ai_fallback=False,
+        )
+        self.assertEqual(pct_ok["status"], "correct")
+        self.assertIsNone(pct_ok["numericMismatch"])
+
+        frac_ok = check_translation(
+            "Food spending accounted for 1/3 of the budget.",
+            ["Food spending accounted for a third of the budget."],
+            source_text="Oziq-ovqat xarajatlari byudjetning uchdan bir qismini tashkil etdi.",
+            use_ai_fallback=False,
+        )
+        self.assertGreaterEqual(frac_ok["score"], 0.90)
+        self.assertIsNone(frac_ok["numericMismatch"])
+
+        # Contradictions caught & capped even if AI erroneously returns score=1.0
+        def overly_generous_ai(*_args):
+            return {
+                "isCorrect": True,
+                "score": 1.0,
+                "corrected": "Electricity usage reached 28% in 2020.",
+                "explanation": "Looks good.",
+                "source": "openrouter_ai",
+            }
+
+        pct_bad = check_translation(
+            "Electricity usage reached 25% in 2020.",
+            ["Electricity usage reached 28% in 2020."],
+            source_text="2020-yilda elektr energiyasi iste'moli 28 foizga yetdi.",
+            use_ai_fallback=True,
+            ai_caller=overly_generous_ai,
+        )
+        self.assertLessEqual(pct_bad["score"], 0.35)
+        self.assertEqual(pct_bad["status"], "incorrect")
+        self.assertIn("28%", pct_bad["explanation"])
+        self.assertIn("25%", pct_bad["explanation"])
+
+        frac_bad = check_translation(
+            "Food spending accounted for 3/1 of the budget.",
+            ["Food spending accounted for a third of the budget."],
+            source_text="Oziq-ovqat xarajatlari byudjetning uchdan bir qismini tashkil etdi.",
+            use_ai_fallback=False,
+        )
+        self.assertLessEqual(frac_bad["score"], 0.35)
+        self.assertEqual(frac_bad["status"], "incorrect")
+        self.assertIn("1/3", frac_bad["explanation"])
+        self.assertIn("3/1", frac_bad["explanation"])
+
+        year_bad = check_translation(
+            "By 2020, urban population is projected to reach 70%.",
+            ["By 2030, urban population is projected to reach 70%."],
+            source_text="2030-yilga borib shahar aholisi 70 foizga yetishi kutilmoqda.",
+            use_ai_fallback=False,
+        )
+        self.assertLessEqual(year_bad["score"], 0.35)
+        self.assertIn("2030", year_bad["explanation"])
+
+    def test_fix4_fallback_boilerplate_synonyms_omissions_and_future_tense(self):
+        from apps.core.general_english_checker import check_translation
+
+        # Boilerplate starter phrase alone must NEVER force Partial
+        boilerplate_only = check_translation(
+            "On the other hand, bananas swim quietly.",
+            ["On the other hand, artificial intelligence could replace some traditional jobs."],
+            source_text="Boshqa tomondan, sun'iy intellekt ba'zi an'anaviy ish o'rinlarini almashtirishi mumkin.",
+            use_ai_fallback=False,
+        )
+        self.assertEqual(boilerplate_only["status"], "incorrect")
+        self.assertEqual(boilerplate_only["score"], 0.0)
+
+        # Curated synonyms: First of all <-> Firstly, disadvantages <-> drawbacks, get worse <-> deteriorate
+        syn_ok = check_translation(
+            "First of all, the main disadvantages of pollution may get worse around cities.",
+            ["Firstly, the main drawbacks of pollution may deteriorate approximately in cities."],
+            source_text="Birinchidan, ifloslanishning asosiy kamchiliklari shaharlar atrofida yomonlashishi mumkin.",
+            use_ai_fallback=False,
+        )
+        self.assertGreaterEqual(syn_ok["score"], 0.80)
+
+        # Omitted core location ('Italy') penalized and explained
+        omitted_loc = check_translation(
+            "Unlike in France, the number of tourists decreased gradually.",
+            ["Unlike in France, the number of tourists in Italy decreased gradually."],
+            source_text="Fransiyadan farqli o'laroq, Italiyada sayyohlar soni asta-sekin kamaydi.",
+            use_ai_fallback=False,
+        )
+        self.assertLess(omitted_loc["score"], 0.90)
+        self.assertIn("Italy", omitted_loc["explanation"])
+
+        # Future projection translated as bare past tense penalized
+        tense_bad = check_translation(
+            "By 2030, the urban population reached 70%.",
+            ["By 2030, the urban population is projected to reach 70%."],
+            source_text="2030-yilga borib shahar aholisi 70 foizga yetishi kutilmoqda.",
+            use_ai_fallback=False,
+        )
+        self.assertLess(tense_bad["score"], 0.75)
+        self.assertIn("Tense mismatch", tense_bad["explanation"])
+
+    def test_fix5_item_53_dangling_comparison_model_translation_corrected(self):
+        from apps.core.general_english_checker import check_translation, normalize_known_reference_answers
+
+        fixed_refs = normalize_known_reference_answers(
+            ["Unlike France, the number of tourists in Italy decreased gradually."]
+        )
+        self.assertEqual(
+            fixed_refs[0],
+            "Unlike in France, the number of tourists in Italy decreased gradually.",
+        )
+        self.assertIn(
+            "Unlike France, Italy saw a gradual decrease in the number of tourists.",
+            fixed_refs,
+        )
+
+        # Both fixed primary and accepted alternative grade as 100% correct
+        res_primary = check_translation(
+            "Unlike in France, the number of tourists in Italy decreased gradually.",
+            ["Unlike France, the number of tourists in Italy decreased gradually."],
+            use_ai_fallback=False,
+        )
+        self.assertEqual(res_primary["status"], "correct")
+        self.assertEqual(res_primary["score"], 1.0)
+        self.assertEqual(
+            res_primary["corrected"],
+            "Unlike in France, the number of tourists in Italy decreased gradually.",
+        )
+
+        res_alt = check_translation(
+            "Unlike France, Italy saw a gradual decrease in the number of tourists.",
+            ["Unlike France, the number of tourists in Italy decreased gradually."],
+            use_ai_fallback=False,
+        )
+        self.assertEqual(res_alt["status"], "correct")
+        self.assertEqual(res_alt["score"], 1.0)
