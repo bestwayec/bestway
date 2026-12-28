@@ -166,10 +166,10 @@ class GeneralEnglishCheckerTests(SimpleTestCase):
             use_ai_fallback=True,
             ai_batch_caller=fake_batch,
             ai_budget_seconds=10.0,
-            batch_size=12,
+            batch_size=10,
         )
 
-        # 20 non-exact answers -> 2 batches (12 + 8), never 30 individual calls
+        # 20 non-exact answers -> 2 batches (10 + 10), never 30 individual calls
         self.assertEqual(len(batch_calls), 2)
         self.assertLessEqual(max(len(c) for c in batch_calls), GE_TRANSLATION_BATCH_SIZE)
         sent_ids = {qid for c in batch_calls for qid in c}
@@ -292,3 +292,53 @@ class GeneralEnglishCheckerTests(SimpleTestCase):
         self.assertEqual(resp1.status_code, 200)
         self.assertEqual(resp2.status_code, 200)
         self.assertEqual(eval_mock.call_count, 1)
+
+    def test_extract_json_payload_handles_think_tags_and_prose_wrapper(self):
+        from apps.core.general_english_checker import _extract_json_payload
+
+        raw = (
+            "<think>Let me carefully grade each sentence.</think>\n"
+            "Here is the graded result:\n"
+            '```json\n{"items":[{"id":"wr-1","isCorrect":true,"score":1,"corrected":"Hello","explanation":"Good"}]}\n```'
+            "\nHope this helps!"
+        )
+        parsed = _extract_json_payload(raw)
+        self.assertEqual(parsed["items"][0]["id"], "wr-1")
+        self.assertTrue(parsed["items"][0]["isCorrect"])
+
+    def test_evaluate_exam_does_not_block_past_deadline_on_hung_batch(self):
+        import time
+        from apps.core.general_english_checker import evaluate_general_english_exam
+
+        writing = [
+            {
+                "id": f"wr-{i}",
+                "direction": "uz_to_en",
+                "sourceText": f"Jumlasi {i}.",
+                "referenceAnswers": [f"Sentence number {i} in English."],
+            }
+            for i in range(1, 21)
+        ]
+        answers = {f"wr-{i}": f"Student paraphrase for sentence {i}." for i in range(1, 21)}
+        spec = {
+            "title": "Deadline Non-Blocking Test",
+            "parts": {"grammar": [], "reading": {"questions": []}, "writing": writing},
+        }
+
+        def slow_batch(chunk):
+            time.sleep(2.5)
+            return {}
+
+        t0 = time.monotonic()
+        res = evaluate_general_english_exam(
+            spec,
+            answers,
+            use_ai_fallback=True,
+            ai_batch_caller=slow_batch,
+            ai_budget_seconds=0.3,
+            batch_size=10,
+        )
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 1.5)
+        self.assertEqual(len(res["parts"]["writing"]["items"]), 20)
+        self.assertTrue(all(it["source"] == "deterministic" for it in res["parts"]["writing"]["items"]))
