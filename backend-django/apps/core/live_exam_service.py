@@ -49,7 +49,7 @@ def _live_tables_exist() -> bool:
 
 def ensure_live_exam_tables() -> None:
     global _live_tables_ensured
-    if _live_tables_ensured and _live_tables_exist():
+    if _live_tables_ensured:
         return
     with connection.cursor() as cursor:
         if connection.vendor == "postgresql":
@@ -405,7 +405,6 @@ def _session_join_metadata(session: dict) -> dict:
         "roomId": session["roomId"],
         "pin": session["pin"],
         "title": session["title"],
-        "examId": session["examId"],
         "examTitle": session["examTitle"],
         "examType": session["examType"],
         "examKind": session.get("examKind", "mock"),

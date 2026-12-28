@@ -57,12 +57,14 @@ def legacy_tables():
                 editor.create_model(model)
             created.append(model)
     cache.clear()
+    live_exam_service._live_tables_ensured = False
     try:
         with transaction.atomic():
             yield
             transaction.set_rollback(True)
     finally:
         cache.clear()
+        live_exam_service._live_tables_ensured = False
         for model in reversed(created):
             with connection.schema_editor() as editor:
                 editor.delete_model(model)
