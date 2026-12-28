@@ -9,6 +9,7 @@ Design:
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from difflib import SequenceMatcher
 import json
 import logging
 import os
@@ -130,6 +131,58 @@ SENTENCE_RULES: list[dict[str, str]] = [
         "replacement": r"\1 \2",
         "category": "modal_verb",
         "explanation": "Modal verbs (can, must, should, will, etc.) are followed directly by the bare infinitive without 'to'.",
+    },
+    {
+        "pattern": (
+            r"\b(can|could|should|must|will|would|may|might)\s+"
+            r"(spent|went|did|had|made|took|came|saw|gave|got|became|began|brought|built|bought|chose|"
+            r"found|knew|left|lost|met|paid|ran|said|sent|sold|spoke|stood|taught|thought|told|"
+            r"understood|won|wrote|increased|decreased|dropped|grew|rose|fell)\b"
+        ),
+        "replacement": lambda m: f"{m.group(1)} " + {
+            "spent": "spend",
+            "went": "go",
+            "did": "do",
+            "had": "have",
+            "made": "make",
+            "took": "take",
+            "came": "come",
+            "saw": "see",
+            "gave": "give",
+            "got": "get",
+            "became": "become",
+            "began": "begin",
+            "brought": "bring",
+            "built": "build",
+            "bought": "buy",
+            "chose": "choose",
+            "found": "find",
+            "knew": "know",
+            "left": "leave",
+            "lost": "lose",
+            "met": "meet",
+            "paid": "pay",
+            "ran": "run",
+            "said": "say",
+            "sent": "send",
+            "sold": "sell",
+            "spoke": "speak",
+            "stood": "stand",
+            "taught": "teach",
+            "thought": "think",
+            "told": "tell",
+            "understood": "understand",
+            "won": "win",
+            "wrote": "write",
+            "increased": "increase",
+            "decreased": "decrease",
+            "dropped": "drop",
+            "grew": "grow",
+            "rose": "rise",
+            "fell": "fall",
+        }[m.group(2).lower()],  # type: ignore[dict-item]
+        "category": "modal_verb",
+        "explanation": "After modal verbs (should, must, can, will, etc.), use the base verb form (e.g., 'should spend', not 'should spent').",
     },
     {
         "pattern": r"\bmore\s+better\b",
@@ -568,11 +621,648 @@ def check_sentence(
 # ---------------------------------------------------------------------------
 
 UZBEK_APOSTROPHE_RE = re.compile(r"[‘’`´ʻʼ']")
-TRANSLATION_WORD_RE = re.compile(r"[a-z0-9']+")
+TRANSLATION_WORD_RE = re.compile(r"[a-z0-9_']+")
 ALLOWED_GRAMMAR_KINDS = {"mcq", "gap_fill", "error_correction"}
 ALLOWED_READING_KINDS = {"mcq", "multiple_choice", "short_answer", "gap_fill"}
 ALLOWED_TRANSLATION_DIRECTIONS = {"uz_to_en", "en_to_uz"}
 GE_EXAM_FORMAT_TAG = "general_english_exam_v1"
+
+# Score thresholds (0.0-1.0 scale) shared across AI and deterministic graders
+TRANSLATION_CORRECT_THRESHOLD = 0.90
+TRANSLATION_PARTIAL_THRESHOLD = 0.40
+NUMERIC_MISMATCH_SCORE_CAP = 0.35
+
+_PROMPT_TAG_PREFIX_RE = re.compile(
+    r"^(?:\[(?:C\d+\.\s*[^\]]+|Task\s*\d+(?:\s*[—–-]\s*\d+)?)\]\s*)+",
+    re.IGNORECASE,
+)
+_TOPIC_TAG_RE = re.compile(r"^\[(C(\d+)\.\s*[^\]]+)\]", re.IGNORECASE)
+
+# Fix #5: Known model-translation grammar fixes (e.g. dangling comparison on item #53)
+_KNOWN_REFERENCE_CORRECTIONS: dict[str, list[str]] = {
+    "unlike france, the number of tourists in italy decreased gradually": [
+        "Unlike in France, the number of tourists in Italy decreased gradually.",
+        "Unlike France, Italy saw a gradual decrease in the number of tourists.",
+    ],
+}
+
+# Fix #4: Curated multi-word phrase canonicalizations (applied before tokenization)
+_EN_BOILERPLATE_PHRASES: tuple[tuple[str, str], ...] = (
+    ("as can be seen from the diagram", "bp_diagram"),
+    ("as can be seen from the chart", "bp_diagram"),
+    ("as can be seen from the graph", "bp_diagram"),
+    ("as can be seen from the table", "bp_diagram"),
+    ("as is shown in the diagram", "bp_diagram"),
+    ("as is shown in the chart", "bp_diagram"),
+    ("as is shown in the graph", "bp_diagram"),
+    ("according to the diagram", "bp_diagram"),
+    ("according to the chart", "bp_diagram"),
+    ("according to the graph", "bp_diagram"),
+    ("according to the table", "bp_diagram"),
+    ("on the other hand", "bp_contrast"),
+    ("on the one hand", "bp_contrast"),
+    ("in my opinion", "bp_opinion"),
+    ("in my view", "bp_opinion"),
+    ("from my perspective", "bp_opinion"),
+    ("for example", "bp_example"),
+    ("for instance", "bp_example"),
+    ("after that", "bp_sequence"),
+    ("first of all", "bp_firstly"),
+    ("to begin with", "bp_firstly"),
+    ("to start with", "bp_firstly"),
+    ("in the first place", "bp_firstly"),
+    ("in conclusion", "bp_conclusion"),
+    ("to conclude", "bp_conclusion"),
+    ("in summary", "bp_conclusion"),
+    ("in general", "bp_overall"),
+    ("in addition to this", "bp_addition"),
+    ("in addition", "bp_addition"),
+    ("as a result", "bp_result"),
+    ("as a consequence", "bp_result"),
+    ("in contrast", "bp_contrast"),
+    ("by contrast", "bp_contrast"),
+    ("on the contrary", "bp_contrast"),
+    ("it is clear that", "bp_clear"),
+)
+
+_EN_PHRASE_SYNONYMS: tuple[tuple[str, str], ...] = (
+    ("getting worse", "deteriorate"),
+    ("became worse", "deteriorate"),
+    ("become worse", "deteriorate"),
+    ("gets worse", "deteriorate"),
+    ("got worse", "deteriorate"),
+    ("get worse", "deteriorate"),
+    ("public transportation", "public_transport"),
+    ("public transport", "public_transport"),
+    ("working from home", "remote_work"),
+    ("remote work", "remote_work"),
+    ("a large number of", "many"),
+    ("a lot of", "many"),
+    ("lots of", "many"),
+    ("plenty of", "many"),
+    ("ought to", "should"),
+    ("need to", "should"),
+    ("needs to", "should"),
+    ("have to", "should"),
+    ("has to", "should"),
+    ("in order to", "to"),
+    ("accounted for", "account_for"),
+    ("accounts for", "account_for"),
+    ("account for", "account_for"),
+    ("made up", "account_for"),
+    ("makes up", "account_for"),
+    ("make up", "account_for"),
+    ("reached a peak of", "peak_at"),
+    ("hit a peak of", "peak_at"),
+    ("peaked at", "peak_at"),
+    ("remained unchanged", "remain_stable"),
+    ("stayed unchanged", "remain_stable"),
+    ("remained stable", "remain_stable"),
+    ("stayed stable", "remain_stable"),
+    ("remained constant", "remain_stable"),
+    ("stayed constant", "remain_stable"),
+    ("lead to", "cause"),
+    ("leads to", "cause"),
+    ("result in", "cause"),
+    ("results in", "cause"),
+    ("more than", "over"),
+    ("less than", "under"),
+    ("take care of", "care_for"),
+    ("look after", "care_for"),
+    ("air pollution", "air_pollution"),
+    ("mental health", "mental_health"),
+)
+
+_UZ_BOILERPLATE_PHRASES: tuple[tuple[str, str], ...] = (
+    ("diagrammadan ko'rinib turibdiki", "bp_diagram"),
+    ("grafikdan ko'rinib turibdiki", "bp_diagram"),
+    ("xulosa qilib aytganda", "bp_conclusion"),
+    ("boshqa tomondan", "bp_contrast"),
+    ("mening fikrimcha", "bp_opinion"),
+    ("umuman olganda", "bp_overall"),
+    ("bundan tashqari", "bp_addition"),
+    ("shundan so'ng", "bp_sequence"),
+    ("undan keyin", "bp_sequence"),
+    ("shuning uchun", "bp_result"),
+    ("birinchidan", "bp_firstly"),
+    ("ikkinchidan", "bp_secondly"),
+    ("natijada", "bp_result"),
+    ("masalan", "bp_example"),
+)
+
+_BOILERPLATE_TOKENS = {
+    "bp_diagram", "bp_contrast", "bp_opinion", "bp_example", "bp_sequence",
+    "bp_firstly", "bp_secondly", "bp_conclusion", "bp_overall", "bp_addition",
+    "bp_result", "bp_clear", "firstly", "secondly", "thirdly", "finally",
+    "overall", "however", "furthermore", "moreover", "therefore", "consequently",
+    "hence", "thus", "besides",
+}
+
+_FUNCTION_STOPWORDS = {
+    "a", "an", "the", "of", "to", "is", "are", "was", "were", "be", "been",
+    "being", "that", "this", "these", "those", "it", "its", "and", "or",
+    "as", "at", "for", "with", "from", "by", "in", "on", "into", "of",
+}
+
+_CRITICAL_POLARITY_TOKENS = {
+    "not", "never", "no", "cannot", "without", "unlike", "more", "less",
+    "higher", "lower", "most", "least", "double", "doubled", "twice", "half",
+}
+
+_EN_SYNONYM_GROUPS: tuple[set[str], ...] = (
+    {"bp_firstly", "firstly", "first"},
+    {"slowly", "gradually", "steadily", "smoothly"},
+    {"drawbacks", "drawback", "disadvantages", "disadvantage", "cons", "downsides", "downside", "negatives"},
+    {"advantages", "advantage", "benefits", "benefit", "pros", "merits", "positives"},
+    {"deteriorate", "deteriorates", "deteriorated", "deteriorating", "worsen", "worsens", "worsened", "worsening"},
+    {"approximately", "around", "about", "roughly", "nearly", "almost"},
+    {"transport", "transportation", "transit"},
+    {"children", "child", "kids", "kid", "youth", "youngsters"},
+    {"show", "shows", "illustrate", "illustrates", "depict", "depicts", "present", "presents", "display", "displays", "demonstrate", "demonstrates"},
+    {"rise", "rises", "rose", "risen", "increase", "increases", "increased", "grow", "grows", "grew", "grown", "climb", "climbs", "climbed", "surge", "surges", "surged"},
+    {"fall", "falls", "fell", "fallen", "drop", "drops", "dropped", "decline", "declines", "declined", "decrease", "decreases", "decreased", "dip", "dipped"},
+    {"sharply", "dramatically", "steeply", "rapidly", "markedly", "significantly", "considerably", "substantially", "noticeably"},
+    {"slightly", "modestly", "marginally", "minimally", "mildly"},
+    {"graph", "chart", "diagram", "figure"},
+    {"car", "cars", "vehicle", "vehicles", "automobile", "automobiles"},
+    {"money", "funds", "funding", "budget", "resources", "finance", "finances"},
+    {"spend", "spends", "spent", "invest", "invests", "invested", "allocate", "allocates", "allocated"},
+    {"improve", "improves", "improved", "improving", "upgrade", "upgrades", "upgraded", "upgrading", "enhance", "enhances", "enhanced", "develop", "develops", "developed"},
+    {"people", "individuals", "citizens", "residents", "inhabitants", "population"},
+    {"important", "crucial", "vital", "essential", "key"},
+    {"beneficial", "advantageous", "helpful", "useful", "valuable"},
+    {"replace", "replaces", "replaced", "substitute", "substitutes", "substituted"},
+    {"completely", "fully", "entirely", "totally", "wholly"},
+    {"harm", "harms", "harmed", "harmful", "damage", "damages", "damaged", "hurt", "hurts", "negatively"},
+    {"reduce", "reduces", "reduced", "lower", "lowers", "lowered", "cut", "cuts", "minimize", "minimizes", "minimized", "curb"},
+    {"projected", "forecast", "forecasted", "predicted", "expected", "estimated"},
+    {"tourists", "tourist", "visitors", "visitor", "travelers", "travellers"},
+    {"country", "countries", "nation", "nations"},
+    {"city", "cities", "town", "towns", "urban"},
+    {"study", "studies", "studied", "learn", "learns", "learned", "learnt"},
+    {"problem", "problems", "issue", "issues", "challenge", "challenges"},
+    {"serious", "major", "severe", "grave"},
+    {"enable", "enables", "allow", "allows", "permit", "permits"},
+    {"employees", "workers", "staff"},
+    {"health", "wellbeing"},
+    {"strict", "stringent", "tough", "firm"},
+    {"laws", "law", "regulations", "regulation", "rules", "rule"},
+    {"many", "numerous", "several", "various"},
+    {"should", "must"},
+    {"cause", "causes", "caused", "trigger", "triggers"},
+    {"account_for", "constitute", "constitutes", "constituted", "represent", "represents", "represented"},
+    {"every", "each"},
+    {"day", "daily"},
+    {"sports", "sport", "athletics"},
+    {"government", "governments", "authorities", "state"},
+)
+
+_EN_CANONICAL_SYNONYM: dict[str, str] = {}
+for _s_idx, _s_group in enumerate(_EN_SYNONYM_GROUPS):
+    _canon = f"syn{_s_idx}"
+    for _w in _s_group:
+        _EN_CANONICAL_SYNONYM[_w] = _canon
+
+_IRREGULAR_LEMMA_MAP: dict[str, str] = {
+    "spent": "spend",
+    "went": "go",
+    "gone": "go",
+    "did": "do",
+    "done": "do",
+    "had": "have",
+    "made": "make",
+    "took": "take",
+    "taken": "take",
+    "came": "come",
+    "saw": "see",
+    "seen": "see",
+    "gave": "give",
+    "given": "give",
+    "got": "get",
+    "gotten": "get",
+    "became": "become",
+    "began": "begin",
+    "brought": "bring",
+    "built": "build",
+    "bought": "buy",
+    "found": "find",
+    "knew": "know",
+    "known": "know",
+    "left": "leave",
+    "lost": "lose",
+    "paid": "pay",
+    "ran": "run",
+    "said": "say",
+    "sent": "send",
+    "sold": "sell",
+    "spoke": "speak",
+    "spoken": "speak",
+    "taught": "teach",
+    "thought": "think",
+    "told": "tell",
+    "understood": "understand",
+    "won": "win",
+    "wrote": "write",
+    "written": "write",
+    "rose": "rise",
+    "risen": "rise",
+    "fell": "fall",
+    "fallen": "fall",
+    "grew": "grow",
+    "grown": "grow",
+}
+
+_CORE_DOMAIN_ENTITIES: tuple[str, ...] = (
+    "public transport",
+    "air pollution",
+    "mental health",
+    "climate change",
+    "renewable energy",
+    "social media",
+    "remote work",
+    "higher education",
+    "traffic congestion",
+    "plastic waste",
+    "unemployment",
+    "tourists",
+    "sports",
+    "education",
+    "environment",
+    "healthcare",
+    "economy",
+    "technology",
+    "internet",
+    "housing",
+    "salaries",
+    "budget",
+    "electricity",
+    "coal",
+)
+
+_FUTURE_SOURCE_CUE_RE = re.compile(
+    r"\b(?:kutilmoqda|prognoz|bashorat|rejalashtirilmoqda|bo['’]ladi|yetishi|oshishi|kamayishi)\b"
+    r"|\b(?:by\s+20(?:2[89]|[3-9]\d)|is\s+(?:projected|forecast|expected|predicted)\s+to|"
+    r"are\s+(?:projected|forecast|expected|predicted)\s+to|will\s+[a-z]+|going\s+to\s+[a-z]+)\b",
+    re.IGNORECASE,
+)
+_FUTURE_STUDENT_CUE_RE = re.compile(
+    r"\b(?:will|won't|shall|going\s+to|projected|forecast|forecasted|expected|predicted|"
+    r"estimated|likely\s+to|set\s+to|anticipated|planned|would|may|might|could)\b",
+    re.IGNORECASE,
+)
+_BARE_PAST_VERB_RE = re.compile(
+    r"\b(?:was|were|did|had|went|rose|fell|grew|increased|decreased|dropped|declined|"
+    r"reached|peaked|doubled|tripled|expanded|shrank|remained|stayed|fluctuated|"
+    r"became|spent|built|changed|improved|worsened|deteriorated)\b",
+    re.IGNORECASE,
+)
+
+# Numeric / Percentage / Fraction / Year extractors (Fix #3)
+_FRACTION_DIGIT_RE = re.compile(r"(?<!\d/)\b(\d+)\s*/\s*(\d+)\b(?!/\d)")
+_PERCENT_DIGIT_RE = re.compile(
+    r"\b(\d+(?:[.,]\d+)?)\s*(?:%|percent\b|per\s+cent\b|foiz[a-z']*\b)",
+    re.IGNORECASE,
+)
+_YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
+_SCALED_NUMBER_RE = re.compile(
+    r"\b(\d+(?:[.,]\d+)?)\s*(million|mln|thousand|ming|billion|mlrd)\b",
+    re.IGNORECASE,
+)
+_PLAIN_NUMBER_RE = re.compile(r"\b(\d+(?:[.,]\d+)?)\b")
+
+_WORD_FRACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:a|one)[\s-]+third\b|\buchdan\s+bir\b", re.IGNORECASE), "1/3"),
+    (re.compile(r"\btwo[\s-]+thirds\b|\buchdan\s+ikki\b", re.IGNORECASE), "2/3"),
+    (re.compile(r"\b(?:a|one)[\s-]+(?:quarter|fourth)\b|\bto['’`]?rtdan\s+bir\b|\bchorak\b", re.IGNORECASE), "1/4"),
+    (re.compile(r"\bthree[\s-]+(?:quarters|fourths)\b|\bto['’`]?rtdan\s+uch\b", re.IGNORECASE), "3/4"),
+    (re.compile(r"\b(?:a|one)[\s-]+half\b|\bhalf\b|\bikkidan\s+bir\b|\byarim\b|\byarmi\b", re.IGNORECASE), "1/2"),
+    (re.compile(r"\b(?:a|one)[\s-]+fifth\b|\bbeshdan\s+bir\b", re.IGNORECASE), "1/5"),
+    (re.compile(r"\btwo[\s-]+fifths\b|\bbeshdan\s+ikki\b", re.IGNORECASE), "2/5"),
+    (re.compile(r"\bthree[\s-]+fifths\b|\bbeshdan\s+uch\b", re.IGNORECASE), "3/5"),
+    (re.compile(r"\bfour[\s-]+fifths\b|\bbeshdan\s+to['’`]?rt\b", re.IGNORECASE), "4/5"),
+    (re.compile(r"\b(?:a|one)[\s-]+tenth\b|\bo['’`]?ndan\s+bir\b", re.IGNORECASE), "1/10"),
+)
+
+_FRACTION_EQUIV_PERCENTS: dict[str, set[str]] = {
+    "1/2": {"50%"},
+    "1/4": {"25%"},
+    "3/4": {"75%"},
+    "1/3": {"33%", "33.3%", "33.33%"},
+    "2/3": {"66%", "67%", "66.7%", "66.6%"},
+    "1/5": {"20%"},
+    "2/5": {"40%"},
+    "3/5": {"60%"},
+    "4/5": {"80%"},
+    "1/10": {"10%"},
+}
+
+_NUMBER_WORDS: dict[str, int] = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+    "bir": 1, "ikki": 2, "uch": 3, "to'rt": 4, "besh": 5,
+    "olti": 6, "yetti": 7, "sakkiz": 8, "to'qqiz": 9, "o'n": 10,
+    "yigirma": 20, "o'ttiz": 30, "qirq": 40, "ellik": 50,
+    "oltmish": 60, "yetmish": 70, "sakson": 80, "to'qson": 90,
+}
+
+_SCALE_CANONICAL: dict[str, str] = {
+    "million": "million",
+    "mln": "million",
+    "thousand": "thousand",
+    "ming": "thousand",
+    "billion": "billion",
+    "mlrd": "billion",
+}
+
+
+def normalize_known_reference_answers(references: list[str]) -> list[str]:
+    """Apply curated model-translation fixes (e.g. Fix #5 dangling comparison) non-destructively."""
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str) -> None:
+        cleaned = WS_RE.sub(" ", (val or "").strip())
+        if not cleaned:
+            return
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(cleaned)
+
+    for ref in references:
+        norm_key = _normalize_translation_text(ref, "uz_to_en")
+        replacement = _KNOWN_REFERENCE_CORRECTIONS.get(norm_key)
+        if replacement:
+            for alt in replacement:
+                _add(alt)
+        else:
+            _add(ref)
+    return out
+
+
+def _strip_prompt_tags(text: str) -> str:
+    return _PROMPT_TAG_PREFIX_RE.sub("", (text or "").strip()).strip()
+
+
+def _format_num_str(raw: str) -> str:
+    cleaned = raw.replace(",", ".").strip()
+    try:
+        val = float(cleaned)
+    except ValueError:
+        return cleaned
+    if val == int(val):
+        return str(int(val))
+    return f"{val:g}"
+
+
+def _extract_word_percent_tokens(text: str) -> set[str]:
+    found: set[str] = set()
+    low = UZBEK_APOSTROPHE_RE.sub("'", text.lower())
+    # Compound word percent: e.g. "twenty-eight percent", "seventy percent"
+    compound_re = re.compile(
+        r"\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+(one|two|three|four|five|six|seven|eight|nine)\s*(?:%|percent\b|per\s+cent\b)",
+        re.IGNORECASE,
+    )
+    for m in compound_re.finditer(low):
+        total = _NUMBER_WORDS[m.group(1).lower()] + _NUMBER_WORDS[m.group(2).lower()]
+        found.add(f"{total}%")
+    single_re = re.compile(
+        r"\b(" + "|".join(k for k in _NUMBER_WORDS if "'" not in k and k != "one") + r")\s*(?:%|percent\b|per\s+cent\b)",
+        re.IGNORECASE,
+    )
+    for m in single_re.finditer(low):
+        val = _NUMBER_WORDS[m.group(1).lower()]
+        found.add(f"{val}%")
+    return found
+
+
+def _extract_numeric_facts(text: str) -> dict[str, set[str]]:
+    """Extract canonical fractions, percentages, years, scaled quantities, and bare numbers."""
+    clean = _strip_prompt_tags(text)
+    norm_clean = UZBEK_APOSTROPHE_RE.sub("'", clean)
+    fractions: set[str] = set()
+    percents: set[str] = set()
+    years: set[str] = set()
+    scaled: set[str] = set()
+    numbers: set[str] = set()
+    word_numbers: set[str] = set()
+
+    consumed_spans: list[tuple[int, int]] = []
+
+    def _overlaps(start: int, end: int) -> bool:
+        return any(not (end <= s or start >= e) for s, e in consumed_spans)
+
+    # 1. Written digit fractions (e.g. 1/3, 3/1)
+    for m in _FRACTION_DIGIT_RE.finditer(norm_clean):
+        num = _format_num_str(m.group(1))
+        den = _format_num_str(m.group(2))
+        fractions.add(f"{num}/{den}")
+        consumed_spans.append((m.start(), m.end()))
+
+    # 2. Word fractions (a third, one-third, uchdan bir, half, quarter, etc.)
+    for pat, frac_val in _WORD_FRACTION_PATTERNS:
+        if pat.search(norm_clean):
+            fractions.add(frac_val)
+
+    # 3. Percentages (28%, 28 percent, 28 foiz, seventy percent)
+    for m in _PERCENT_DIGIT_RE.finditer(norm_clean):
+        if _overlaps(m.start(), m.end()):
+            continue
+        percents.add(f"{_format_num_str(m.group(1))}%")
+        consumed_spans.append((m.start(), m.end()))
+    percents.update(_extract_word_percent_tokens(norm_clean))
+
+    # 4. Years (1900-2099)
+    for m in _YEAR_RE.finditer(norm_clean):
+        if _overlaps(m.start(), m.end()):
+            continue
+        years.add(m.group(1))
+        consumed_spans.append((m.start(), m.end()))
+
+    # 5. Scaled numbers (5 million, 10 thousand, five million)
+    for m in _SCALED_NUMBER_RE.finditer(norm_clean):
+        if _overlaps(m.start(), m.end()):
+            continue
+        scale = _SCALE_CANONICAL.get(m.group(2).lower(), m.group(2).lower())
+        scaled.add(f"{_format_num_str(m.group(1))} {scale}")
+        consumed_spans.append((m.start(), m.end()))
+
+    word_scale_re = re.compile(
+        r"\b(" + "|".join(re.escape(k) for k in _NUMBER_WORDS) + r")\s+(million|mln|thousand|ming|billion|mlrd)\b",
+        re.IGNORECASE,
+    )
+    for m in word_scale_re.finditer(norm_clean.lower()):
+        scale = _SCALE_CANONICAL.get(m.group(2).lower(), m.group(2).lower())
+        scaled.add(f"{_NUMBER_WORDS[m.group(1).lower()]} {scale}")
+
+    # 6. Remaining explicit plain digit numbers (excluding ordinals like 1-bosqich, 2-bosqich)
+    for m in _PLAIN_NUMBER_RE.finditer(norm_clean):
+        if _overlaps(m.start(), m.end()):
+            continue
+        after = norm_clean[m.end() : m.end() + 12].lower()
+        if re.match(r"^(?:-?(?:st|nd|rd|th)\b|-(?:bosqich|qism|kuni|yillik)\b)", after):
+            continue
+        numbers.add(_format_num_str(m.group(1)))
+
+    # Word numbers for matching spelled-out equivalents in student answers
+    for tok in TRANSLATION_WORD_RE.findall(norm_clean.lower()):
+        if tok in _NUMBER_WORDS and tok not in {"one", "bir"}:
+            word_numbers.add(str(_NUMBER_WORDS[tok]))
+
+    return {
+        "fractions": fractions,
+        "percents": percents,
+        "years": years,
+        "scaled": scaled,
+        "numbers": numbers,
+        "wordNumbers": word_numbers,
+    }
+
+
+def check_numeric_consistency(
+    student_answer: str,
+    source_text: str,
+    references: list[str],
+) -> dict[str, Any]:
+    """Deterministically verify Task 1/2 numbers, percentages, years, and fractions (Fix #3)."""
+    stu = _extract_numeric_facts(student_answer)
+    ref_facts = [_extract_numeric_facts(r) for r in references if r]
+    src = _extract_numeric_facts(source_text) if source_text else {
+        "fractions": set(),
+        "percents": set(),
+        "years": set(),
+        "scaled": set(),
+        "numbers": set(),
+        "wordNumbers": set(),
+    }
+
+    exp_fractions: set[str] = set()
+    exp_percents: set[str] = set()
+    exp_years: set[str] = set()
+    exp_scaled: set[str] = set()
+    exp_numbers: set[str] = set()
+
+    if ref_facts:
+        # Use primary reference + union across references for fractions/percents/years/scaled
+        primary = ref_facts[0]
+        exp_fractions = set(primary["fractions"])
+        exp_percents = set(primary["percents"])
+        exp_years = set(primary["years"])
+        exp_scaled = set(primary["scaled"])
+        exp_numbers = set(primary["numbers"])
+        for rf in ref_facts[1:]:
+            exp_fractions &= rf["fractions"] if exp_fractions else rf["fractions"]
+            exp_percents |= rf["percents"]
+            exp_years |= rf["years"]
+            exp_scaled |= rf["scaled"]
+        # Fill from source if reference didn't capture an explicit percentage/fraction/year
+        if not exp_fractions and src["fractions"]:
+            exp_fractions = set(src["fractions"])
+        if not exp_percents and src["percents"]:
+            exp_percents = set(src["percents"])
+        if not exp_years and src["years"]:
+            exp_years = set(src["years"])
+        if not exp_scaled and src["scaled"]:
+            exp_scaled = set(src["scaled"])
+    else:
+        exp_fractions = set(src["fractions"])
+        exp_percents = set(src["percents"])
+        exp_years = set(src["years"])
+        exp_scaled = set(src["scaled"])
+        exp_numbers = set(src["numbers"])
+
+    reasons: list[str] = []
+
+    # 1. Fractions (e.g. 1/3 vs 3/1, a third <-> 1/3)
+    for f_exp in sorted(exp_fractions):
+        if f_exp in stu["fractions"]:
+            continue
+        equiv_pcts = _FRACTION_EQUIV_PERCENTS.get(f_exp, set())
+        if equiv_pcts and (stu["percents"] & equiv_pcts):
+            continue
+        unexpected_fracs = sorted(stu["fractions"] - exp_fractions)
+        if unexpected_fracs:
+            reasons.append(f"Fraction mismatch: expected {f_exp}, got {unexpected_fracs[0]}.")
+        else:
+            reasons.append(f"Missing key fraction: expected {f_exp}.")
+
+    # Catch reversed/bogus fractions in student answer even if expected had a percent
+    if not exp_fractions and stu["fractions"]:
+        for f_got in sorted(stu["fractions"]):
+            equiv_pcts = _FRACTION_EQUIV_PERCENTS.get(f_got, set())
+            if not (equiv_pcts and (exp_percents & equiv_pcts)):
+                reasons.append(f"Unexpected fraction '{f_got}' not matching the source data.")
+
+    # 2. Percentages (e.g. 28% vs 25%, 28% <-> 28 percent <-> 28 foiz)
+    for p_exp in sorted(exp_percents):
+        if p_exp in stu["percents"]:
+            continue
+        # Accept equivalent fraction (e.g. 50% <-> half, 25% <-> quarter)
+        matched_via_frac = any(
+            p_exp in _FRACTION_EQUIV_PERCENTS.get(f_stu, set())
+            for f_stu in stu["fractions"]
+        )
+        if matched_via_frac:
+            continue
+        unexpected_pcts = sorted(stu["percents"] - exp_percents)
+        bare_val = p_exp.rstrip("%")
+        if unexpected_pcts:
+            reasons.append(f"Number mismatch: expected {p_exp}, got {unexpected_pcts[0]}.")
+        elif bare_val in stu["numbers"]:
+            # Student wrote bare number without % (still flag minor omission unless wrong number exists)
+            unexpected_nums = sorted(stu["numbers"] - {bare_val} - exp_numbers)
+            if unexpected_nums:
+                reasons.append(f"Number mismatch: expected {p_exp}, got {unexpected_nums[0]}.")
+            else:
+                reasons.append(f"Percentage symbol/word missing: expected {p_exp}.")
+        else:
+            wrong_nums = sorted(stu["numbers"] - exp_numbers)
+            if wrong_nums:
+                reasons.append(f"Number mismatch: expected {p_exp}, got {wrong_nums[0]}.")
+            else:
+                reasons.append(f"Number mismatch: expected {p_exp}.")
+
+    # 3. Years (e.g. 2030 vs 2020)
+    for y_exp in sorted(exp_years):
+        if y_exp in stu["years"]:
+            continue
+        unexpected_years = sorted(stu["years"] - exp_years)
+        if unexpected_years:
+            reasons.append(f"Year mismatch: expected {y_exp}, got {unexpected_years[0]}.")
+        else:
+            reasons.append(f"Missing key year: expected {y_exp}.")
+
+    # 4. Scaled quantities (e.g. 5 million)
+    for q_exp in sorted(exp_scaled):
+        if q_exp in stu["scaled"]:
+            continue
+        unexpected_scaled = sorted(stu["scaled"] - exp_scaled)
+        if unexpected_scaled:
+            reasons.append(f"Number mismatch: expected {q_exp}, got {unexpected_scaled[0]}.")
+        else:
+            reasons.append(f"Missing key quantity: expected {q_exp}.")
+
+    # 5. Plain explicit digit numbers from canonical reference
+    stu_all_nums = stu["numbers"] | stu["wordNumbers"]
+    for n_exp in sorted(exp_numbers):
+        if n_exp in stu_all_nums or f"{n_exp}%" in stu["percents"]:
+            continue
+        unexpected_nums = sorted(stu["numbers"] - exp_numbers)
+        if unexpected_nums:
+            reasons.append(f"Number mismatch: expected {n_exp}, got {unexpected_nums[0]}.")
+        else:
+            reasons.append(f"Missing key number: expected {n_exp}.")
+
+    deduped = list(dict.fromkeys(reasons))
+    return {
+        "hasMismatch": bool(deduped),
+        "reasons": deduped,
+        "scoreCap": NUMERIC_MISMATCH_SCORE_CAP if deduped else 1.0,
+    }
 
 
 def _normalize_translation_text(text: str, direction: str = "uz_to_en") -> str:
@@ -587,20 +1277,296 @@ def _normalize_translation_text(text: str, direction: str = "uz_to_en") -> str:
     return PUNCT_EDGE_RE.sub("", cleaned).strip()
 
 
+def _apply_phrase_canonicalization(norm_text: str, direction: str) -> str:
+    text = f" {norm_text} "
+    text = text.replace("-", " ")
+    text = WS_RE.sub(" ", text)
+    if direction == "uz_to_en":
+        # Canonicalize explicit numeric fractions & percents before splitting tokens
+        text = _FRACTION_DIGIT_RE.sub(
+            lambda m: f"frac_{_format_num_str(m.group(1))}_{_format_num_str(m.group(2))}",
+            text,
+        )
+        for pat, frac_val in _WORD_FRACTION_PATTERNS:
+            num, den = frac_val.split("/", 1)
+            text = pat.sub(f"frac_{num}_{den}", text)
+        text = _PERCENT_DIGIT_RE.sub(
+            lambda m: f"pct_{_format_num_str(m.group(1)).replace('.', '_')}",
+            text,
+        )
+        for phrase, token in _EN_BOILERPLATE_PHRASES:
+            text = re.sub(rf"\b{re.escape(phrase)}\b", token, text)
+        for phrase, token in _EN_PHRASE_SYNONYMS:
+            text = re.sub(rf"\b{re.escape(phrase)}\b", token, text)
+    else:
+        for phrase, token in _UZ_BOILERPLATE_PHRASES:
+            text = re.sub(rf"\b{re.escape(phrase)}\b", token, text)
+    return text.strip()
+
+
+def _light_lemma(token: str) -> str:
+    if token in _IRREGULAR_LEMMA_MAP:
+        return _IRREGULAR_LEMMA_MAP[token]
+    if len(token) > 4 and token.endswith("ies"):
+        return token[:-3] + "y"
+    if len(token) > 4 and token.endswith("es") and token[-3] in {"s", "x", "z", "h"}:
+        return token[:-2]
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    if len(token) > 5 and token.endswith("ing"):
+        return token[:-3]
+    if len(token) > 4 and token.endswith("ed"):
+        return token[:-2]
+    return token
+
+
+def _canonical_token(token: str, direction: str) -> str:
+    if direction != "uz_to_en":
+        return token
+    if token in _EN_CANONICAL_SYNONYM:
+        return _EN_CANONICAL_SYNONYM[token]
+    lemma = _light_lemma(token)
+    if lemma in _EN_CANONICAL_SYNONYM:
+        return _EN_CANONICAL_SYNONYM[lemma]
+    return lemma
+
+
+def _extract_proper_nouns(reference: str) -> list[str]:
+    """Extract capitalized proper nouns/locations (non-sentence-initial) from a reference sentence."""
+    clean = _strip_prompt_tags(reference)
+    words = re.findall(r"[A-Za-z][A-Za-z'-]*", clean)
+    proper: list[str] = []
+    skip_caps = {"I", "Task", "Part", "English", "Uzbek", "IELTS"}
+    for idx, word in enumerate(words):
+        if idx == 0:
+            continue
+        if word[0].isupper() and word not in skip_caps and len(word) >= 3:
+            if word not in proper:
+                proper.append(word)
+    return proper
+
+
+def _token_weight(raw_tok: str, proper_lower: set[str]) -> float:
+    if raw_tok in _BOILERPLATE_TOKENS or raw_tok.startswith("bp_"):
+        return 0.15
+    if raw_tok in _CRITICAL_POLARITY_TOKENS or raw_tok in proper_lower:
+        return 1.5
+    if raw_tok in _FUNCTION_STOPWORDS:
+        return 0.20
+    return 1.0
+
+
+def _weighted_translation_similarity(
+    student_raw: str,
+    reference_raw: str,
+    direction: str = "uz_to_en",
+) -> dict[str, Any]:
+    """Upgraded deterministic similarity with boilerplate de-weighting, synonyms, and typo tolerance."""
+    norm_s = _apply_phrase_canonicalization(_normalize_translation_text(student_raw, direction), direction)
+    norm_r = _apply_phrase_canonicalization(_normalize_translation_text(reference_raw, direction), direction)
+    toks_s = [t for t in TRANSLATION_WORD_RE.findall(norm_s) if t]
+    toks_r = [t for t in TRANSLATION_WORD_RE.findall(norm_r) if t]
+    if not toks_s or not toks_r:
+        return {"similarity": 0.0, "contentOverlap": 0.0, "spellingSlips": [], "fuzzyPenalty": 0.0}
+
+    proper_lower = {p.lower() for p in _extract_proper_nouns(reference_raw)}
+
+    # Build weighted multisets (deduplicated per canonical form with max weight)
+    stu_entries = [(t, _canonical_token(t, direction), _token_weight(t, proper_lower)) for t in toks_s]
+    ref_entries = [(t, _canonical_token(t, direction), _token_weight(t, proper_lower)) for t in toks_r]
+
+    ref_used = [False] * len(ref_entries)
+    stu_matched_weight = 0.0
+    ref_matched_weight = 0.0
+    content_overlap_weight = 0.0
+    spelling_slips: list[tuple[str, str]] = []
+
+    # Pass 1: exact or canonical synonym / lemma match
+    unmatched_stu_indices: list[int] = []
+    for s_idx, (s_raw, s_canon, s_w) in enumerate(stu_entries):
+        best_r_idx = -1
+        for r_idx, (r_raw, r_canon, r_w) in enumerate(ref_entries):
+            if ref_used[r_idx]:
+                continue
+            if s_raw == r_raw or s_canon == r_canon:
+                best_r_idx = r_idx
+                break
+        if best_r_idx >= 0:
+            ref_used[best_r_idx] = True
+            r_raw, _, r_w = ref_entries[best_r_idx]
+            stu_matched_weight += s_w
+            ref_matched_weight += r_w
+            if r_w >= 1.0:
+                content_overlap_weight += r_w
+        else:
+            unmatched_stu_indices.append(s_idx)
+
+    # Pass 2: lightweight typo tolerance (SequenceMatcher) on alpha content words >= 4 chars
+    for s_idx in unmatched_stu_indices:
+        s_raw, _, s_w = stu_entries[s_idx]
+        if len(s_raw) < 4 or not s_raw.isalpha() or s_raw in _CRITICAL_POLARITY_TOKENS:
+            continue
+        best_r_idx = -1
+        best_ratio = 0.0
+        for r_idx, (r_raw, _, r_w) in enumerate(ref_entries):
+            if ref_used[r_idx] or len(r_raw) < 4 or not r_raw.isalpha():
+                continue
+            if r_raw in _CRITICAL_POLARITY_TOKENS:
+                continue
+            ratio = SequenceMatcher(None, s_raw, r_raw).ratio()
+            threshold = 0.80 if max(len(s_raw), len(r_raw)) >= 6 else 0.78
+            if ratio >= threshold and ratio > best_ratio:
+                best_ratio = ratio
+                best_r_idx = r_idx
+        if best_r_idx >= 0:
+            ref_used[best_r_idx] = True
+            r_raw, _, r_w = ref_entries[best_r_idx]
+            stu_matched_weight += s_w * 0.88
+            ref_matched_weight += r_w * 0.88
+            if r_w >= 1.0:
+                content_overlap_weight += r_w * 0.88
+            if s_raw != r_raw:
+                spelling_slips.append((s_raw, r_raw))
+
+    total_stu_weight = sum(w for _, _, w in stu_entries)
+    total_ref_weight = sum(w for _, _, w in ref_entries)
+    if total_stu_weight <= 0 or total_ref_weight <= 0 or content_overlap_weight <= 0:
+        return {"similarity": 0.0, "contentOverlap": 0.0, "spellingSlips": [], "fuzzyPenalty": 0.0}
+
+    precision = min(1.0, stu_matched_weight / total_stu_weight)
+    recall = min(1.0, ref_matched_weight / total_ref_weight)
+    f1 = (2 * precision * recall) / (precision + recall) if (precision + recall) > 0 else 0.0
+    fuzzy_penalty = min(0.12, 0.04 * len(spelling_slips))
+    return {
+        "similarity": round(f1, 4),
+        "contentOverlap": round(content_overlap_weight, 2),
+        "spellingSlips": spelling_slips,
+        "fuzzyPenalty": fuzzy_penalty,
+    }
+
+
 def _token_similarity(a: str, b: str) -> float:
-    """Token F1 + prefix-tolerant similarity for sentence translations."""
-    toks_a = TRANSLATION_WORD_RE.findall(a)
-    toks_b = TRANSLATION_WORD_RE.findall(b)
-    if not toks_a or not toks_b:
-        return 0.0
-    set_a = set(toks_a)
-    set_b = set(toks_b)
-    overlap = len(set_a & set_b)
-    if overlap == 0:
-        return 0.0
-    precision = overlap / len(set_a)
-    recall = overlap / len(set_b)
-    return (2 * precision * recall) / (precision + recall)
+    """Backward-compatible wrapper returning upgraded weighted similarity."""
+    return float(_weighted_translation_similarity(a, b, "uz_to_en")["similarity"])
+
+
+def _detect_omitted_core_details(
+    student_answer: str,
+    references: list[str],
+    direction: str,
+) -> list[str]:
+    """Detect omitted proper nouns/locations (e.g. Italy, France) or key topic nouns."""
+    if direction != "uz_to_en" or not references:
+        return []
+    primary = references[0]
+    norm_stu = _apply_phrase_canonicalization(_normalize_translation_text(student_answer, "uz_to_en"), "uz_to_en")
+    stu_tokens = set(TRANSLATION_WORD_RE.findall(norm_stu))
+    stu_canons = {_canonical_token(t, "uz_to_en") for t in stu_tokens}
+    missing: list[str] = []
+
+    # 1. Capitalized proper nouns / locations (e.g., Italy, France)
+    for prop in _extract_proper_nouns(primary):
+        low = prop.lower()
+        if low in stu_tokens:
+            continue
+        # Allow minor spelling slip for proper nouns
+        if any(len(t) >= 4 and SequenceMatcher(None, t, low).ratio() >= 0.82 for t in stu_tokens):
+            continue
+        missing.append(prop)
+
+    # 2. Core domain noun phrases present in ALL references
+    norm_refs = [
+        _apply_phrase_canonicalization(_normalize_translation_text(r, "uz_to_en"), "uz_to_en")
+        for r in references
+    ]
+    for entity in _CORE_DOMAIN_ENTITIES:
+        canon_ent = entity.replace(" ", "_")
+        in_all = all(
+            (canon_ent in nr or re.search(rf"\b{re.escape(entity)}\b", nr))
+            for nr in norm_refs
+        )
+        if not in_all:
+            continue
+        ent_words = entity.split()
+        if canon_ent in stu_tokens or re.search(rf"\b{re.escape(entity)}\b", norm_stu):
+            continue
+        if all(_canonical_token(w, "uz_to_en") in stu_canons for w in ent_words):
+            continue
+        if entity not in [m.lower() for m in missing]:
+            missing.append(entity)
+
+    return missing[:3]
+
+
+def _detect_future_tense_mismatch(
+    student_answer: str,
+    source_text: str,
+    references: list[str],
+    direction: str,
+) -> bool:
+    """Catch future/projection prompts translated purely into bare past tense."""
+    if direction != "uz_to_en":
+        return False
+    combined_expected = f"{source_text} {' '.join(references[:2])}"
+    if not _FUTURE_SOURCE_CUE_RE.search(combined_expected):
+        return False
+    if _FUTURE_STUDENT_CUE_RE.search(student_answer):
+        return False
+    return bool(_BARE_PAST_VERB_RE.search(student_answer))
+
+
+def _status_for_translation_score(score: float, *, is_blank: bool = False) -> str:
+    if is_blank:
+        return "unanswered"
+    if score >= TRANSLATION_CORRECT_THRESHOLD:
+        return "correct"
+    if score >= TRANSLATION_PARTIAL_THRESHOLD:
+        return "partial"
+    return "incorrect"
+
+
+def _build_actionable_translation_feedback(
+    score: float,
+    status: str,
+    *,
+    numeric_reasons: list[str],
+    grammar_issues: list[dict[str, str]],
+    tense_mismatch: bool,
+    omitted_details: list[str],
+    spelling_slips: list[tuple[str, str]],
+    too_short: bool = False,
+) -> str:
+    if status == "unanswered":
+        return "No translation entered."
+    if too_short:
+        return "Answer is too short to form a valid translation."
+
+    parts: list[str] = []
+    if numeric_reasons:
+        parts.append(numeric_reasons[0])
+    if grammar_issues:
+        parts.append(grammar_issues[0]["explanation"])
+    if tense_mismatch:
+        parts.append("Tense mismatch: use a future/projection form (e.g., 'will' / 'is expected to') instead of past tense.")
+    if omitted_details and len(parts) < 2:
+        joined = ", ".join(f"'{d}'" for d in omitted_details[:2])
+        parts.append(f"Missing key detail: {joined}.")
+    if spelling_slips and len(parts) < 2:
+        wrong, right = spelling_slips[0]
+        parts.append(f"Check spelling: '{wrong}' -> '{right}'.")
+
+    if parts:
+        return " ".join(parts[:2])
+
+    if status == "correct":
+        return "Accurate translation with natural phrasing."
+    if score >= 0.70:
+        return "Very close translation — review minor wording or grammar details."
+    if status == "partial":
+        return "Partially captures the meaning, but key vocabulary or grammar needs revision."
+    if score > 0.0:
+        return "Only a small portion of the meaning matches; check the core subject, verb, and details."
+    return "Translation does not match the meaning of the source sentence."
 
 
 def _is_too_short_for_ai(text: str) -> bool:
@@ -613,31 +1579,144 @@ def _is_too_short_for_ai(text: str) -> bool:
     return False
 
 
-def _deterministic_translation_result(
+def _evaluate_deterministic_translation(
     original: str,
     references: list[str],
     dir_norm: str,
     source_text: str,
-    best_sim: float,
+    *,
+    graded_by: str = "fallback",
 ) -> dict[str, Any]:
+    """Upgraded deterministic translation grader with granular 0.0-1.0 scoring & actionable feedback."""
     canonical = references[0] if references else ""
-    partial_score = round(best_sim, 2) if best_sim >= 0.5 else 0.0
+    if not original:
+        return {
+            "isCorrect": False,
+            "score": 0.0,
+            "scorePercent": 0,
+            "status": "unanswered",
+            "direction": dir_norm,
+            "sourceText": source_text,
+            "userAnswer": "",
+            "corrected": canonical,
+            "referenceAnswers": references,
+            "explanation": "No translation entered.",
+            "source": "deterministic",
+            "gradedBy": "auto",
+            "numericMismatch": None,
+        }
+
+    too_short = _is_too_short_for_ai(original)
+    if too_short:
+        return {
+            "isCorrect": False,
+            "score": 0.0,
+            "scorePercent": 0,
+            "status": "incorrect",
+            "direction": dir_norm,
+            "sourceText": source_text,
+            "userAnswer": original,
+            "corrected": canonical,
+            "referenceAnswers": references,
+            "explanation": "Answer is too short to form a valid translation.",
+            "source": "deterministic",
+            "gradedBy": "auto",
+            "numericMismatch": None,
+        }
+
+    # Pick best matching reference using upgraded weighted similarity
+    best_match: dict[str, Any] = {"similarity": 0.0, "contentOverlap": 0.0, "spellingSlips": [], "fuzzyPenalty": 0.0}
+    for ref in references:
+        cand = _weighted_translation_similarity(original, ref, dir_norm)
+        if cand["similarity"] > best_match["similarity"]:
+            best_match = cand
+
+    raw_score = float(best_match["similarity"])
+    spelling_slips = list(best_match["spellingSlips"])
+    numeric_check = check_numeric_consistency(original, source_text, references)
+    omitted_details = _detect_omitted_core_details(original, references, dir_norm)
+    tense_mismatch = _detect_future_tense_mismatch(original, source_text, references, dir_norm)
+
+    grammar_issues: list[dict[str, str]] = []
+    if dir_norm == "uz_to_en":
+        _, all_issues = _apply_rule_engine(original)
+        grammar_issues = [
+            iss for iss in all_issues if iss.get("category") not in {"capitalization", "punctuation"}
+        ]
+
+    # Apply targeted deductions so near-correct answers (~0.85) stay distinct from weak answers (~0.45)
+    if best_match["fuzzyPenalty"] > 0:
+        raw_score -= float(best_match["fuzzyPenalty"])
+        raw_score = min(raw_score, 0.88)
+
+    if grammar_issues:
+        raw_score -= min(0.24, 0.10 * len(grammar_issues))
+        raw_score = min(raw_score, 0.86)
+
+    if omitted_details:
+        raw_score -= min(0.35, 0.14 * len(omitted_details))
+        raw_score = min(raw_score, 0.78)
+
+    if tense_mismatch:
+        raw_score -= 0.18
+        raw_score = min(raw_score, 0.72)
+
+    if numeric_check["hasMismatch"]:
+        raw_score = min(raw_score, float(numeric_check["scoreCap"]))
+
+    # Prevent tiny accidental stopword overlap from getting spurious non-zero noise
+    if raw_score < 0.15:
+        raw_score = 0.0
+
+    score = round(max(0.0, min(1.0, raw_score)), 2)
+    status = _status_for_translation_score(score, is_blank=False)
+    explanation = _build_actionable_translation_feedback(
+        score,
+        status,
+        numeric_reasons=numeric_check["reasons"],
+        grammar_issues=grammar_issues,
+        tense_mismatch=tense_mismatch,
+        omitted_details=omitted_details,
+        spelling_slips=spelling_slips,
+    )
+    explanation = _clean_translation_feedback(explanation, canonical) or (
+        "Translation does not match the meaning of the source sentence."
+        if status == "incorrect"
+        else "Partially captures the meaning; review grammar and wording."
+    )
+
     return {
-        "isCorrect": False,
-        "score": partial_score,
-        "status": "partial" if partial_score >= 0.5 else "incorrect",
+        "isCorrect": status == "correct",
+        "score": score,
+        "scorePercent": round(score * 100),
+        "status": status,
         "direction": dir_norm,
         "sourceText": source_text,
         "userAnswer": original,
         "corrected": canonical,
         "referenceAnswers": references,
-        "explanation": (
-            "Close meaning — review grammar and wording carefully."
-            if partial_score >= 0.5
-            else ""
-        ),
+        "explanation": explanation,
         "source": "deterministic",
+        "gradedBy": graded_by,
+        "numericMismatch": numeric_check["reasons"][0] if numeric_check["hasMismatch"] else None,
     }
+
+
+def _deterministic_translation_result(
+    original: str,
+    references: list[str],
+    dir_norm: str,
+    source_text: str,
+    best_sim: float = 0.0,
+) -> dict[str, Any]:
+    del best_sim  # Recomputed accurately with upgraded weighted matcher
+    return _evaluate_deterministic_translation(
+        original,
+        references,
+        dir_norm,
+        source_text,
+        graded_by="fallback",
+    )
 
 
 def _call_openrouter_translation_check(
@@ -661,7 +1740,11 @@ def _call_openrouter_translation_check(
         f"Source sentence: {source_text}\n"
         f"Reference translation(s): {ref_preview}\n"
         f"Student translation: {student_answer}\n"
-        "Accept semantically accurate, natural translations even when wording differs from the reference. "
+        "Grading rules:\n"
+        "- Accept accurate synonyms and natural paraphrases (0.90-1.00 = correct).\n"
+        "- Give granular partial scores between 0.40 and 0.89 (e.g. 0.85 for 1 minor grammar/verb slip like 'should spent', 0.45 for weak partial).\n"
+        "- Strictly verify numbers, percentages, years, and fractions; wrong data (e.g. 25% vs 28%, 3/1 vs 1/3) must score <= 0.35.\n"
+        "- Always provide a concise, specific 1-sentence explanation for partial/incorrect items (never blank, never repeat the full reference).\n"
         "Return ONLY valid JSON: "
         '{"isCorrect": boolean, "score": number_between_0_and_1, "corrected": string, "explanation": string}.'
     )
@@ -699,7 +1782,7 @@ def _call_openrouter_translation_check(
                 except (TypeError, ValueError):
                     score = 1.0 if parsed["isCorrect"] else 0.0
                 return {
-                    "isCorrect": bool(parsed["isCorrect"]) or score >= 0.8,
+                    "isCorrect": bool(parsed["isCorrect"]) and score >= TRANSLATION_CORRECT_THRESHOLD,
                     "score": round(score, 2),
                     "corrected": str(parsed.get("corrected") or (references[0] if references else student_answer)).strip(),
                     "explanation": str(parsed.get("explanation") or "").strip(),
@@ -742,11 +1825,14 @@ def _call_openrouter_translation_batch(
         for item in batch_items
     ]
     user_content = (
-        "Grade each EN<->UZ sentence translation below. Accept semantically accurate, natural "
-        "translations even when wording differs from the reference. "
+        "Grade each EN<->UZ sentence translation below.\n"
+        "- Accept semantically accurate, natural paraphrases (score 0.90-1.00 = correct).\n"
+        "- Use granular partial scores 0.40-0.89 (e.g. 0.85 for 1 minor grammar/verb slip, 0.45 for weak partial).\n"
+        "- Strictly verify numbers, percentages, years, and fractions; wrong data must score <= 0.35.\n"
+        "- Give a concise, item-specific 1-sentence explanation for every partial/incorrect answer (never empty).\n"
         "Return ONLY valid JSON of the form:\n"
         '{"items": [{"id": "...", "isCorrect": boolean, "score": number_0_to_1, '
-        '"corrected": "...", "explanation": "short feedback"}]}\n'
+        '"corrected": "...", "explanation": "short specific feedback"}]}\n'
         f"Items:\n{json.dumps(prompt_items, ensure_ascii=False)}"
     )
     headers = {
@@ -810,7 +1896,7 @@ def _call_openrouter_translation_batch(
                     score = 1.0 if entry["isCorrect"] else 0.0
                 refs = ref_map.get(item_id) or []
                 out[item_id] = {
-                    "isCorrect": bool(entry["isCorrect"]) or score >= 0.8,
+                    "isCorrect": bool(entry["isCorrect"]) and score >= TRANSLATION_CORRECT_THRESHOLD,
                     "score": round(score, 2),
                     "corrected": str(entry.get("corrected") or (refs[0] if refs else "")).strip(),
                     "explanation": str(entry.get("explanation") or "").strip(),
@@ -834,17 +1920,58 @@ def _apply_ai_translation_result(
     ai_res: dict[str, Any],
 ) -> dict[str, Any]:
     canonical = references[0] if references else ""
-    is_ok = bool(ai_res.get("isCorrect"))
-    score = float(ai_res.get("score", 1.0 if is_ok else round(best_sim, 2)))
+    raw_ai_ok = bool(ai_res.get("isCorrect"))
+    raw_score = ai_res.get("score")
+    try:
+        score = float(raw_score) if raw_score is not None else (1.0 if raw_ai_ok else round(best_sim, 2))
+    except (TypeError, ValueError):
+        score = 1.0 if raw_ai_ok else round(best_sim, 2)
+    score = max(0.0, min(1.0, score))
+
+    # Deterministic Fix #3 guard: factual number/fraction/year contradictions ALWAYS cap AI score
+    numeric_check = check_numeric_consistency(original, source_text, references)
+    if numeric_check["hasMismatch"]:
+        score = min(score, float(numeric_check["scoreCap"]))
+
+    # Deterministic grammar check for glaring modal/agreement slips if AI mistakenly gave >= 0.90
+    grammar_issues: list[dict[str, str]] = []
+    if dir_norm == "uz_to_en":
+        _, all_issues = _apply_rule_engine(original)
+        grammar_issues = [
+            iss for iss in all_issues if iss.get("category") not in {"capitalization", "punctuation"}
+        ]
+        if grammar_issues and score >= TRANSLATION_CORRECT_THRESHOLD:
+            score = min(score, 0.85)
+
+    score = round(score, 2)
+    status = _status_for_translation_score(score, is_blank=False)
+    is_ok = status == "correct"
+
     resolved_corrected = ai_res.get("corrected") or canonical
     raw_expl = str(ai_res.get("explanation") or "").strip()
     clean_expl = _clean_translation_feedback(raw_expl, resolved_corrected)
-    if not clean_expl and is_ok:
-        clean_expl = "Accurate translation."
+
+    if numeric_check["hasMismatch"]:
+        mismatch_note = numeric_check["reasons"][0]
+        if mismatch_note.lower() not in clean_expl.lower():
+            clean_expl = f"{mismatch_note} {clean_expl}".strip() if clean_expl else mismatch_note
+    elif grammar_issues and not clean_expl:
+        clean_expl = grammar_issues[0]["explanation"]
+
+    if not clean_expl:
+        if is_ok:
+            clean_expl = "Accurate translation."
+        else:
+            det_diag = _evaluate_deterministic_translation(
+                original, references, dir_norm, source_text, graded_by="ai"
+            )
+            clean_expl = det_diag["explanation"]
+
     return {
         "isCorrect": is_ok,
-        "score": round(max(0.0, min(1.0, score)), 2),
-        "status": "correct" if is_ok else ("partial" if score >= 0.5 else "incorrect"),
+        "score": score,
+        "scorePercent": round(score * 100),
+        "status": status,
         "direction": dir_norm,
         "sourceText": source_text,
         "userAnswer": original,
@@ -852,6 +1979,8 @@ def _apply_ai_translation_result(
         "referenceAnswers": references,
         "explanation": clean_expl,
         "source": ai_res.get("source", "openrouter_ai"),
+        "gradedBy": "ai",
+        "numericMismatch": numeric_check["reasons"][0] if numeric_check["hasMismatch"] else None,
     }
 
 
@@ -896,18 +2025,20 @@ def check_translation(
     """Grade a single UZ->EN or EN->UZ sentence translation.
 
     1. Deterministic normalized reference matching runs first (instant, exact).
-    2. High-overlap deterministic tolerance accepts minor punctuation/article/synonym differences.
-    3. Optional OpenRouter free AI fallback evaluates nuanced paraphrases; never crashes offline.
+    2. Task 1/2 numeric, percentage, year & fraction verification runs deterministically.
+    3. Optional OpenRouter free AI evaluates semantic paraphrases with granular 0-1 scoring.
+    4. Upgraded deterministic fallback (with gradedBy='fallback') grades cleanly offline/on timeout.
     """
     dir_norm = direction if direction in ALLOWED_TRANSLATION_DIRECTIONS else "uz_to_en"
     original = WS_RE.sub(" ", (student_answer or "").strip())
-    references = _split_accepted_answers(reference_answers)
+    references = normalize_known_reference_answers(_split_accepted_answers(reference_answers))
     canonical = references[0] if references else ""
 
     if not original:
         return {
             "isCorrect": False,
             "score": 0.0,
+            "scorePercent": 0,
             "status": "unanswered",
             "direction": dir_norm,
             "sourceText": source_text,
@@ -916,16 +2047,18 @@ def check_translation(
             "referenceAnswers": references,
             "explanation": "No translation entered.",
             "source": "deterministic",
+            "gradedBy": "auto",
+            "numericMismatch": None,
         }
 
     norm_student = _normalize_translation_text(original, dir_norm)
-    best_sim = 0.0
     for ref in references:
         norm_ref = _normalize_translation_text(ref, dir_norm)
         if norm_ref and norm_student == norm_ref:
             return {
                 "isCorrect": True,
                 "score": 1.0,
+                "scorePercent": 100,
                 "status": "correct",
                 "direction": dir_norm,
                 "sourceText": source_text,
@@ -934,28 +2067,29 @@ def check_translation(
                 "referenceAnswers": references,
                 "explanation": "Accurate translation matching the reference sentence.",
                 "source": "reference_match",
+                "gradedBy": "auto",
+                "numericMismatch": None,
             }
-        best_sim = max(best_sim, _token_similarity(norm_student, norm_ref))
-
-    if best_sim >= 0.85:
-        return {
-            "isCorrect": True,
-            "score": 1.0,
-            "status": "correct",
-            "direction": dir_norm,
-            "sourceText": source_text,
-            "userAnswer": original,
-            "corrected": canonical,
-            "referenceAnswers": references,
-            "explanation": "Accurate translation with equivalent meaning.",
-            "source": "reference_match",
-        }
 
     # Skip AI for ultra-short or non-alphabetic entries (instant deterministic score)
     if _is_too_short_for_ai(original):
-        return _deterministic_translation_result(original, references, dir_norm, source_text, best_sim)
+        return _evaluate_deterministic_translation(original, references, dir_norm, source_text, graded_by="auto")
 
-    # Try OpenRouter free AI fallback for semantic equivalence (never crashes offline)
+    # Check if upgraded deterministic match is cleanly equivalent (no numeric/grammar/tense/omission/typo errors)
+    det_res = _evaluate_deterministic_translation(original, references, dir_norm, source_text, graded_by="fallback")
+    if (
+        det_res["score"] >= 0.94
+        and not det_res.get("numericMismatch")
+        and det_res["status"] == "correct"
+    ):
+        det_res["score"] = 1.0
+        det_res["scorePercent"] = 100
+        det_res["source"] = "reference_match"
+        det_res["gradedBy"] = "auto"
+        det_res["explanation"] = "Accurate translation with equivalent meaning."
+        return det_res
+
+    # Try OpenRouter free AI for semantic equivalence (never crashes offline)
     if use_ai_fallback and references:
         caller = ai_caller or _call_openrouter_translation_check
         try:
@@ -963,10 +2097,36 @@ def check_translation(
         except Exception:
             ai_res = None
         if ai_res:
-            return _apply_ai_translation_result(original, references, dir_norm, source_text, best_sim, ai_res)
+            return _apply_ai_translation_result(original, references, dir_norm, source_text, det_res["score"], ai_res)
 
     # Deterministic fallback when AI is unavailable/offline
-    return _deterministic_translation_result(original, references, dir_norm, source_text, best_sim)
+    return det_res
+
+
+def compute_topic_accuracy(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Aggregate C1-C8 grammar topic accuracy server-side (mirrors ExamResultsReview.tsx)."""
+    by_key: dict[str, dict[str, Any]] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        prompt = str(item.get("prompt") or item.get("sourceText") or "").strip()
+        match = _TOPIC_TAG_RE.match(prompt)
+        if not match:
+            continue
+        order = int(match.group(2))
+        label = WS_RE.sub(" ", match.group(1)).strip()
+        key = f"c{order}"
+        entry = by_key.setdefault(
+            key,
+            {"key": key, "order": order, "label": label, "correct": 0, "total": 0, "percent": 0},
+        )
+        entry["total"] += 1
+        status = str(item.get("status") or "").lower()
+        is_correct = bool(item.get("isCorrect")) or status == "correct"
+        if is_correct:
+            entry["correct"] += 1
+        entry["percent"] = round((entry["correct"] / entry["total"]) * 100) if entry["total"] else 0
+    return sorted(by_key.values(), key=lambda x: x["order"])
 
 
 def compute_cefr_and_ielts_readiness(
@@ -1025,7 +2185,7 @@ def evaluate_general_english_exam(
     # 1. Grammar (MCQ / Gap-fill / Error Correction)
     grammar_raw = parts.get("grammar") or []
     grammar_items: list[dict[str, Any]] = []
-    grammar_correct = 0
+    grammar_correct = 0.0
     for idx, q in enumerate(grammar_raw):
         qid = str(q.get("id") or f"gr-{idx + 1}")
         kind = str(q.get("kind") or "gap_fill").lower()
@@ -1046,7 +2206,8 @@ def evaluate_general_english_exam(
             )
             explanation = str(q.get("explanation") or _infer_gap_explanation(prompt, user_val, canonical, is_ok))
         if is_ok:
-            grammar_correct += 1
+            grammar_correct += 1.0
+        item_status = "unanswered" if not user_val else ("correct" if is_ok else "incorrect")
         grammar_items.append(
             {
                 "id": qid,
@@ -1056,9 +2217,12 @@ def evaluate_general_english_exam(
                 "correctAnswer": canonical,
                 "acceptedAnswers": accepted,
                 "isCorrect": is_ok,
+                "status": item_status,
                 "score": 1.0 if is_ok else 0.0,
+                "scorePercent": 100 if is_ok else 0,
                 "maxScore": 1.0,
                 "explanation": explanation,
+                "gradedBy": "auto",
             }
         )
     grammar_max = len(grammar_items)
@@ -1068,7 +2232,7 @@ def evaluate_general_english_exam(
     reading_block = parts.get("reading") or {}
     reading_raw = reading_block.get("questions") or []
     reading_items: list[dict[str, Any]] = []
-    reading_correct = 0
+    reading_correct = 0.0
     for idx, q in enumerate(reading_raw):
         qid = str(q.get("id") or f"rd-{idx + 1}")
         kind = str(q.get("kind") or "mcq").lower()
@@ -1083,7 +2247,8 @@ def evaluate_general_english_exam(
             for k in accepted
         )
         if is_ok:
-            reading_correct += 1
+            reading_correct += 1.0
+        item_status = "unanswered" if not user_val else ("correct" if is_ok else "incorrect")
         reading_items.append(
             {
                 "id": qid,
@@ -1093,9 +2258,12 @@ def evaluate_general_english_exam(
                 "correctAnswer": canonical,
                 "acceptedAnswers": accepted,
                 "isCorrect": is_ok,
+                "status": item_status,
                 "score": 1.0 if is_ok else 0.0,
+                "scorePercent": 100 if is_ok else 0,
                 "maxScore": 1.0,
                 "explanation": str(q.get("explanation") or _infer_gap_explanation(prompt, user_val, canonical, is_ok)),
+                "gradedBy": "auto",
             }
         )
     reading_max = len(reading_items)
@@ -1115,7 +2283,9 @@ def evaluate_general_english_exam(
         dir_norm = direction if direction in ALLOWED_TRANSLATION_DIRECTIONS else "uz_to_en"
         source_text = str(q.get("sourceText") or q.get("prompt") or "")
         user_val = WS_RE.sub(" ", str(ans_map.get(qid) or "").strip())
-        refs = _split_accepted_answers(q.get("referenceAnswers") or q.get("correctAnswers") or q.get("correctAnswer"))
+        refs = normalize_known_reference_answers(
+            _split_accepted_answers(q.get("referenceAnswers") or q.get("correctAnswers") or q.get("correctAnswer"))
+        )
         meta_by_idx.append(
             {
                 "idx": idx,
@@ -1144,11 +2314,6 @@ def evaluate_general_english_exam(
         ):
             writing_resolved[idx] = det_res
         else:
-            norm_student = _normalize_translation_text(user_val, dir_norm)
-            best_sim = max(
-                (_token_similarity(norm_student, _normalize_translation_text(r, dir_norm)) for r in refs),
-                default=0.0,
-            )
             pending_ai.append(
                 {
                     "idx": idx,
@@ -1157,7 +2322,8 @@ def evaluate_general_english_exam(
                     "sourceText": source_text,
                     "userAnswer": user_val,
                     "references": refs,
-                    "bestSim": best_sim,
+                    "bestSim": det_res["score"],
+                    "detResult": det_res,
                 }
             )
 
@@ -1235,19 +2401,17 @@ def evaluate_general_english_exam(
                     ai_res,
                 )
             else:
-                writing_resolved[item["idx"]] = _deterministic_translation_result(
-                    item["userAnswer"],
-                    item["references"],
-                    item["direction"],
-                    item["sourceText"],
-                    item["bestSim"],
-                )
+                writing_resolved[item["idx"]] = item["detResult"]
 
     writing_items: list[dict[str, Any]] = []
     writing_score_sum = 0.0
+    fallback_item_count = 0
     for meta in meta_by_idx:
         tr = writing_resolved[meta["idx"]]
         writing_score_sum += float(tr["score"])
+        graded_by = str(tr.get("gradedBy") or ("ai" if tr.get("source") == "openrouter_ai" else "fallback"))
+        if graded_by == "fallback":
+            fallback_item_count += 1
         writing_items.append(
             {
                 "id": meta["id"],
@@ -1255,12 +2419,16 @@ def evaluate_general_english_exam(
                 "sourceText": meta["sourceText"],
                 "userAnswer": tr["userAnswer"],
                 "correctAnswer": tr["corrected"],
+                "acceptedAnswers": meta["references"],
                 "isCorrect": tr["isCorrect"],
                 "status": tr["status"],
                 "score": tr["score"],
+                "scorePercent": int(tr.get("scorePercent", round(float(tr["score"]) * 100))),
                 "maxScore": 1.0,
                 "explanation": tr["explanation"],
                 "source": tr["source"],
+                "gradedBy": graded_by,
+                "numericMismatch": tr.get("numericMismatch"),
             }
         )
     writing_max = len(writing_items)
@@ -1272,6 +2440,7 @@ def evaluate_general_english_exam(
 
     readiness = compute_cefr_and_ielts_readiness(grammar_pct, reading_pct, writing_pct, overall_pct)
     violation_list = violations if isinstance(violations, list) else []
+    topic_accuracy = compute_topic_accuracy(grammar_items + reading_items + writing_items)
 
     return {
         "examTitle": str(exam_spec.get("title") or "General English Diagnostic Exam"),
@@ -1281,15 +2450,18 @@ def evaluate_general_english_exam(
         "cefrLevel": readiness["cefrLevel"],
         "ieltsReadiness": readiness["ieltsReadiness"],
         "violationsCount": len(violation_list),
+        "fallbackItemCount": fallback_item_count,
+        "usedFallback": fallback_item_count > 0,
+        "topicAccuracy": topic_accuracy,
         "parts": {
             "grammar": {
-                "score": grammar_correct,
+                "score": round(grammar_correct, 2),
                 "maxScore": grammar_max,
                 "accuracy": grammar_pct,
                 "items": grammar_items,
             },
             "reading": {
-                "score": reading_correct,
+                "score": round(reading_correct, 2),
                 "maxScore": reading_max,
                 "accuracy": reading_pct,
                 "items": reading_items,

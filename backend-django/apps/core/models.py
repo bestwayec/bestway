@@ -1745,6 +1745,12 @@ class EntryExamAttempt(models.Model):
         ("FAILED", "Failed"),
     ]
 
+    REVIEW_STATUS_CHOICES = [
+        ("auto_graded", "Auto Graded"),
+        ("appeal_pending", "Appeal Pending"),
+        ("finalized", "Finalized"),
+    ]
+
     id = models.CharField(primary_key=True, max_length=255, default=uuid4_str)
     exam_id = models.CharField(max_length=255, db_index=True)
     student = models.ForeignKey(
@@ -1768,6 +1774,19 @@ class EntryExamAttempt(models.Model):
         default="PENDING",
         db_index=True,
     )
+    review_status = models.CharField(
+        max_length=24,
+        choices=REVIEW_STATUS_CHOICES,
+        default="auto_graded",
+        db_index=True,
+    )
+    finalized_at = models.DateTimeField(null=True, blank=True)
+    finalized_by_id = models.CharField(max_length=255, blank=True, default="")
+    finalized_by_name = models.CharField(max_length=255, blank=True, default="")
+    pending_appeals_count = models.IntegerField(default=0, db_index=True)
+    fallback_item_count = models.IntegerField(default=0)
+    original_total_score = models.FloatField(null=True, blank=True)
+    room_pin = models.CharField(max_length=32, blank=True, default="")
     passing_score_percent = models.FloatField(default=70.0)
     part_a_score = models.FloatField(default=0.0)
     part_a_max = models.FloatField(default=30.0)

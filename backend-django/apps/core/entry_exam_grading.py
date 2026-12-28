@@ -333,7 +333,9 @@ def _offline_grade_translation_item(
     """Deterministic synonym-aware offline fallback (never crashes, never awards pity marks)."""
     qid = str(item.get("id") or "")
     source_text = str(item.get("sourceText") or "")
-    refs = entry_exam._split_answers(item.get("referenceAnswers") or item.get("correctAnswers"))
+    refs = general_english_checker.normalize_known_reference_answers(
+        entry_exam._split_answers(item.get("referenceAnswers") or item.get("correctAnswers"))
+    )
     model_translation = refs[0] if refs else ""
     max_score = float(item.get("maxScore", 2) or 2)
     cleaned = _WS_RE.sub(" ", (student_answer or "").strip())
@@ -346,12 +348,15 @@ def _offline_grade_translation_item(
             "sourceText": source_text,
             "userAnswer": cleaned,
             "score": 0.0,
+            "scorePercent": 0,
             "maxScore": max_score,
             "verdict": "unanswered" if not cleaned else "incorrect",
             "modelTranslation": model_translation,
             "feedback": invalid_reason,
             "errorHighlights": [],
             "source": "offline_deterministic",
+            "gradedBy": "auto",
+            "numericMismatch": None,
         }
 
     norm_student = general_english_checker._normalize_translation_text(cleaned, "uz_to_en")
@@ -363,53 +368,39 @@ def _offline_grade_translation_item(
                 "sourceText": source_text,
                 "userAnswer": cleaned,
                 "score": max_score,
+                "scorePercent": 100,
                 "maxScore": max_score,
                 "verdict": "correct",
                 "modelTranslation": ref,
                 "feedback": "Accurate and natural English translation.",
                 "errorHighlights": [],
                 "source": "offline_deterministic",
+                "gradedBy": "auto",
+                "numericMismatch": None,
             }
 
-    # Synonym-canonicalized token overlap for offline resilience
-    stop = {"a", "an", "the", "of", "in", "on", "to", "at", "for", "and", "is", "are", "was", "were"}
-
-    def _canon_tokens(text: str) -> set[str]:
-        norm = general_english_checker._normalize_translation_text(text, "uz_to_en")
-        raw_toks = [t for t in _PUNCT_RE.sub(" ", norm).split() if t and t not in stop]
-        return {_OFFLINE_CANONICAL_SYNONYM.get(t, t) for t in raw_toks}
-
-    stu_set = _canon_tokens(cleaned)
-    best_f1 = 0.0
-    for ref in refs:
-        ref_set = _canon_tokens(ref)
-        if not stu_set or not ref_set:
-            continue
-        overlap = len(stu_set & ref_set)
-        if overlap:
-            p = overlap / len(stu_set)
-            r = overlap / len(ref_set)
-            best_f1 = max(best_f1, (2 * p * r) / (p + r))
-
-    _, rule_issues = general_english_checker._apply_rule_engine(cleaned)
-    has_grammar_issue = any(i.get("category") not in {"capitalization", "punctuation"} for i in rule_issues)
-
-    if best_f1 >= 0.88 and not has_grammar_issue:
+    det = general_english_checker._evaluate_deterministic_translation(
+        cleaned,
+        refs,
+        "uz_to_en",
+        source_text,
+        graded_by="fallback",
+    )
+    ratio = float(det.get("score") or 0.0)
+    if det.get("numericMismatch"):
+        score = min(snap_half(max_score * ratio, maximum=max_score), snap_half(max_score * 0.25, maximum=max_score))
+    elif ratio >= 0.90:
         score = max_score
-        feedback = "Accurate meaning with natural English phrasing (synonyms accepted)."
-    elif best_f1 >= 0.75:
-        score = snap_half(max_score * (0.75 if has_grammar_issue else 0.75), maximum=max_score)
-        feedback = "Accurate meaning with minor wording or grammar slip."
-    elif best_f1 >= 0.55:
+    elif ratio >= 0.72:
+        score = snap_half(max_score * 0.75, maximum=max_score)
+    elif ratio >= 0.45:
         score = snap_half(max_score * 0.5, maximum=max_score)
-        feedback = "Understandable meaning, but noticeable grammar or lexical differences from the model translation."
-    elif best_f1 >= 0.35:
+    elif ratio >= 0.28:
         score = snap_half(max_score * 0.25, maximum=max_score)
-        feedback = "Partially conveys the meaning with major errors."
     else:
         score = 0.0
-        feedback = "Incorrect meaning or does not accurately translate the Uzbek sentence."
 
+    _, rule_issues = general_english_checker._apply_rule_engine(cleaned)
     highlights = [
         {
             "original": str(i.get("original") or ""),
@@ -419,18 +410,22 @@ def _offline_grade_translation_item(
         for i in rule_issues
         if i.get("category") not in {"capitalization", "punctuation"}
     ]
+    verdict = "incorrect" if det.get("numericMismatch") else verdict_for_score(score, max_score)
     return {
         "id": qid,
         "part": part_key,
         "sourceText": source_text,
         "userAnswer": cleaned,
         "score": score,
+        "scorePercent": round((score / max_score) * 100) if max_score > 0 else 0,
         "maxScore": max_score,
-        "verdict": verdict_for_score(score, max_score),
+        "verdict": verdict,
         "modelTranslation": model_translation,
-        "feedback": feedback,
+        "feedback": str(det.get("explanation") or "Review translation accuracy and grammar."),
         "errorHighlights": highlights,
         "source": "offline_deterministic",
+        "gradedBy": "fallback",
+        "numericMismatch": det.get("numericMismatch"),
     }
 
 
@@ -444,7 +439,7 @@ CRITICAL GRADING RULES:
    - 2.0: Accurate meaning + natural, grammatically correct English (all valid synonyms fully accepted).
    - 1.5: Accurate meaning with 1 minor slip (article, preposition, spelling, or minor punctuation).
    - 1.0: Understandable meaning but noticeable grammar, tense, or lexical error.
-   - 0.5: Partially conveys meaning with major grammar or meaning errors.
+   - 0.5: Partially conveys meaning with major grammar or meaning errors, OR factual number/percentage/fraction/year error.
    - 0.0: Wrong meaning, opposite meaning, untranslated Uzbek, gibberish, or blank. NEVER award pity marks.
 3. OUTPUT FORMAT — return ONLY valid JSON:
 {
@@ -498,7 +493,9 @@ def grade_translation_batch(
     for idx, item in enumerate(items):
         qid = str(item.get("id") or f"{part_key}-{idx + 1}")
         source_text = str(item.get("sourceText") or "")
-        refs = entry_exam._split_answers(item.get("referenceAnswers") or item.get("correctAnswers"))
+        refs = general_english_checker.normalize_known_reference_answers(
+            entry_exam._split_answers(item.get("referenceAnswers") or item.get("correctAnswers"))
+        )
         max_score = float(item.get("maxScore", 2) or 2)
         cleaned = _WS_RE.sub(" ", str(ans_map.get(qid) or "").strip())
 
@@ -510,12 +507,15 @@ def grade_translation_batch(
                 "sourceText": source_text,
                 "userAnswer": cleaned,
                 "score": 0.0,
+                "scorePercent": 0,
                 "maxScore": max_score,
                 "verdict": "unanswered" if not cleaned else "incorrect",
                 "modelTranslation": refs[0] if refs else "",
                 "feedback": invalid_reason,
                 "errorHighlights": [],
                 "source": "deterministic_zero",
+                "gradedBy": "auto",
+                "numericMismatch": None,
             }
             continue
 
@@ -578,13 +578,21 @@ def grade_translation_batch(
             if ai_by_id and qid in ai_by_id:
                 raw_entry = ai_by_id[qid]
                 score = snap_half(raw_entry.get("score", 0.0), maximum=max_score)
+                numeric_check = general_english_checker.check_numeric_consistency(
+                    c["studentAnswer"], c["sourceText"], c["referenceAnswers"]
+                )
+                if numeric_check["hasMismatch"]:
+                    score = min(score, snap_half(max_score * 0.25, maximum=max_score))
+
                 raw_verdict = str(raw_entry.get("verdict") or "").strip().lower()
                 verdict = raw_verdict if raw_verdict in {"correct", "partial", "incorrect"} else verdict_for_score(score, max_score)
-                # Ensure verdict stays honest with score
-                if score == 0.0:
+                if numeric_check["hasMismatch"] or score == 0.0:
                     verdict = "incorrect"
                 elif score >= max_score:
                     verdict = "correct"
+                elif score < max_score and verdict == "correct":
+                    verdict = verdict_for_score(score, max_score)
+
                 raw_highlights = raw_entry.get("errorHighlights") if isinstance(raw_entry.get("errorHighlights"), list) else []
                 clean_highlights = [
                     {
@@ -598,21 +606,33 @@ def grade_translation_batch(
                 model_tr = str(raw_entry.get("modelTranslation") or (c["referenceAnswers"][0] if c["referenceAnswers"] else "")).strip()
                 raw_feedback = str(raw_entry.get("feedback") or "").strip()
                 feedback = general_english_checker._clean_translation_feedback(raw_feedback, model_tr)
-                if not feedback and verdict == "correct":
-                    feedback = "Accurate translation."
+                if numeric_check["hasMismatch"]:
+                    note = numeric_check["reasons"][0]
+                    if note.lower() not in feedback.lower():
+                        feedback = f"{note} {feedback}".strip() if feedback else note
+                if not feedback:
+                    if verdict == "correct":
+                        feedback = "Accurate translation."
+                    elif verdict == "partial":
+                        feedback = "Partially accurate translation; check grammar and wording."
+                    else:
+                        feedback = "Translation does not accurately convey the source meaning."
                 results_by_id[qid] = {
                     "id": qid,
                     "part": part_key,
                     "sourceText": c["sourceText"],
                     "userAnswer": c["studentAnswer"],
                     "score": score,
+                    "scorePercent": round((score / max_score) * 100) if max_score > 0 else 0,
                     "maxScore": max_score,
                     "verdict": verdict,
                     "modelTranslation": model_tr,
                     "feedback": feedback,
                     "errorHighlights": clean_highlights,
                     "source": "openrouter_ai",
+                    "gradedBy": "ai",
                     "model": model_used,
+                    "numericMismatch": numeric_check["reasons"][0] if numeric_check["hasMismatch"] else None,
                 }
             else:
                 orig_item = next(
@@ -632,42 +652,157 @@ def grade_translation_batch(
     }
 
 
+def _is_ge_attempt(eval_data: dict[str, Any]) -> bool:
+    if str(eval_data.get("examSubtype") or "").lower() == "general_english":
+        return True
+    parts = eval_data.get("parts") or {}
+    return any(k in parts for k in ("grammar", "reading", "writing")) and "partA" not in parts
+
+
+def _all_attempt_items(parts: dict[str, Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for pk in ("grammar", "reading", "writing", "partA", "partB", "partC", "partD"):
+        block = parts.get(pk)
+        if isinstance(block, dict) and isinstance(block.get("items"), list):
+            for it in block["items"]:
+                if isinstance(it, dict):
+                    out.append(it)
+    return out
+
+
+def _count_appeals_and_fallbacks(parts: dict[str, Any]) -> tuple[int, int, int]:
+    pending_appeals = 0
+    resolved_appeals = 0
+    fallback_items = 0
+    for it in _all_attempt_items(parts):
+        a_status = str(it.get("appealStatus") or "none").lower()
+        if a_status == "pending":
+            pending_appeals += 1
+        elif a_status in ("accepted", "rejected"):
+            resolved_appeals += 1
+        graded_by = str(it.get("gradedBy") or "").lower()
+        orig_graded_by = str(it.get("originalGradedBy") or "").lower()
+        if graded_by == "fallback" or (graded_by != "teacher" and orig_graded_by == "fallback"):
+            fallback_items += 1
+    return pending_appeals, resolved_appeals, fallback_items
+
+
 def _recalculate_attempt_totals(attempt: EntryExamAttempt) -> None:
     eval_data = dict(attempt.evaluation_json or {})
-    parts = eval_data.get("parts") or {}
+    parts = dict(eval_data.get("parts") or {})
 
-    part_a_items = (parts.get("partA") or {}).get("items") or []
-    part_b_items = (parts.get("partB") or {}).get("items") or []
-    part_c_block = parts.get("partC") or {}
-    part_d_block = parts.get("partD") or {}
+    if _is_ge_attempt(eval_data):
+        grammar_block = dict(parts.get("grammar") or {})
+        reading_block = dict(parts.get("reading") or {})
+        writing_block = dict(parts.get("writing") or {})
+        grammar_items = list(grammar_block.get("items") or [])
+        reading_items = list(reading_block.get("items") or [])
+        writing_items = list(writing_block.get("items") or [])
 
-    if part_a_items:
-        attempt.part_a_score = round(sum(float(i.get("score") or 0.0) for i in part_a_items), 2)
-        attempt.part_a_max = round(sum(float(i.get("maxScore") or 2.0) for i in part_a_items), 2)
-        parts["partA"]["score"] = attempt.part_a_score
-        parts["partA"]["maxScore"] = attempt.part_a_max
-    if part_b_items:
-        attempt.part_b_score = round(sum(float(i.get("score") or 0.0) for i in part_b_items), 2)
-        attempt.part_b_max = round(sum(float(i.get("maxScore") or 2.0) for i in part_b_items), 2)
-        parts["partB"]["score"] = attempt.part_b_score
-        parts["partB"]["maxScore"] = attempt.part_b_max
-    if "score" in part_c_block:
-        attempt.part_c_score = round(float(part_c_block.get("score") or 0.0), 2)
-        attempt.part_c_max = round(float(part_c_block.get("maxScore") or attempt.part_c_max or 40.0), 2)
-    if "score" in part_d_block:
-        attempt.part_d_score = round(float(part_d_block.get("score") or 0.0), 2)
-        attempt.part_d_max = round(float(part_d_block.get("maxScore") or attempt.part_d_max or 5.0), 2)
+        g_score = round(sum(float(i.get("score") or 0.0) for i in grammar_items), 2)
+        g_max = round(sum(float(i.get("maxScore") or 1.0) for i in grammar_items), 2)
+        r_score = round(sum(float(i.get("score") or 0.0) for i in reading_items), 2)
+        r_max = round(sum(float(i.get("maxScore") or 1.0) for i in reading_items), 2)
+        w_score = round(sum(float(i.get("score") or 0.0) for i in writing_items), 2)
+        w_max = round(sum(float(i.get("maxScore") or 1.0) for i in writing_items), 2)
 
-    attempt.total_score = round(
-        float(attempt.part_a_score) + float(attempt.part_b_score) + float(attempt.part_c_score) + float(attempt.part_d_score),
-        2,
-    )
-    attempt.max_score = round(
-        float(attempt.part_a_max) + float(attempt.part_b_max) + float(attempt.part_c_max) + float(attempt.part_d_max),
-        2,
-    )
-    attempt.percent = round((attempt.total_score / attempt.max_score) * 100.0, 1) if attempt.max_score > 0 else 0.0
-    attempt.passed = attempt.percent >= float(attempt.passing_score_percent or 70.0)
+        g_pct = round((g_score / g_max) * 100) if g_max > 0 else 0
+        r_pct = round((r_score / r_max) * 100) if r_max > 0 else 0
+        w_pct = round((w_score / w_max) * 100) if w_max > 0 else 0
+
+        grammar_block.update({"score": g_score, "maxScore": g_max, "accuracy": g_pct, "items": grammar_items})
+        reading_block.update({"score": r_score, "maxScore": r_max, "accuracy": r_pct, "items": reading_items})
+        writing_block.update({"score": w_score, "maxScore": w_max, "accuracy": w_pct, "items": writing_items})
+        parts["grammar"] = grammar_block
+        parts["reading"] = reading_block
+        parts["writing"] = writing_block
+
+        attempt.part_a_score = w_score
+        attempt.part_a_max = w_max
+        attempt.part_b_score = 0.0
+        attempt.part_b_max = 0.0
+        attempt.part_c_score = g_score
+        attempt.part_c_max = g_max
+        attempt.part_d_score = r_score
+        attempt.part_d_max = r_max
+        attempt.total_score = round(g_score + r_score + w_score, 2)
+        attempt.max_score = round(g_max + r_max + w_max, 2)
+        overall_pct_int = round((attempt.total_score / attempt.max_score) * 100) if attempt.max_score > 0 else 0
+        attempt.percent = round((attempt.total_score / attempt.max_score) * 100.0, 1) if attempt.max_score > 0 else 0.0
+        readiness = general_english_checker.compute_cefr_and_ielts_readiness(g_pct, r_pct, w_pct, overall_pct_int)
+        attempt.passed = bool(readiness["ieltsReadiness"]["ready"])
+        eval_data["totalScore"] = attempt.total_score
+        eval_data["maxScore"] = attempt.max_score
+        eval_data["percentage"] = overall_pct_int
+        eval_data["cefrLevel"] = readiness["cefrLevel"]
+        eval_data["ieltsReadiness"] = readiness["ieltsReadiness"]
+        eval_data["topicAccuracy"] = general_english_checker.compute_topic_accuracy(
+            grammar_items + reading_items + writing_items
+        )
+    else:
+        part_a_items = (parts.get("partA") or {}).get("items") or []
+        part_b_items = (parts.get("partB") or {}).get("items") or []
+        part_c_block = dict(parts.get("partC") or {})
+        part_d_block = dict(parts.get("partD") or {})
+        part_c_items = list(part_c_block.get("items") or [])
+        part_d_items = list(part_d_block.get("items") or [])
+
+        if part_a_items:
+            attempt.part_a_score = round(sum(float(i.get("score") or 0.0) for i in part_a_items), 2)
+            attempt.part_a_max = round(sum(float(i.get("maxScore") or 2.0) for i in part_a_items), 2)
+            parts["partA"]["score"] = attempt.part_a_score
+            parts["partA"]["maxScore"] = attempt.part_a_max
+        if part_b_items:
+            attempt.part_b_score = round(sum(float(i.get("score") or 0.0) for i in part_b_items), 2)
+            attempt.part_b_max = round(sum(float(i.get("maxScore") or 2.0) for i in part_b_items), 2)
+            parts["partB"]["score"] = attempt.part_b_score
+            parts["partB"]["maxScore"] = attempt.part_b_max
+        if part_c_items:
+            attempt.part_c_score = round(sum(float(i.get("score") or 0.0) for i in part_c_items), 2)
+            attempt.part_c_max = round(sum(float(i.get("maxScore") or 1.0) for i in part_c_items), 2)
+            part_c_block["score"] = attempt.part_c_score
+            part_c_block["maxScore"] = attempt.part_c_max
+            parts["partC"] = part_c_block
+        elif "score" in part_c_block:
+            attempt.part_c_score = round(float(part_c_block.get("score") or 0.0), 2)
+            attempt.part_c_max = round(float(part_c_block.get("maxScore") or attempt.part_c_max or 40.0), 2)
+        if part_d_items:
+            attempt.part_d_score = round(sum(float(i.get("score") or 0.0) for i in part_d_items), 2)
+            attempt.part_d_max = round(sum(float(i.get("maxScore") or 1.0) for i in part_d_items), 2)
+            part_d_block["score"] = attempt.part_d_score
+            part_d_block["maxScore"] = attempt.part_d_max
+            parts["partD"] = part_d_block
+        elif "score" in part_d_block:
+            attempt.part_d_score = round(float(part_d_block.get("score") or 0.0), 2)
+            attempt.part_d_max = round(float(part_d_block.get("maxScore") or attempt.part_d_max or 5.0), 2)
+
+        attempt.total_score = round(
+            float(attempt.part_a_score) + float(attempt.part_b_score) + float(attempt.part_c_score) + float(attempt.part_d_score),
+            2,
+        )
+        attempt.max_score = round(
+            float(attempt.part_a_max) + float(attempt.part_b_max) + float(attempt.part_c_max) + float(attempt.part_d_max),
+            2,
+        )
+        attempt.percent = round((attempt.total_score / attempt.max_score) * 100.0, 1) if attempt.max_score > 0 else 0.0
+        attempt.passed = attempt.percent >= float(attempt.passing_score_percent or 70.0)
+        eval_data["topicAccuracy"] = general_english_checker.compute_topic_accuracy(
+            list(part_c_items) + list(part_d_items) + list(part_a_items) + list(part_b_items)
+        )
+
+    pending_appeals, resolved_appeals, fallback_items = _count_appeals_and_fallbacks(parts)
+    attempt.pending_appeals_count = pending_appeals
+    attempt.fallback_item_count = fallback_items
+    if attempt.original_total_score is None:
+        attempt.original_total_score = attempt.total_score
+    if attempt.review_status != "finalized":
+        attempt.review_status = "appeal_pending" if pending_appeals > 0 else "auto_graded"
+
+    eval_data["fallbackItemCount"] = fallback_items
+    eval_data["usedFallback"] = fallback_items > 0
+    eval_data["pendingAppealsCount"] = pending_appeals
+    eval_data["resolvedAppealsCount"] = resolved_appeals
+    eval_data["originalTotalScore"] = attempt.original_total_score
     eval_data["parts"] = parts
     attempt.evaluation_json = eval_data
 
@@ -691,17 +826,75 @@ def _resolve_student_group_id(student_id: str, explicit_group_id: str | None = N
         return None
 
 
+def _teacher_owns_exam_or_room(teacher_id: str, exam_id: str, room_pin: str = "") -> bool:
+    test = Test.objects.filter(id=exam_id).only("section_question_counts").first()
+    if test and isinstance(test.section_question_counts, dict):
+        imported_by = test.section_question_counts.get("importedBy")
+        if imported_by and str(imported_by) == str(teacher_id):
+            return True
+    if room_pin:
+        try:
+            from apps.core.models import LiveExamRoom
+
+            if LiveExamRoom.objects.filter(pin=room_pin, exam_id=exam_id, host_id=teacher_id).exists():
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _authorize_staff_for_attempt(actor: Any, attempt: EntryExamAttempt, *, action_label: str = "access") -> None:
+    role = getattr(actor, "role", "")
+    if role not in ("teacher", "admin", "super_admin"):
+        raise ContractAPIException("FORBIDDEN", "Teacher or admin access required.", 403)
+    if role == "teacher":
+        if attempt.group is not None:
+            if attempt.group.teacher_id != actor.id:
+                raise ContractAPIException("FORBIDDEN", f"Not allowed to {action_label} another teacher's group attempt.", 403)
+        else:
+            if not _teacher_owns_exam_or_room(actor.id, attempt.exam_id, attempt.room_pin or ""):
+                raise ContractAPIException("FORBIDDEN", f"Not allowed to {action_label} this attempt.", 403)
+
+
 def serialize_entry_exam_attempt(attempt: EntryExamAttempt, *, exam_title: str = "") -> dict[str, Any]:
     eval_data = attempt.evaluation_json if isinstance(attempt.evaluation_json, dict) else {}
     parts = eval_data.get("parts") or {}
-    return {
+    is_ge = _is_ge_attempt(eval_data)
+    pending_appeals, resolved_appeals, fallback_items = _count_appeals_and_fallbacks(parts)
+    orig_total = attempt.original_total_score if attempt.original_total_score is not None else attempt.total_score
+    score_delta = round(float(attempt.total_score or 0.0) - float(orig_total or 0.0), 2)
+    student_name = ""
+    try:
+        student_name = getattr(attempt.student, "name", "") or ""
+    except Exception:
+        student_name = ""
+    group_name = ""
+    try:
+        group_name = getattr(attempt.group, "name", "") or ""
+    except Exception:
+        group_name = ""
+
+    payload: dict[str, Any] = {
         "attemptId": attempt.id,
         "examId": attempt.exam_id,
-        "examTitle": exam_title or str(eval_data.get("examTitle") or "IELTS Entry Exam"),
+        "examSubtype": "general_english" if is_ge else entry_exam.ENTRY_EXAM_SUBTYPE,
+        "examTitle": exam_title or str(eval_data.get("examTitle") or ("General English Exam" if is_ge else "IELTS Entry Exam")),
         "studentId": attempt.student_id,
+        "studentName": student_name or attempt.student_id,
         "groupId": attempt.group_id,
+        "groupName": group_name,
+        "roomPin": attempt.room_pin or str(eval_data.get("roomPin") or ""),
         "status": attempt.status,
         "gradingStatus": attempt.grading_status,
+        "reviewStatus": attempt.review_status or "auto_graded",
+        "finalizedAt": attempt.finalized_at.isoformat() if attempt.finalized_at else None,
+        "finalizedBy": attempt.finalized_by_name or None,
+        "pendingAppealsCount": pending_appeals,
+        "resolvedAppealsCount": resolved_appeals,
+        "fallbackItemCount": fallback_items,
+        "usedFallback": fallback_items > 0,
+        "originalTotalScore": round(float(orig_total or 0.0), 2),
+        "scoreDelta": score_delta,
         "passingScorePercent": attempt.passing_score_percent,
         "partAScore": attempt.part_a_score,
         "partAMax": attempt.part_a_max,
@@ -714,18 +907,30 @@ def serialize_entry_exam_attempt(attempt: EntryExamAttempt, *, exam_title: str =
         "totalScore": attempt.total_score,
         "maxScore": attempt.max_score,
         "percent": attempt.percent,
+        "percentage": round(float(attempt.percent or 0.0)),
         "passed": attempt.passed,
         "violationsCount": attempt.violations_count,
         "aiModel": attempt.ai_model,
+        "topicAccuracy": eval_data.get("topicAccuracy") or [],
         "submittedAt": attempt.submitted_at.isoformat() if attempt.submitted_at else None,
         "gradedAt": attempt.graded_at.isoformat() if attempt.graded_at else None,
-        "parts": {
+    }
+    if is_ge:
+        payload["cefrLevel"] = eval_data.get("cefrLevel") or "A1"
+        payload["ieltsReadiness"] = eval_data.get("ieltsReadiness")
+        payload["parts"] = {
+            "grammar": parts.get("grammar") or {"score": attempt.part_c_score, "maxScore": attempt.part_c_max, "accuracy": 0, "items": []},
+            "reading": parts.get("reading") or {"score": attempt.part_d_score, "maxScore": attempt.part_d_max, "accuracy": 0, "items": []},
+            "writing": parts.get("writing") or {"score": attempt.part_a_score, "maxScore": attempt.part_a_max, "accuracy": 0, "items": []},
+        }
+    else:
+        payload["parts"] = {
             "partA": parts.get("partA") or {"score": attempt.part_a_score, "maxScore": attempt.part_a_max, "items": []},
             "partB": parts.get("partB") or {"score": attempt.part_b_score, "maxScore": attempt.part_b_max, "items": []},
             "partC": parts.get("partC") or {"score": attempt.part_c_score, "maxScore": attempt.part_c_max, "items": []},
             "partD": parts.get("partD") or {"score": attempt.part_d_score, "maxScore": attempt.part_d_max, "items": []},
-        },
-    }
+        }
+    return payload
 
 
 def _load_entry_exam_spec(exam_id: str) -> tuple[Test, dict[str, Any]]:
@@ -821,14 +1026,17 @@ def submit_entry_exam_attempt(
     }
 
     passing_pct = float(spec.get("passingScorePercent", entry_exam.DEFAULT_PASSING_SCORE_PERCENT) or 70.0)
+    room_pin = str(payload.get("roomPin") or "").strip()[:32]
     now = timezone.now()
     attempt = EntryExamAttempt.objects.create(
         id=str(uuid4()),
         exam_id=test.id,
         student_id=actor.id,
         group_id=group_id,
+        room_pin=room_pin,
         status="grading",
         grading_status="PENDING",
+        review_status="auto_graded",
         passing_score_percent=passing_pct,
         part_a_score=0.0,
         part_a_max=max_scores["partA"],
@@ -847,6 +1055,8 @@ def submit_entry_exam_attempt(
         answers_json=answers,
         evaluation_json={
             "examTitle": test.title,
+            "examSubtype": entry_exam.ENTRY_EXAM_SUBTYPE,
+            "roomPin": room_pin,
             "parts": {
                 "partA": pending_part_a,
                 "partB": pending_part_b,
@@ -987,8 +1197,12 @@ def grade_entry_exam_attempt(
                 "part_d_max",
                 "total_score",
                 "max_score",
+                "original_total_score",
                 "percent",
                 "passed",
+                "review_status",
+                "pending_appeals_count",
+                "fallback_item_count",
                 "ai_model",
                 "status",
                 "grading_status",
@@ -1069,6 +1283,79 @@ def process_pending_entry_exam_attempts(limit: int = 4, *, transport=None) -> in
     return processed
 
 
+def persist_general_english_attempt(
+    actor: Any,
+    test: Test,
+    answers: dict[str, Any],
+    evaluation: dict[str, Any],
+    *,
+    violations: list[Any] | None = None,
+    room_pin: str = "",
+    explicit_group_id: str | None = None,
+) -> EntryExamAttempt:
+    """Persist a completed 3-part General English exam submission into EntryExamAttempt for appeals, overrides & export."""
+    now = timezone.now()
+    group_id = _resolve_student_group_id(actor.id, explicit_group_id)
+    parts = evaluation.get("parts") or {}
+    g_block = parts.get("grammar") or {}
+    r_block = parts.get("reading") or {}
+    w_block = parts.get("writing") or {}
+    g_score = round(float(g_block.get("score") or 0.0), 2)
+    g_max = round(float(g_block.get("maxScore") or 0.0), 2)
+    r_score = round(float(r_block.get("score") or 0.0), 2)
+    r_max = round(float(r_block.get("maxScore") or 0.0), 2)
+    w_score = round(float(w_block.get("score") or 0.0), 2)
+    w_max = round(float(w_block.get("maxScore") or 0.0), 2)
+    total_score = round(float(evaluation.get("totalScore") or (g_score + r_score + w_score)), 2)
+    max_score = round(float(evaluation.get("maxScore") or (g_max + r_max + w_max)), 2)
+    percent = round((total_score / max_score) * 100.0, 1) if max_score > 0 else 0.0
+    readiness = evaluation.get("ieltsReadiness") if isinstance(evaluation.get("ieltsReadiness"), dict) else {}
+    passed = bool(readiness.get("ready", percent >= 68.0))
+    fallback_count = int(evaluation.get("fallbackItemCount") or 0)
+    clean_room_pin = str(room_pin or "").strip()[:32]
+
+    eval_payload = dict(evaluation)
+    eval_payload["examTitle"] = str(evaluation.get("examTitle") or test.title)
+    eval_payload["examSubtype"] = "general_english"
+    eval_payload["roomPin"] = clean_room_pin
+    eval_payload["originalTotalScore"] = total_score
+
+    attempt = EntryExamAttempt.objects.create(
+        id=str(uuid4()),
+        exam_id=test.id,
+        student_id=actor.id,
+        group_id=group_id,
+        room_pin=clean_room_pin,
+        status="completed",
+        grading_status="COMPLETED",
+        review_status="auto_graded",
+        pending_appeals_count=0,
+        fallback_item_count=fallback_count,
+        original_total_score=total_score,
+        passing_score_percent=68.0,
+        part_a_score=w_score,
+        part_a_max=w_max,
+        part_b_score=0.0,
+        part_b_max=0.0,
+        part_c_score=g_score,
+        part_c_max=g_max,
+        part_d_score=r_score,
+        part_d_max=r_max,
+        total_score=total_score,
+        max_score=max_score,
+        percent=percent,
+        passed=passed,
+        violations_count=len(violations) if isinstance(violations, list) else int(evaluation.get("violationsCount") or 0),
+        violations_json=violations if isinstance(violations, list) else [],
+        answers_json=answers if isinstance(answers, dict) else {},
+        evaluation_json=eval_payload,
+        ai_model="fallback" if fallback_count > 0 else "openrouter_ai",
+        submitted_at=now,
+        graded_at=now,
+    )
+    return attempt
+
+
 def get_entry_exam_attempt(actor: Any, exam_id: str, attempt_id: str) -> dict[str, Any]:
     """Fetch a single EntryExamAttempt (student owns it, or teacher/admin authorized)."""
     attempt = (
@@ -1082,9 +1369,108 @@ def get_entry_exam_attempt(actor: Any, exam_id: str, attempt_id: str) -> dict[st
     if role not in ("teacher", "admin", "super_admin"):
         if attempt.student_id != getattr(actor, "id", None):
             raise ContractAPIException("FORBIDDEN", "Not allowed to view this attempt.", 403)
-    elif role == "teacher":
-        if not attempt.group or attempt.group.teacher_id != actor.id:
-            raise ContractAPIException("FORBIDDEN", "Not allowed to view another teacher's group attempt.", 403)
+    else:
+        _authorize_staff_for_attempt(actor, attempt, action_label="view")
+    return serialize_entry_exam_attempt(attempt)
+
+
+_APPEAL_RATE_LIMIT_MAX = 30
+_APPEAL_RATE_LIMIT_WINDOW_SECONDS = 60
+
+
+@transaction.atomic
+def submit_item_appeal(
+    actor: Any,
+    exam_id: str,
+    attempt_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Allow the owning student to raise or update an appeal on a non-finalized item."""
+    from django.core.cache import cache
+
+    attempt = (
+        EntryExamAttempt.objects.select_for_update(of=("self",))
+        .select_related("student", "group")
+        .filter(id=attempt_id, exam_id=exam_id)
+        .first()
+    )
+    if attempt is None:
+        raise ContractAPIException("ATTEMPT_NOT_FOUND", "Exam attempt not found.", 404)
+
+    actor_id = getattr(actor, "id", None)
+    if str(attempt.student_id) != str(actor_id):
+        raise ContractAPIException("FORBIDDEN", "You can only appeal items on your own exam submission.", 403)
+
+    if str(attempt.review_status or "").lower() == "finalized":
+        raise ContractAPIException(
+            "REVIEW_FINALIZED",
+            "This exam review has been finalized by a teacher and can no longer be appealed.",
+            409,
+        )
+
+    # Lightweight per-user/attempt rate limit (30 appeals per minute)
+    rl_key = f"ge_appeal_rl:{actor_id}:{attempt_id}"
+    try:
+        hits = int(cache.get(rl_key) or 0)
+        if hits >= _APPEAL_RATE_LIMIT_MAX:
+            raise ContractAPIException("RATE_LIMITED", "Too many appeal requests. Please try again shortly.", 429)
+        cache.set(rl_key, hits + 1, timeout=_APPEAL_RATE_LIMIT_WINDOW_SECONDS)
+    except ContractAPIException:
+        raise
+    except Exception:
+        pass
+
+    item_id = str(payload.get("itemId") or payload.get("id") or "").strip()
+    if not item_id:
+        raise ContractAPIException("VALIDATION_ERROR", "itemId is required.", 400)
+
+    raw_note = payload.get("note") if payload.get("note") is not None else payload.get("appealNote")
+    if raw_note is not None and not isinstance(raw_note, str):
+        raise ContractAPIException("VALIDATION_ERROR", "Appeal note must be plain text.", 400)
+    clean_note = _WS_RE.sub(" ", str(raw_note or "").strip())
+    if len(clean_note) > 500:
+        raise ContractAPIException("VALIDATION_ERROR", "Appeal note must be 500 characters or fewer.", 400)
+
+    eval_data = dict(attempt.evaluation_json or {})
+    parts = dict(eval_data.get("parts") or {})
+    target_part = str(payload.get("part") or "").strip()
+    all_part_keys = ["writing", "grammar", "reading", "partA", "partB", "partC", "partD"]
+    candidate_parts = [target_part] if target_part in all_part_keys else [pk for pk in all_part_keys if pk in parts]
+
+    now_iso = timezone.now().isoformat()
+    matched = False
+    for pk in candidate_parts:
+        block = dict(parts.get(pk) or {})
+        items = list(block.get("items") or [])
+        for idx, item in enumerate(items):
+            if isinstance(item, dict) and str(item.get("id")) == item_id:
+                updated = dict(item)
+                updated["appealStatus"] = "pending"
+                updated["appealNote"] = clean_note
+                updated["appealedAt"] = now_iso
+                updated["appealedBy"] = str(actor_id)
+                items[idx] = updated
+                block["items"] = items
+                parts[pk] = block
+                matched = True
+                break
+        if matched:
+            break
+
+    if not matched:
+        raise ContractAPIException("ITEM_NOT_FOUND", f"Exam item '{item_id}' not found.", 404)
+
+    eval_data["parts"] = parts
+    attempt.evaluation_json = eval_data
+    _recalculate_attempt_totals(attempt)
+    attempt.save(
+        update_fields=[
+            "evaluation_json",
+            "review_status",
+            "pending_appeals_count",
+            "updated_at",
+        ]
+    )
     return serialize_entry_exam_attempt(attempt)
 
 
@@ -1095,35 +1481,33 @@ def override_entry_exam_attempt(
     attempt_id: str,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    """Allow teacher/admin to override any sentence score/feedback and auto-recalculate totals & Pass/Fail."""
-    role = getattr(actor, "role", "")
-    if role not in ("teacher", "admin", "super_admin"):
-        raise ContractAPIException("FORBIDDEN", "Teacher or admin access required.", 403)
-
+    """Allow teacher/admin to override any item score/status/comment and auto-recalculate totals server-side."""
     attempt = (
         EntryExamAttempt.objects.select_for_update(of=("self",))
-        .select_related("group")
+        .select_related("student", "group")
         .filter(id=attempt_id, exam_id=exam_id)
         .first()
     )
     if attempt is None:
         raise ContractAPIException("ATTEMPT_NOT_FOUND", "Entry exam attempt not found.", 404)
 
-    if role == "teacher" and (not attempt.group or attempt.group.teacher_id != actor.id):
-        raise ContractAPIException("FORBIDDEN", "You can only override attempts in your own groups.", 403)
+    _authorize_staff_for_attempt(actor, attempt, action_label="override")
 
     raw_overrides = payload.get("overrides")
     if isinstance(raw_overrides, list) and raw_overrides:
         override_list = raw_overrides
-    elif payload.get("itemId"):
+    elif payload.get("itemId") or payload.get("id"):
         override_list = [payload]
     else:
         raise ContractAPIException("VALIDATION_ERROR", "Provide itemId or overrides list.", 400)
 
     eval_data = dict(attempt.evaluation_json or {})
     parts = dict(eval_data.get("parts") or {})
+    is_ge = _is_ge_attempt(eval_data)
     now_iso = timezone.now().isoformat()
     actor_name = getattr(actor, "name", "") or getattr(actor, "id", "teacher")
+    actor_id = str(getattr(actor, "id", ""))
+    all_part_keys = ["writing", "grammar", "reading", "partA", "partB", "partC", "partD"]
 
     applied = 0
     for ov in override_list:
@@ -1131,45 +1515,147 @@ def override_entry_exam_attempt(
             continue
         item_id = str(ov.get("itemId") or ov.get("id") or "").strip()
         target_part = str(ov.get("part") or "").strip()
-        candidate_parts = [target_part] if target_part in ("partA", "partB") else ["partA", "partB"]
+        candidate_parts = [target_part] if target_part in all_part_keys else [pk for pk in all_part_keys if pk in parts]
         matched = False
         for pk in candidate_parts:
-            block = parts.get(pk) or {}
+            block = dict(parts.get(pk) or {})
             items = list(block.get("items") or [])
-            for item in items:
-                if str(item.get("id")) == item_id:
-                    max_s = float(item.get("maxScore") or 2.0)
-                    if "score" in ov and ov["score"] is not None:
-                        raw_s = ov["score"]
-                        if isinstance(raw_s, bool) or (isinstance(raw_s, str) and not raw_s.strip()):
-                            raise ContractAPIException("VALIDATION_ERROR", f"Invalid score for item '{item_id}'.", 400)
-                        try:
-                            num_s = float(raw_s)
-                        except (TypeError, ValueError):
-                            raise ContractAPIException("VALIDATION_ERROR", f"Invalid score for item '{item_id}'.", 400)
-                        if not math.isfinite(num_s) or num_s < 0.0 or num_s > max_s:
-                            raise ContractAPIException(
-                                "VALIDATION_ERROR",
-                                f"Score for item '{item_id}' must be between 0 and {max_s}.",
-                                400,
-                            )
-                        new_score = snap_half(num_s, maximum=max_s)
-                        item["score"] = new_score
-                        item["verdict"] = verdict_for_score(new_score, max_s)
-                    if "feedback" in ov and ov["feedback"] is not None:
-                        item["feedback"] = str(ov["feedback"]).strip()[:1000]
-                    item["overriddenBy"] = actor_name
-                    item["overriddenAt"] = now_iso
-                    item["source"] = "teacher_override"
-                    matched = True
-                    applied += 1
-                    break
+            for idx, raw_item in enumerate(items):
+                if not isinstance(raw_item, dict) or str(raw_item.get("id")) != item_id:
+                    continue
+                item = dict(raw_item)
+                max_s = float(item.get("maxScore") or (1.0 if is_ge or pk in ("partC", "partD") else 2.0))
+                prev_score = float(item.get("score") or 0.0)
+                prev_status = str(item.get("status") or item.get("verdict") or ("correct" if item.get("isCorrect") else "incorrect")).lower()
+
+                # Capture immutable original audit snapshot on first teacher override
+                if "originalScore" not in item:
+                    item["originalScore"] = prev_score
+                if "originalStatus" not in item:
+                    item["originalStatus"] = prev_status
+                if "originalGradedBy" not in item:
+                    item["originalGradedBy"] = str(
+                        item.get("gradedBy")
+                        or ("ai" if item.get("source") == "openrouter_ai" else ("fallback" if item.get("source") in ("deterministic", "offline_deterministic") else "auto"))
+                    )
+
+                raw_override_status = str(ov.get("overrideStatus") or ov.get("status") or "").strip().lower()
+                if raw_override_status and raw_override_status not in ("correct", "partial", "incorrect"):
+                    raise ContractAPIException(
+                        "VALIDATION_ERROR",
+                        f"overrideStatus for item '{item_id}' must be correct, partial, or incorrect.",
+                        400,
+                    )
+
+                score_provided = False
+                new_score = prev_score
+                raw_score_val = ov.get("overrideScore") if "overrideScore" in ov else ov.get("score")
+                if raw_score_val is not None:
+                    if isinstance(raw_score_val, bool) or (isinstance(raw_score_val, str) and not raw_score_val.strip()):
+                        raise ContractAPIException("VALIDATION_ERROR", f"Invalid score for item '{item_id}'.", 400)
+                    try:
+                        num_s = float(raw_score_val)
+                    except (TypeError, ValueError):
+                        raise ContractAPIException("VALIDATION_ERROR", f"Invalid score for item '{item_id}'.", 400)
+                    if not math.isfinite(num_s) or num_s < 0.0 or num_s > max_s:
+                        raise ContractAPIException(
+                            "VALIDATION_ERROR",
+                            f"Score for item '{item_id}' must be between 0 and {max_s}.",
+                            400,
+                        )
+                    new_score = round(num_s, 2) if (is_ge or max_s <= 1.0) else snap_half(num_s, maximum=max_s)
+                    score_provided = True
+                elif "scorePercent" in ov and ov["scorePercent"] is not None:
+                    raw_pct = ov["scorePercent"]
+                    if isinstance(raw_pct, bool):
+                        raise ContractAPIException("VALIDATION_ERROR", f"Invalid scorePercent for item '{item_id}'.", 400)
+                    try:
+                        pct_num = float(raw_pct)
+                    except (TypeError, ValueError):
+                        raise ContractAPIException("VALIDATION_ERROR", f"Invalid scorePercent for item '{item_id}'.", 400)
+                    if not math.isfinite(pct_num) or pct_num < 0.0 or pct_num > 100.0:
+                        raise ContractAPIException(
+                            "VALIDATION_ERROR",
+                            f"scorePercent for item '{item_id}' must be between 0 and 100.",
+                            400,
+                        )
+                    scaled = (pct_num / 100.0) * max_s
+                    new_score = round(scaled, 2) if (is_ge or max_s <= 1.0) else snap_half(scaled, maximum=max_s)
+                    score_provided = True
+                elif raw_override_status:
+                    if raw_override_status == "correct":
+                        new_score = max_s
+                    elif raw_override_status == "partial":
+                        new_score = round(max_s * 0.5, 2)
+                    else:
+                        new_score = 0.0
+                    score_provided = True
+
+                if score_provided:
+                    item["score"] = new_score
+                    item["overrideScore"] = new_score
+                    item["scorePercent"] = round((new_score / max_s) * 100) if max_s > 0 else 0
+
+                if raw_override_status:
+                    resolved_status = raw_override_status
+                elif score_provided:
+                    if is_ge or max_s <= 1.0:
+                        resolved_status = general_english_checker._status_for_translation_score(
+                            new_score / max_s if max_s > 0 else 0.0,
+                            is_blank=False,
+                        )
+                    else:
+                        resolved_status = verdict_for_score(new_score, max_s)
+                else:
+                    resolved_status = prev_status
+
+                item["status"] = resolved_status
+                item["verdict"] = resolved_status
+                item["overrideStatus"] = resolved_status
+                item["isCorrect"] = resolved_status == "correct"
+
+                raw_comment = (
+                    ov.get("teacherComment")
+                    if "teacherComment" in ov
+                    else (ov.get("feedback") if "feedback" in ov else None)
+                )
+                if raw_comment is not None:
+                    clean_comment = str(raw_comment).strip()[:1000]
+                    item["teacherComment"] = clean_comment
+                    if clean_comment:
+                        item["feedback"] = clean_comment
+
+                raw_resolution = str(ov.get("appealResolution") or "").strip().lower()
+                if raw_resolution:
+                    if raw_resolution not in ("accepted", "rejected"):
+                        raise ContractAPIException(
+                            "VALIDATION_ERROR",
+                            "appealResolution must be 'accepted' or 'rejected'.",
+                            400,
+                        )
+                    item["appealStatus"] = raw_resolution
+                elif str(item.get("appealStatus") or "").lower() == "pending":
+                    # Auto-resolve pending appeal based on whether score/status improved
+                    improved = (score_provided and new_score > prev_score) or (
+                        resolved_status == "correct" and prev_status != "correct"
+                    )
+                    item["appealStatus"] = "accepted" if improved else "rejected"
+
+                item["gradedBy"] = "teacher"
+                item["overriddenBy"] = actor_name
+                item["overriddenById"] = actor_id
+                item["overriddenAt"] = now_iso
+                item["source"] = "teacher_override"
+                items[idx] = item
+                matched = True
+                applied += 1
+                break
             if matched:
                 block["items"] = items
                 parts[pk] = block
                 break
         if not matched:
-            raise ContractAPIException("ITEM_NOT_FOUND", f"Translation item '{item_id}' not found.", 404)
+            raise ContractAPIException("ITEM_NOT_FOUND", f"Exam item '{item_id}' not found.", 404)
 
     if applied == 0:
         raise ContractAPIException("VALIDATION_ERROR", "No valid overrides provided.", 400)
@@ -1193,10 +1679,18 @@ def override_entry_exam_attempt(
             "part_a_max",
             "part_b_score",
             "part_b_max",
+            "part_c_score",
+            "part_c_max",
+            "part_d_score",
+            "part_d_max",
             "total_score",
             "max_score",
+            "original_total_score",
             "percent",
             "passed",
+            "review_status",
+            "pending_appeals_count",
+            "fallback_item_count",
             "status",
             "grading_status",
             "graded_at",
@@ -1204,3 +1698,132 @@ def override_entry_exam_attempt(
         ]
     )
     return serialize_entry_exam_attempt(attempt)
+
+
+@transaction.atomic
+def finalize_exam_attempt(
+    actor: Any,
+    exam_id: str,
+    attempt_id: str,
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Finalize (or reopen) a single exam attempt review, locking further student appeals."""
+    data = payload if isinstance(payload, dict) else {}
+    attempt = (
+        EntryExamAttempt.objects.select_for_update(of=("self",))
+        .select_related("student", "group")
+        .filter(id=attempt_id, exam_id=exam_id)
+        .first()
+    )
+    if attempt is None:
+        raise ContractAPIException("ATTEMPT_NOT_FOUND", "Exam attempt not found.", 404)
+
+    _authorize_staff_for_attempt(actor, attempt, action_label="finalize")
+
+    reopen = bool(data.get("reopen", False))
+    if reopen:
+        attempt.review_status = "appeal_pending" if (attempt.pending_appeals_count or 0) > 0 else "auto_graded"
+        attempt.finalized_at = None
+        attempt.finalized_by_id = ""
+        attempt.finalized_by_name = ""
+    else:
+        _recalculate_attempt_totals(attempt)
+        attempt.review_status = "finalized"
+        attempt.finalized_at = timezone.now()
+        attempt.finalized_by_id = str(getattr(actor, "id", ""))
+        attempt.finalized_by_name = getattr(actor, "name", "") or str(getattr(actor, "id", "staff"))
+
+    attempt.save(
+        update_fields=[
+            "evaluation_json",
+            "review_status",
+            "finalized_at",
+            "finalized_by_id",
+            "finalized_by_name",
+            "pending_appeals_count",
+            "fallback_item_count",
+            "original_total_score",
+            "updated_at",
+        ]
+    )
+    return serialize_entry_exam_attempt(attempt)
+
+
+@transaction.atomic
+def bulk_finalize_exam_attempts(
+    actor: Any,
+    exam_id: str,
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Finalize all reviewed/completed attempts for an exam (scoped by teacher RBAC & optional group/attemptIds)."""
+    role = getattr(actor, "role", "")
+    if role not in ("teacher", "admin", "super_admin"):
+        raise ContractAPIException("FORBIDDEN", "Teacher or admin access required.", 403)
+
+    data = payload if isinstance(payload, dict) else {}
+    group_id = str(data.get("groupId") or data.get("group_id") or "").strip() or None
+    raw_ids = data.get("attemptIds")
+    attempt_ids = [str(x).strip() for x in raw_ids if str(x).strip()] if isinstance(raw_ids, list) else []
+
+    qs = EntryExamAttempt.objects.select_for_update(of=("self",)).select_related("group").filter(
+        exam_id=exam_id,
+        submitted_at__isnull=False,
+    )
+    if group_id:
+        grp = Group.objects.filter(id=group_id).first()
+        if grp is None:
+            raise ContractAPIException("GROUP_NOT_FOUND", "Group not found.", 404)
+        if role == "teacher" and grp.teacher_id != actor.id:
+            raise ContractAPIException("FORBIDDEN", "You do not have access to this group.", 403)
+        qs = qs.filter(group_id=group_id)
+    elif role == "teacher":
+        owned_group_ids = list(Group.objects.filter(teacher_id=actor.id).values_list("id", flat=True))
+        owns_exam = _teacher_owns_exam_or_room(actor.id, exam_id)
+        if owned_group_ids and owns_exam:
+            qs = qs.filter(Q(group_id__in=owned_group_ids) | Q(group_id__isnull=True))
+        elif owned_group_ids:
+            qs = qs.filter(group_id__in=owned_group_ids)
+        elif owns_exam:
+            qs = qs.filter(group_id__isnull=True)
+        else:
+            qs = qs.none()
+
+    if attempt_ids:
+        qs = qs.filter(id__in=attempt_ids)
+
+    now = timezone.now()
+    actor_id = str(getattr(actor, "id", ""))
+    actor_name = getattr(actor, "name", "") or actor_id
+    finalized_ids: list[str] = []
+
+    for att in qs:
+        if str(att.grading_status or "").upper() in ("PENDING", "PROCESSING"):
+            continue
+        _recalculate_attempt_totals(att)
+        att.review_status = "finalized"
+        att.finalized_at = now
+        att.finalized_by_id = actor_id
+        att.finalized_by_name = actor_name
+        att.save(
+            update_fields=[
+                "evaluation_json",
+                "review_status",
+                "finalized_at",
+                "finalized_by_id",
+                "finalized_by_name",
+                "pending_appeals_count",
+                "fallback_item_count",
+                "original_total_score",
+                "updated_at",
+            ]
+        )
+        finalized_ids.append(att.id)
+
+    return {
+        "examId": exam_id,
+        "finalizedCount": len(finalized_ids),
+        "attemptIds": finalized_ids,
+        "finalizedAt": now.isoformat(),
+        "finalizedBy": actor_name,
+    }
+

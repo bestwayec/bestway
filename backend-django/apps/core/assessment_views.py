@@ -227,13 +227,14 @@ def general_english_evaluate_exam_view(request):
     """Evaluate a 3-part General English exam and compute CEFR level (A1–C1) + IELTS Readiness."""
     from django.core.cache import cache
     from apps.legacy_schema.models import Test
-    from . import general_english_checker, live_exam_service
+    from . import entry_exam_grading, general_english_checker, live_exam_service
 
     data = request.data or {}
     exam_id = str(data.get('examId') or '').strip()
     room_id = str(data.get('roomId') or data.get('room') or request.query_params.get('room') or '').strip() or None
     is_staff = getattr(request.user, 'role', None) in ('teacher', 'admin', 'super_admin')
     exam_spec = None
+    stored_test = None
     if exam_id:
         test = Test.objects.filter(id=exam_id).first()
         if (
@@ -249,6 +250,7 @@ def general_english_evaluate_exam_view(request):
                     assessment.fail("LIVE_ROOM_CLOSED", "This live exam room has been closed.", 404)
                 assessment.fail("TEST_NOT_FOUND", "General English exam not found", 404)
         exam_spec = test.section_question_counts.get('examSpec')
+        stored_test = test
     if exam_spec is None:
         raw_spec = data.get('examSpec')
         if isinstance(raw_spec, dict) and isinstance(raw_spec.get('parts'), dict):
@@ -263,7 +265,8 @@ def general_english_evaluate_exam_view(request):
         invalid('answers must be an object')
     violations = data.get('violations') if isinstance(data.get('violations'), list) else []
     use_ai = bool(data.get('useAiFallback', True))
-    room_ref = str(room_id or data.get('roomPin') or '').strip()
+    room_pin = str(data.get('roomPin') or '').strip()
+    room_ref = str(room_id or room_pin or '').strip()
 
     # Short idempotency + single-flight guard prevents duplicate AI calls on rapid double-submits.
     cache_key = _ge_eval_cache_key(getattr(request.user, 'id', None), exam_id, room_ref, answers, violations, use_ai)
@@ -302,6 +305,41 @@ def general_english_evaluate_exam_view(request):
             violations=violations,
             use_ai_fallback=use_ai,
         )
+        if stored_test is not None and getattr(request.user, 'id', None):
+            resolved_pin = room_pin
+            if not resolved_pin and room_id:
+                try:
+                    from apps.core.models import LiveExamRoom
+                    room_obj = LiveExamRoom.objects.filter(id=room_id).only("pin").first()
+                    if room_obj and room_obj.pin:
+                        resolved_pin = room_obj.pin
+                except Exception:
+                    pass
+            try:
+                attempt = entry_exam_grading.persist_general_english_attempt(
+                    request.user,
+                    stored_test,
+                    answers,
+                    result,
+                    violations=violations,
+                    room_pin=resolved_pin,
+                    explicit_group_id=str(data.get('groupId') or '').strip() or None,
+                )
+                result = dict(result)
+                result.update(
+                    {
+                        "attemptId": attempt.id,
+                        "examId": stored_test.id,
+                        "reviewStatus": attempt.review_status,
+                        "pendingAppealsCount": attempt.pending_appeals_count,
+                        "finalizedAt": None,
+                        "finalizedBy": None,
+                        "roomPin": attempt.room_pin,
+                    }
+                )
+            except Exception:
+                # Never break evaluation response if persistence fails in mock/non-DB test harness
+                pass
         try:
             cache.set(cache_key, result, timeout=_GE_EVAL_CACHE_TTL_SECONDS)
         except Exception:
@@ -447,7 +485,7 @@ def entry_exam_attempt_detail_view(request, exam_id: str, attempt_id: str):
 @api_view(['PATCH', 'POST'])
 @permission_classes([roles('teacher', 'admin', 'super_admin')])
 def entry_exam_override_view(request, exam_id: str, attempt_id: str):
-    """Teacher/Admin override for any Entry Exam translation sentence score/feedback with auto-recalculation."""
+    """Teacher/Admin override for any GE / Entry Exam item score/status/comment with server-side recalculation."""
     from . import entry_exam_grading
 
     return success(
@@ -455,6 +493,53 @@ def entry_exam_override_view(request, exam_id: str, attempt_id: str):
             request.user,
             exam_id,
             attempt_id,
+            request.data or {},
+        )
+    )
+
+
+@api_view(['POST'])
+@permission_classes([Authenticated])
+def exam_attempt_appeal_view(request, exam_id: str, attempt_id: str):
+    """Student endpoint to raise or update an appeal on their own non-finalized exam item."""
+    from . import entry_exam_grading
+
+    return success(
+        entry_exam_grading.submit_item_appeal(
+            request.user,
+            exam_id,
+            attempt_id,
+            request.data or {},
+        )
+    )
+
+
+@api_view(['POST'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+def exam_attempt_finalize_view(request, exam_id: str, attempt_id: str):
+    """Teacher/Admin endpoint to finalize (or reopen) a single student's exam review."""
+    from . import entry_exam_grading
+
+    return success(
+        entry_exam_grading.finalize_exam_attempt(
+            request.user,
+            exam_id,
+            attempt_id,
+            request.data or {},
+        )
+    )
+
+
+@api_view(['POST'])
+@permission_classes([roles('teacher', 'admin', 'super_admin')])
+def exam_results_bulk_finalize_view(request, exam_id: str):
+    """Teacher/Admin endpoint to finalize all reviewed attempts for an exam/room."""
+    from . import entry_exam_grading
+
+    return success(
+        entry_exam_grading.bulk_finalize_exam_attempts(
+            request.user,
+            exam_id,
             request.data or {},
         )
     )
@@ -472,7 +557,7 @@ def student_exam_analytics_view(request):
 @api_view(['GET'])
 @permission_classes([roles('teacher', 'admin', 'super_admin')])
 def entry_exam_results_view(request, exam_id: str):
-    """Return Entry Exam results table data for Teacher/Admin (403 for students, zero N+1)."""
+    """Return GE & Entry Exam results table data for Teacher/Admin (403 for students, zero N+1)."""
     from . import entry_exam_export
 
     data = entry_exam_export.get_entry_exam_results_data(
@@ -481,6 +566,7 @@ def entry_exam_results_view(request, exam_id: str):
         group_id=request.query_params.get('group_id'),
         status_filter=request.query_params.get('status'),
         attempt_scope=request.query_params.get('attempt_scope') or 'first',
+        review_filter=request.query_params.get('review_filter') or request.query_params.get('review_status'),
     )
     return success(data)
 
@@ -508,7 +594,7 @@ class _PdfRenderer(_BinaryExportRenderer):
 @permission_classes([roles('teacher', 'admin', 'super_admin')])
 @renderer_classes([JSONRenderer, _XlsxRenderer, _PdfRenderer])
 def entry_exam_results_export_view(request, exam_id: str):
-    """Export Entry Exam results as styled Excel (.xlsx) or PDF (.pdf) for Teacher/Admin (403 for students)."""
+    """Export full Exam/Room results as styled Excel (.xlsx) or PDF (.pdf) for Teacher/Admin (403 for students)."""
     from common.api.exceptions import ContractAPIException
     from . import entry_exam_export
 
@@ -522,6 +608,8 @@ def entry_exam_results_export_view(request, exam_id: str):
         group_id=request.query_params.get('group_id'),
         status_filter=request.query_params.get('status'),
         attempt_scope=request.query_params.get('attempt_scope') or 'first',
+        review_filter=request.query_params.get('review_filter') or request.query_params.get('review_status'),
+        include_details=True,
     )
     title = (data.get('exam') or {}).get('title') or 'entry_exam'
     filename = entry_exam_export.safe_export_filename(title, fmt)
@@ -537,6 +625,39 @@ def entry_exam_results_export_view(request, exam_id: str):
         )
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
     response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([Authenticated])
+@renderer_classes([JSONRenderer, _XlsxRenderer, _PdfRenderer])
+def exam_attempt_export_view(request, exam_id: str, attempt_id: str):
+    """Export a single student's final report (.pdf or .xlsx). Staff can export any authorized student; students own finalized only."""
+    from common.api.exceptions import ContractAPIException
+    from . import entry_exam_export
+
+    fmt = (request.query_params.get('format') or 'pdf').strip().lower()
+    if fmt not in ('xlsx', 'pdf'):
+        raise ContractAPIException('INVALID_EXPORT_FORMAT', 'format must be xlsx or pdf', 400)
+
+    report = entry_exam_export.get_single_attempt_report_data(request.user, exam_id, attempt_id)
+    student_slug = str(report.get("studentName") or "student")
+    exam_title = str((report.get("exam") or {}).get("title") or "exam")
+    filename = entry_exam_export.safe_export_filename(f"{exam_title}_{student_slug}", fmt)
+
+    if fmt == 'pdf':
+        payload_bytes = entry_exam_export.generate_single_attempt_pdf(report)
+        response = HttpResponse(payload_bytes, content_type='application/pdf')
+    else:
+        payload_bytes = entry_exam_export.generate_single_attempt_excel(report)
+        response = HttpResponse(
+            payload_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
     return response
 
 
