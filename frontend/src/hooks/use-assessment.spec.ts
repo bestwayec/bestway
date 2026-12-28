@@ -16,8 +16,8 @@ let host: HTMLDivElement;
 let root: Root;
 let ledger: AttemptAssessments;
 let score: number | null;
-let summaryReads: ReturnType<typeof vi.fn>;
-let rankingReads: ReturnType<typeof vi.fn>;
+let summaryReads: ReturnType<typeof vi.fn<() => Promise<{ score: number | null }>>>;
+let rankingReads: ReturnType<typeof vi.fn<() => Promise<{ score: number | null }>>>;
 
 function job(status: AssessmentJobView["status"], version = 1, finalScore: number | null = null): AssessmentJobView {
   return { id: "job", version, status, finalScore, finalScoreSource: finalScore == null ? null : "AI" } as AssessmentJobView;

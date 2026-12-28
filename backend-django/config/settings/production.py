@@ -17,6 +17,17 @@ if not REDIS_URL or not REDIS_URL.startswith(("redis://", "rediss://")):
     raise ImproperlyConfigured("REDIS_URL is required for shared production throttling")
 if not env("CORS_ALLOWED_ORIGINS"):
     raise ImproperlyConfigured("Explicit CORS_ALLOWED_ORIGINS is required")
+# Explicit CSRF trusted origins for HTTPS admin/session POSTs behind Cloudflare/edge proxy.
+CSRF_TRUSTED_ORIGINS = env_list(
+    "CSRF_TRUSTED_ORIGINS",
+    "https://bestwayec.uz,https://www.bestwayec.uz,https://api.bestwayec.uz",
+)
+# Exclude plain localhost dev origins from production CORS unless explicitly allowed.
+if not env_bool("ALLOW_LOCALHOST_CORS", False):
+    CORS_ALLOWED_ORIGINS = [
+        o for o in CORS_ALLOWED_ORIGINS
+        if not o.startswith(("http://localhost", "http://127.0.0.1"))
+    ]
 
 CACHES = {"default": {
     "BACKEND": "django.core.cache.backends.redis.RedisCache",
