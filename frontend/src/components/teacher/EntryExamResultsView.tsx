@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Eye,
+  Lock,
   FileSpreadsheet,
   FileText,
   Save,
@@ -48,13 +49,22 @@ export interface EntryExamResultRow {
   gradingStatus: string;
   violations: number;
   submittedAt: string;
+  grammarScore?: number;
+  readingScore?: number;
+  writingScore?: number;
+  reviewStatus?: "auto_graded" | "appeal_pending" | "finalized";
+  pendingAppealsCount?: number;
+  fallbackItemCount?: number;
 }
+
+export type ReviewFilter = "all" | "appeal_pending" | "fallback" | "finalized";
 
 export interface EntryExamResultsResponse {
   exam: {
     id: string;
     title: string;
     passingScorePercent: number;
+    examSubtype?: string;
     maxScores: {
       partA: number;
       partB: number;
@@ -79,6 +89,9 @@ export interface EntryExamResultsResponse {
     avgPercent: number;
     maxScore: number;
     passingScorePercent: number;
+    pendingAppeals?: number;
+    fallbackGraded?: number;
+    finalizedCount?: number;
   };
   rows: EntryExamResultRow[];
   exportedAt: string;
@@ -87,14 +100,58 @@ export interface EntryExamResultsResponse {
 export function buildEntryExportUrl(
   examId: string,
   format: "xlsx" | "pdf",
-  filters: { groupId?: string; status?: string; attemptScope?: string },
+  filters: { groupId?: string; status?: string; attemptScope?: string; reviewFilter?: string },
 ): string {
   const params = new URLSearchParams();
   params.set("format", format);
   if (filters.groupId) params.set("group_id", filters.groupId);
   if (filters.status && filters.status !== "all") params.set("status", filters.status);
   params.set("attempt_scope", filters.attemptScope || "first");
+  if (filters.reviewFilter && filters.reviewFilter !== "all") params.set("review_filter", filters.reviewFilter);
   return `/api/backend/exams/${encodeURIComponent(examId)}/results/export?${params.toString()}`;
+}
+
+export function buildAttemptExportUrl(examId: string, attemptId: string, format: "xlsx" | "pdf"): string {
+  return `/api/backend/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/export?format=${format}`;
+}
+
+interface ReviewItem {
+  id: string;
+  prompt?: string;
+  sourceText?: string;
+  userAnswer?: string;
+  correctAnswer?: string;
+  modelTranslation?: string;
+  status?: string;
+  score?: number;
+  maxScore?: number;
+  scorePercent?: number;
+  gradedBy?: string;
+  appealStatus?: string;
+  appealNote?: string;
+  teacherComment?: string;
+  feedback?: string;
+  explanation?: string;
+}
+
+interface AttemptDetail {
+  id?: string;
+  totalScore: number;
+  maxScore: number;
+  percent: number;
+  passed: boolean;
+  reviewStatus?: string;
+  parts: Record<string, { items?: ReviewItem[] } | undefined>;
+}
+
+type OverrideDraft = { status?: string; percent?: string; comment?: string; resolution?: string };
+
+const PART_KEYS = ["grammar", "reading", "writing", "partA", "partB", "partC", "partD"] as const;
+
+function itemPercent(item: ReviewItem): number {
+  if (typeof item.scorePercent === "number") return Math.round(item.scorePercent);
+  const max = item.maxScore && item.maxScore > 0 ? item.maxScore : 1;
+  return Math.round(((item.score ?? 0) / max) * 100);
 }
 
 export function EntryExamResultsView({ examId }: { examId: string }) {
@@ -105,15 +162,20 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
   const [status, setStatus] = React.useState<"all" | "passed" | "failed">("all");
   const [attemptScope, setAttemptScope] = React.useState<"first" | "latest" | "best">("first");
   const [selectedAttemptId, setSelectedAttemptId] = React.useState<string | null>(null);
-  const [overrideEdits, setOverrideEdits] = React.useState<Record<string, { score: string; feedback: string }>>({});
+  const [reviewFilter, setReviewFilter] = React.useState<ReviewFilter>("all");
+  const [showAllItems, setShowAllItems] = React.useState(false);
+  const [drafts, setDrafts] = React.useState<Record<string, OverrideDraft>>({});
   const [savingItemId, setSavingItemId] = React.useState<string | null>(null);
+  const [finalizingId, setFinalizingId] = React.useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = React.useState(false);
 
   const resultsQ = useQuery({
-    queryKey: ["entry-exam-results", examId, groupId, status, attemptScope],
+    queryKey: ["entry-exam-results", examId, groupId, status, attemptScope, reviewFilter],
     queryFn: () =>
       api.get<EntryExamResultsResponse>(`/exams/${encodeURIComponent(examId)}/results`, {
         ...(groupId ? { group_id: groupId } : {}),
         ...(status !== "all" ? { status } : {}),
+        ...(reviewFilter !== "all" ? { review_filter: reviewFilter } : {}),
         attempt_scope: attemptScope,
       }),
   });
@@ -122,46 +184,88 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
     queryKey: ["entry-exam-attempt-detail", examId, selectedAttemptId],
     enabled: Boolean(selectedAttemptId),
     queryFn: () =>
-      api.get<EntryExamAttemptResult>(
+      api.get<AttemptDetail>(
         `/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(selectedAttemptId!)}`,
       ),
   });
 
-  const xlsxUrl = buildEntryExportUrl(examId, "xlsx", { groupId, status, attemptScope });
-  const pdfUrl = buildEntryExportUrl(examId, "pdf", { groupId, status, attemptScope });
+  const exportFilters = { groupId, status, attemptScope, reviewFilter };
+  const xlsxUrl = buildEntryExportUrl(examId, "xlsx", exportFilters);
+  const pdfUrl = buildEntryExportUrl(examId, "pdf", exportFilters);
 
-  async function handleSaveOverride(part: "partA" | "partB", item: EntryExamTranslationResultItem) {
+  function refreshAll() {
+    void queryClient.invalidateQueries({ queryKey: ["entry-exam-attempt-detail", examId] });
+    void queryClient.invalidateQueries({ queryKey: ["entry-exam-results", examId] });
+  }
+
+  async function handleSaveOverride(part: string, item: ReviewItem) {
     if (!selectedAttemptId) return;
-    const draft = overrideEdits[item.id];
-    const hasDraftScore = draft?.score !== undefined;
-    if (hasDraftScore && draft.score.trim() === "") {
+    const draft = drafts[item.id] ?? {};
+    const percent = draft.percent !== undefined ? Number(draft.percent) : itemPercent(item);
+    if (draft.percent !== undefined && draft.percent.trim() === "") {
       toast.error(t("invalidScore"));
       return;
     }
-    const parsedScore = hasDraftScore ? Number(draft.score) : item.score;
-    const feedback = draft?.feedback !== undefined ? draft.feedback : item.feedback;
-    if (!Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > item.maxScore) {
+    if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
       toast.error(t("invalidScore"));
       return;
     }
+    const payload: Record<string, unknown> = {
+      itemId: item.id,
+      part,
+      scorePercent: percent,
+      overrideStatus: draft.status ?? (percent >= 90 ? "correct" : percent >= 40 ? "partial" : "incorrect"),
+      teacherComment: draft.comment ?? item.teacherComment ?? "",
+    };
+    if (draft.resolution) payload.appealResolution = draft.resolution;
     setSavingItemId(item.id);
     try {
       await api.patch(
         `/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(selectedAttemptId)}/override`,
-        {
-          itemId: item.id,
-          part,
-          score: parsedScore,
-          feedback,
-        },
+        payload,
       );
       toast.success(t("overrideSaved"));
-      void queryClient.invalidateQueries({ queryKey: ["entry-exam-attempt-detail", examId, selectedAttemptId] });
-      void queryClient.invalidateQueries({ queryKey: ["entry-exam-results", examId] });
+      setDrafts((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      refreshAll();
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : t("overrideFailed"));
     } finally {
       setSavingItemId(null);
+    }
+  }
+
+  async function handleFinalize(attemptId: string, reopen = false) {
+    setFinalizingId(attemptId);
+    try {
+      await api.post(
+        `/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/finalize`,
+        reopen ? { reopen: true } : {},
+      );
+      toast.success(reopen ? t("reopened") : t("finalized"));
+      refreshAll();
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : t("finalizeFailed"));
+    } finally {
+      setFinalizingId(null);
+    }
+  }
+
+  async function handleBulkFinalize() {
+    setBulkBusy(true);
+    try {
+      await api.post(`/exams/${encodeURIComponent(examId)}/results/finalize`, {
+        ...(groupId ? { groupId } : {}),
+      });
+      toast.success(t("bulkFinalized"));
+      refreshAll();
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : t("finalizeFailed"));
+    } finally {
+      setBulkBusy(false);
     }
   }
 
