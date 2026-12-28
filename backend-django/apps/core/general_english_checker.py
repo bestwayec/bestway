@@ -8,13 +8,25 @@ Design:
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import logging
 import os
 import re
+import time
 from typing import Any, Callable
 from urllib.request import Request, urlopen
 
 from . import instant_evaluator, openrouter_free
+
+logger = logging.getLogger(__name__)
+
+GE_TRANSLATION_BATCH_SIZE = 12
+GE_TRANSLATION_MAX_CONCURRENCY = 2
+GE_TRANSLATION_CALL_TIMEOUT_SECONDS = 8.0
+GE_TRANSLATION_BUDGET_SECONDS = 18.0
+GE_TRANSLATION_MIN_AI_CHARS = 2
+_ALPHA_CHAR_RE = re.compile(r"[a-zA-Z\u0400-\u04FF]")
 
 BLANK_RE = re.compile(r"\[__\d+__\]|_{2,}|…+|\.{4,}")
 WS_RE = re.compile(r"\s+")
@@ -591,18 +603,57 @@ def _token_similarity(a: str, b: str) -> float:
     return (2 * precision * recall) / (precision + recall)
 
 
+def _is_too_short_for_ai(text: str) -> bool:
+    """Skip AI calls for empty, punctuation-only, or ultra-short translation answers."""
+    cleaned = WS_RE.sub(" ", (text or "").strip())
+    if len(cleaned) < GE_TRANSLATION_MIN_AI_CHARS:
+        return True
+    if not _ALPHA_CHAR_RE.search(cleaned):
+        return True
+    return False
+
+
+def _deterministic_translation_result(
+    original: str,
+    references: list[str],
+    dir_norm: str,
+    source_text: str,
+    best_sim: float,
+) -> dict[str, Any]:
+    canonical = references[0] if references else ""
+    partial_score = round(best_sim, 2) if best_sim >= 0.5 else 0.0
+    return {
+        "isCorrect": False,
+        "score": partial_score,
+        "status": "partial" if partial_score >= 0.5 else "incorrect",
+        "direction": dir_norm,
+        "sourceText": source_text,
+        "userAnswer": original,
+        "corrected": canonical,
+        "referenceAnswers": references,
+        "explanation": (
+            "Close meaning — review grammar and wording carefully."
+            if partial_score >= 0.5
+            else ""
+        ),
+        "source": "deterministic",
+    }
+
+
 def _call_openrouter_translation_check(
     student_answer: str,
     source_text: str,
     references: list[str],
     direction: str,
+    *,
+    timeout: float = GE_TRANSLATION_CALL_TIMEOUT_SECONDS,
 ) -> dict[str, Any] | None:
-    """Evaluate an EN<->UZ sentence translation using OpenRouter free models (safe offline fallback)."""
+    """Evaluate a single EN<->UZ sentence translation using OpenRouter models (safe offline fallback)."""
     api_key = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
     if not api_key:
         return None
     url = openrouter_free.openrouter_url()
-    models = openrouter_free.free_models()[:3]
+    models = openrouter_free.free_models()[:2]
     dir_label = "Uzbek to English" if direction == "uz_to_en" else "English to Uzbek"
     ref_preview = " | ".join(references[:3])
     prompt = (
@@ -634,7 +685,7 @@ def _call_openrouter_translation_check(
         }
         try:
             req = Request(url, data=payload, headers=headers, method="POST")
-            with urlopen(req, timeout=12) as resp:
+            with urlopen(req, timeout=timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8", errors="replace"))
             content = (
                 ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
@@ -658,6 +709,150 @@ def _call_openrouter_translation_check(
         except Exception:
             continue
     return None
+
+
+def _call_openrouter_translation_batch(
+    batch_items: list[dict[str, Any]],
+    *,
+    per_call_timeout: float = GE_TRANSLATION_CALL_TIMEOUT_SECONDS,
+    deadline: float | None = None,
+    models: list[str] | None = None,
+    transport: Callable[[Request, float], bytes] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Evaluate up to GE_TRANSLATION_BATCH_SIZE translations in ONE JSON request.
+
+    Respects `deadline` (time.monotonic() ceiling) and returns partial valid entries
+    keyed by item `id`. Never raises; callers deterministically grade any missing IDs.
+    """
+    if not batch_items:
+        return {}
+    api_key = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+    if not api_key and transport is None:
+        return {}
+    url = openrouter_free.openrouter_url()
+    candidate_models = (models if models is not None else openrouter_free.free_models())[:2]
+    prompt_items = [
+        {
+            "id": item["id"],
+            "direction": "Uzbek to English" if item["direction"] == "uz_to_en" else "English to Uzbek",
+            "source": item["sourceText"],
+            "references": item["references"][:3],
+            "studentAnswer": item["userAnswer"],
+        }
+        for item in batch_items
+    ]
+    user_content = (
+        "Grade each EN<->UZ sentence translation below. Accept semantically accurate, natural "
+        "translations even when wording differs from the reference. "
+        "Return ONLY valid JSON of the form:\n"
+        '{"items": [{"id": "...", "isCorrect": boolean, "score": number_0_to_1, '
+        '"corrected": "...", "explanation": "short feedback"}]}\n'
+        f"Items:\n{json.dumps(prompt_items, ensure_ascii=False)}"
+    )
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", "https://bestwayec.uz"),
+        "X-Title": "BestWay General English Batch Translation Checker",
+    }
+    valid_ids = {item["id"] for item in batch_items}
+    ref_map = {item["id"]: item["references"] for item in batch_items}
+
+    for model in candidate_models:
+        call_timeout = float(per_call_timeout)
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.5:
+                break
+            call_timeout = min(call_timeout, remaining)
+        payload = json.dumps(
+            {
+                "model": model,
+                "temperature": 0.1,
+                "max_tokens": min(2400, 140 * len(batch_items) + 120),
+                "messages": [
+                    {"role": "system", "content": "Return strict JSON only. No markdown fences."},
+                    {"role": "user", "content": user_content},
+                ],
+            }
+        ).encode("utf-8")
+        try:
+            req = Request(url, data=payload, headers=headers, method="POST")
+            if transport is not None:
+                raw_bytes = transport(req, call_timeout)
+            else:
+                with urlopen(req, timeout=call_timeout) as resp:
+                    raw_bytes = resp.read()
+            body = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+            content = (
+                ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            ).strip()
+            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content).strip()
+            parsed = json.loads(content)
+            raw_list = parsed.get("items") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else None)
+            if not isinstance(raw_list, list):
+                continue
+            out: dict[str, dict[str, Any]] = {}
+            for entry in raw_list:
+                if not isinstance(entry, dict):
+                    continue
+                item_id = str(entry.get("id") or "").strip()
+                if item_id not in valid_ids or "isCorrect" not in entry:
+                    continue
+                raw_score = entry.get("score")
+                try:
+                    score = (
+                        max(0.0, min(1.0, float(raw_score)))
+                        if raw_score is not None
+                        else (1.0 if entry["isCorrect"] else 0.0)
+                    )
+                except (TypeError, ValueError):
+                    score = 1.0 if entry["isCorrect"] else 0.0
+                refs = ref_map.get(item_id) or []
+                out[item_id] = {
+                    "isCorrect": bool(entry["isCorrect"]) or score >= 0.8,
+                    "score": round(score, 2),
+                    "corrected": str(entry.get("corrected") or (refs[0] if refs else "")).strip(),
+                    "explanation": str(entry.get("explanation") or "").strip(),
+                    "source": "openrouter_ai",
+                    "model": model,
+                }
+            if out:
+                return out
+        except Exception as exc:
+            logger.warning("GE translation batch failed on model %s (%s)", model, type(exc).__name__)
+            continue
+    return {}
+
+
+def _apply_ai_translation_result(
+    original: str,
+    references: list[str],
+    dir_norm: str,
+    source_text: str,
+    best_sim: float,
+    ai_res: dict[str, Any],
+) -> dict[str, Any]:
+    canonical = references[0] if references else ""
+    is_ok = bool(ai_res.get("isCorrect"))
+    score = float(ai_res.get("score", 1.0 if is_ok else round(best_sim, 2)))
+    resolved_corrected = ai_res.get("corrected") or canonical
+    raw_expl = str(ai_res.get("explanation") or "").strip()
+    clean_expl = _clean_translation_feedback(raw_expl, resolved_corrected)
+    if not clean_expl and is_ok:
+        clean_expl = "Accurate translation."
+    return {
+        "isCorrect": is_ok,
+        "score": round(max(0.0, min(1.0, score)), 2),
+        "status": "correct" if is_ok else ("partial" if score >= 0.5 else "incorrect"),
+        "direction": dir_norm,
+        "sourceText": source_text,
+        "userAnswer": original,
+        "corrected": resolved_corrected,
+        "referenceAnswers": references,
+        "explanation": clean_expl,
+        "source": ai_res.get("source", "openrouter_ai"),
+    }
 
 
 _MODEL_PREFIX_RE = re.compile(
@@ -756,6 +951,10 @@ def check_translation(
             "source": "reference_match",
         }
 
+    # Skip AI for ultra-short or non-alphabetic entries (instant deterministic score)
+    if _is_too_short_for_ai(original):
+        return _deterministic_translation_result(original, references, dir_norm, source_text, best_sim)
+
     # Try OpenRouter free AI fallback for semantic equivalence (never crashes offline)
     if use_ai_fallback and references:
         caller = ai_caller or _call_openrouter_translation_check
@@ -764,44 +963,10 @@ def check_translation(
         except Exception:
             ai_res = None
         if ai_res:
-            is_ok = bool(ai_res.get("isCorrect"))
-            score = float(ai_res.get("score", 1.0 if is_ok else round(best_sim, 2)))
-            resolved_corrected = ai_res.get("corrected") or canonical
-            raw_expl = str(ai_res.get("explanation") or "").strip()
-            clean_expl = _clean_translation_feedback(raw_expl, resolved_corrected)
-            if not clean_expl and is_ok:
-                clean_expl = "Accurate translation."
-            return {
-                "isCorrect": is_ok,
-                "score": round(max(0.0, min(1.0, score)), 2),
-                "status": "correct" if is_ok else ("partial" if score >= 0.5 else "incorrect"),
-                "direction": dir_norm,
-                "sourceText": source_text,
-                "userAnswer": original,
-                "corrected": resolved_corrected,
-                "referenceAnswers": references,
-                "explanation": clean_expl,
-                "source": ai_res.get("source", "openrouter_ai"),
-            }
+            return _apply_ai_translation_result(original, references, dir_norm, source_text, best_sim, ai_res)
 
     # Deterministic fallback when AI is unavailable/offline
-    partial_score = round(best_sim, 2) if best_sim >= 0.5 else 0.0
-    return {
-        "isCorrect": False,
-        "score": partial_score,
-        "status": "partial" if partial_score >= 0.5 else "incorrect",
-        "direction": dir_norm,
-        "sourceText": source_text,
-        "userAnswer": original,
-        "corrected": canonical,
-        "referenceAnswers": references,
-        "explanation": (
-            "Close meaning — review grammar and wording carefully."
-            if partial_score >= 0.5
-            else ""
-        ),
-        "source": "deterministic",
-    }
+    return _deterministic_translation_result(original, references, dir_norm, source_text, best_sim)
 
 
 def compute_cefr_and_ielts_readiness(
@@ -849,6 +1014,9 @@ def evaluate_general_english_exam(
     violations: list[dict[str, Any]] | list[str] | None = None,
     use_ai_fallback: bool = True,
     ai_caller: Callable[[str, str, list[str], str], dict[str, Any] | None] | None = None,
+    ai_batch_caller: Callable[[list[dict[str, Any]]], dict[str, dict[str, Any]]] | None = None,
+    ai_budget_seconds: float | None = None,
+    batch_size: int = GE_TRANSLATION_BATCH_SIZE,
 ) -> dict[str, Any]:
     """Score a complete 3-part General English exam (Grammar, Reading, Writing EN<->UZ)."""
     parts = exam_spec.get("parts") or {}
@@ -934,29 +1102,157 @@ def evaluate_general_english_exam(
     reading_pct = round((reading_correct / reading_max) * 100) if reading_max else 0
 
     # 3. Writing (UZ -> EN & EN -> UZ Sentence Translation)
+    # Run instant deterministic checks first; batch remaining answers with a strict time budget
+    # so large exams (e.g. 30 translations) finish fast without starving Gunicorn workers.
     writing_raw = parts.get("writing") or []
-    writing_items: list[dict[str, Any]] = []
-    writing_score_sum = 0.0
+    writing_resolved: dict[int, dict[str, Any]] = {}
+    pending_ai: list[dict[str, Any]] = []
+    meta_by_idx: list[dict[str, Any]] = []
+
     for idx, q in enumerate(writing_raw):
         qid = str(q.get("id") or f"wr-{idx + 1}")
         direction = str(q.get("direction") or "uz_to_en").lower()
+        dir_norm = direction if direction in ALLOWED_TRANSLATION_DIRECTIONS else "uz_to_en"
         source_text = str(q.get("sourceText") or q.get("prompt") or "")
-        user_val = str(ans_map.get(qid) or "").strip()
+        user_val = WS_RE.sub(" ", str(ans_map.get(qid) or "").strip())
         refs = _split_accepted_answers(q.get("referenceAnswers") or q.get("correctAnswers") or q.get("correctAnswer"))
-        tr = check_translation(
+        meta_by_idx.append(
+            {
+                "idx": idx,
+                "id": qid,
+                "direction": dir_norm,
+                "sourceText": source_text,
+                "userAnswer": user_val,
+                "references": refs,
+            }
+        )
+
+        # Instant deterministic pass (no AI call)
+        det_res = check_translation(
             user_val,
             refs,
-            direction=direction,
+            direction=dir_norm,
             source_text=source_text,
-            use_ai_fallback=use_ai_fallback,
-            ai_caller=ai_caller,
+            use_ai_fallback=False,
         )
+        if (
+            not use_ai_fallback
+            or not refs
+            or not user_val
+            or _is_too_short_for_ai(user_val)
+            or det_res["source"] == "reference_match"
+        ):
+            writing_resolved[idx] = det_res
+        else:
+            norm_student = _normalize_translation_text(user_val, dir_norm)
+            best_sim = max(
+                (_token_similarity(norm_student, _normalize_translation_text(r, dir_norm)) for r in refs),
+                default=0.0,
+            )
+            pending_ai.append(
+                {
+                    "idx": idx,
+                    "id": qid,
+                    "direction": dir_norm,
+                    "sourceText": source_text,
+                    "userAnswer": user_val,
+                    "references": refs,
+                    "bestSim": best_sim,
+                }
+            )
+
+    if pending_ai:
+        try:
+            default_budget = float(
+                os.environ.get("GE_TRANSLATION_BUDGET_SECONDS", str(GE_TRANSLATION_BUDGET_SECONDS))
+                or GE_TRANSLATION_BUDGET_SECONDS
+            )
+        except ValueError:
+            default_budget = GE_TRANSLATION_BUDGET_SECONDS
+        budget_s = max(0.0, default_budget if ai_budget_seconds is None else float(ai_budget_seconds))
+        deadline = time.monotonic() + budget_s
+
+        ai_results_by_id: dict[str, dict[str, Any]] = {}
+        if ai_caller is not None:
+            for item in pending_ai:
+                if time.monotonic() >= deadline:
+                    break
+                try:
+                    single = ai_caller(
+                        item["userAnswer"],
+                        item["sourceText"],
+                        item["references"],
+                        item["direction"],
+                    )
+                except Exception:
+                    single = None
+                if single:
+                    ai_results_by_id[item["id"]] = single
+        elif ai_batch_caller is not None or (os.environ.get("OPENROUTER_API_KEY") or "").strip():
+            safe_batch_size = max(1, int(batch_size or GE_TRANSLATION_BATCH_SIZE))
+            chunks = [pending_ai[i : i + safe_batch_size] for i in range(0, len(pending_ai), safe_batch_size)]
+
+            def _run_chunk(chunk: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+                if time.monotonic() >= deadline:
+                    return {}
+                if ai_batch_caller is not None:
+                    return ai_batch_caller(chunk) or {}
+                return _call_openrouter_translation_batch(
+                    chunk,
+                    per_call_timeout=GE_TRANSLATION_CALL_TIMEOUT_SECONDS,
+                    deadline=deadline,
+                )
+
+            max_workers = min(GE_TRANSLATION_MAX_CONCURRENCY, len(chunks))
+            if max_workers <= 1:
+                for chunk in chunks:
+                    try:
+                        chunk_res = _run_chunk(chunk)
+                        if isinstance(chunk_res, dict):
+                            ai_results_by_id.update(chunk_res)
+                    except Exception as exc:
+                        logger.warning("GE translation batch error: %s", type(exc).__name__)
+            else:
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    futures = [pool.submit(_run_chunk, chunk) for chunk in chunks]
+                    for fut in as_completed(futures):
+                        try:
+                            chunk_res = fut.result()
+                            if isinstance(chunk_res, dict):
+                                ai_results_by_id.update(chunk_res)
+                        except Exception as exc:
+                            logger.warning("GE translation batch error: %s", type(exc).__name__)
+
+        for item in pending_ai:
+            ai_res = ai_results_by_id.get(item["id"])
+            if ai_res:
+                writing_resolved[item["idx"]] = _apply_ai_translation_result(
+                    item["userAnswer"],
+                    item["references"],
+                    item["direction"],
+                    item["sourceText"],
+                    item["bestSim"],
+                    ai_res,
+                )
+            else:
+                writing_resolved[item["idx"]] = _deterministic_translation_result(
+                    item["userAnswer"],
+                    item["references"],
+                    item["direction"],
+                    item["sourceText"],
+                    item["bestSim"],
+                )
+
+    writing_items: list[dict[str, Any]] = []
+    writing_score_sum = 0.0
+    for meta in meta_by_idx:
+        tr = writing_resolved[meta["idx"]]
         writing_score_sum += float(tr["score"])
         writing_items.append(
             {
-                "id": qid,
+                "id": meta["id"],
                 "direction": tr["direction"],
-                "sourceText": source_text,
+                "sourceText": meta["sourceText"],
                 "userAnswer": tr["userAnswer"],
                 "correctAnswer": tr["corrected"],
                 "isCorrect": tr["isCorrect"],

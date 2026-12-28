@@ -299,19 +299,35 @@ def _process_one(grader, speech):
         # them open under CONN_MAX_AGE and the dead thread leaks the socket.
         connections.close_all()
 
+def _has_due_assessment_jobs():
+    """Lightweight pre-check before spawning worker threads on an empty queue."""
+    now = timezone.now()
+    return (
+        AssessmentJob.objects.filter(status__in=('PENDING', 'RETRY')).exists()
+        or AssessmentJob.objects.filter(status='PROCESSING', lease_expires_at__lt=now).exists()
+    )
+
+
 def tick():
-    if os.environ.get('ASSESSMENT_WORKER_ENABLED')=='false' or not _tick_lock.acquire(blocking=False):return
+    if os.environ.get('ASSESSMENT_WORKER_ENABLED')=='false' or not _tick_lock.acquire(blocking=False):return False
+    worked = False
     try:
+        if not _has_due_assessment_jobs():
+            return False
         from concurrent.futures import ThreadPoolExecutor, as_completed
         max_workers = int(service.setting('ASSESSMENT_WORKER_CONCURRENCY', 2, 1, 4))
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             while True:
                 futures = [executor.submit(_process_one, providers.assess, providers.transcribe) for _ in range(max_workers)]
                 results = [f.result() for f in as_completed(futures)]
+                if any(results):
+                    worked = True
                 if not any(results):
                     break
+        return worked
     except Exception:
         logger.exception("Assessment worker tick failed; durable lease recovery will retry active jobs")
+        return False
     finally:
         close_old_connections()
         _tick_lock.release()
@@ -320,9 +336,10 @@ def recover_handoffs():
     """Finish hand-offs whose web thread never ran them (process restarted after answering)."""
     try:
         from .mock_submission_handoff import process_pending
-        process_pending()
+        return int(process_pending() or 0)
     except Exception:
         logger.exception('Finish hand-off recovery failed')
+        return 0
 
 _last_close_sweep = [0.0]
 
@@ -346,19 +363,26 @@ def process_entry_exams():
     """Grade queued 4-part IELTS Entry Exam translations via DeepSeek/OpenRouter in the worker."""
     try:
         from .entry_exam_grading import process_pending_entry_exam_attempts
-        process_pending_entry_exam_attempts()
+        return int(process_pending_entry_exam_attempts() or 0)
     except Exception:
         logger.exception('Entry exam translation grading tick failed')
+        return 0
 
 def run(stop,once=False):
     try:
         if once:close_expired_exams(force=True);recover_handoffs();process_entry_exams();tick();return
-        poll_interval=float(os.environ.get('ASSESSMENT_WORKER_POLL_INTERVAL','2'))
-        while not stop.wait(poll_interval):
+        base_poll=max(0.5, float(os.environ.get('ASSESSMENT_WORKER_POLL_INTERVAL','2')))
+        idle_max=max(base_poll, float(os.environ.get('ASSESSMENT_WORKER_IDLE_MAX_POLL_INTERVAL','5')))
+        current_poll=base_poll
+        while not stop.wait(current_poll):
             close_old_connections()
-            close_expired_exams()
-            recover_handoffs()
-            process_entry_exams()
-            tick()
+            swept = close_expired_exams()
+            recovered = recover_handoffs()
+            graded_entry = process_entry_exams()
+            ticked = tick()
             close_old_connections()
+            if (swept and swept > 0) or recovered or graded_entry or ticked:
+                current_poll = base_poll
+            else:
+                current_poll = min(idle_max, round(current_poll * 1.25, 2))
     finally:close_old_connections()

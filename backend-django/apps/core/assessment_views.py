@@ -1,5 +1,11 @@
+from __future__ import annotations
+
+import hashlib
+import json
 import math
 import re
+import threading
+from typing import Any
 
 from django.db import transaction
 from django.http import HttpResponse, StreamingHttpResponse
@@ -192,10 +198,34 @@ def general_english_check_translation_view(request):
     )
 
 
+_GE_EVAL_CACHE_TTL_SECONDS = 20
+_GE_EVAL_INFLIGHT_LOCK = threading.Lock()
+_GE_EVAL_INFLIGHT_EVENTS: dict[str, threading.Event] = {}
+
+
+def _ge_eval_cache_key(user_id: Any, exam_id: str, room_ref: str, answers: dict, violations: list, use_ai: bool) -> str:
+    payload = json.dumps(
+        {
+            "u": str(user_id or ""),
+            "e": exam_id,
+            "r": room_ref,
+            "a": answers,
+            "v": violations,
+            "ai": bool(use_ai),
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        default=str,
+    )
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return f"ge_eval_idemp:{digest}"
+
+
 @api_view(['POST'])
 @permission_classes([Authenticated])
 def general_english_evaluate_exam_view(request):
     """Evaluate a 3-part General English exam and compute CEFR level (A1–C1) + IELTS Readiness."""
+    from django.core.cache import cache
     from apps.legacy_schema.models import Test
     from . import general_english_checker, live_exam_service
 
@@ -233,13 +263,55 @@ def general_english_evaluate_exam_view(request):
         invalid('answers must be an object')
     violations = data.get('violations') if isinstance(data.get('violations'), list) else []
     use_ai = bool(data.get('useAiFallback', True))
-    result = general_english_checker.evaluate_general_english_exam(
-        exam_spec,
-        answers,
-        violations=violations,
-        use_ai_fallback=use_ai,
-    )
     room_ref = str(room_id or data.get('roomPin') or '').strip()
+
+    # Short idempotency + single-flight guard prevents duplicate AI calls on rapid double-submits.
+    cache_key = _ge_eval_cache_key(getattr(request.user, 'id', None), exam_id, room_ref, answers, violations, use_ai)
+    cached_result = None
+    try:
+        cached_result = cache.get(cache_key)
+    except Exception:
+        cached_result = None
+    if isinstance(cached_result, dict) and cached_result.get('cefrLevel'):
+        return success(cached_result)
+
+    owner = False
+    event = None
+    with _GE_EVAL_INFLIGHT_LOCK:
+        existing_event = _GE_EVAL_INFLIGHT_EVENTS.get(cache_key)
+        if existing_event is None:
+            event = threading.Event()
+            _GE_EVAL_INFLIGHT_EVENTS[cache_key] = event
+            owner = True
+        else:
+            event = existing_event
+
+    if not owner and event is not None:
+        event.wait(timeout=22.0)
+        try:
+            cached_result = cache.get(cache_key)
+        except Exception:
+            cached_result = None
+        if isinstance(cached_result, dict) and cached_result.get('cefrLevel'):
+            return success(cached_result)
+
+    try:
+        result = general_english_checker.evaluate_general_english_exam(
+            exam_spec,
+            answers,
+            violations=violations,
+            use_ai_fallback=use_ai,
+        )
+        try:
+            cache.set(cache_key, result, timeout=_GE_EVAL_CACHE_TTL_SECONDS)
+        except Exception:
+            pass
+    finally:
+        if owner and event is not None:
+            with _GE_EVAL_INFLIGHT_LOCK:
+                _GE_EVAL_INFLIGHT_EVENTS.pop(cache_key, None)
+            event.set()
+
     if room_ref:
         try:
             answered_cnt = len([v for v in answers.values() if isinstance(v, str) and v.strip()])

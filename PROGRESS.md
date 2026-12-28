@@ -7,6 +7,18 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 99-BLOK: Fix General English `502` Submit Timeouts, Batch AI Grading & Worker Idle Backoff (branch `fix/ge-evaluate-502-batch-timeouts-and-worker-poll`)
+- **Root Cause**: `Entry Exam for IELTS Group (Fundamental → IELTS)` (`f189c232-7214-47da-ae94-508e4d6666d1`) `general_english_exam_v1` formatida (`grammar: 40`, `reading`, `writing: 30`) saqlanganligi sababli `POST /general-english/evaluate-exam` ga yuboriladi. Eski kod 30 ta tarjima savolini ketma-ket OpenRouter (`timeout=12s`, 3 tagacha model) orqali tekshirgani uchun ~45–90s olardi; Next.js proxy esa default `8000 ms` da `502` qaytarib, atigi `2×2=4` Gunicorn oqimini bloklab qo'yar edi.
+- **Backend Batch Translation Grading & Idempotency (`general_english_checker.py`, `assessment_views.py`)**:
+  - Bo'sh, 1 belgili/harfsiz va aniq reference/yuqori o'xshashlik (`>= 0.85`) javoblari AI chaqirmasdan darhol deterministic baholanadi.
+  - Qolgan javoblar 12 tadan batch JSON prompt (maksimum 2 concurrent so'rov) bilan, per-call `8s` timeout va `18s` umumiy wall-clock byudjet bilan tekshiriladi; xato/timeout/byudjet tugagan itemlar deterministic fallback oladi.
+  - `general_english_evaluate_exam_view` ga 20s TTL idempotency cache va in-process single-flight lock qo'shildi.
+- **Worker Idle Backoff (`assessment_worker.py`)**:
+  - Bo'sh navbatda `ThreadPoolExecutor` ochmasdan oldin `_has_due_assessment_jobs()` tekshiruvi qo'shildi va `run()` ga `2s -> 5s` xavfsiz idle backoff kiritildi (`AssessmentJob` seq_scan yuklamasini kamaytirish uchun, 0 migratsiya).
+- **Timeout Chain & Frontend Draft Persistence (`route.ts`, `docker-compose.yml`, `GeneralEnglishExamPageView.tsx`, `GeneralEnglishExamRunner.tsx`, `en.json`, `uz.json`)**:
+  - Next.js proxy `/general-english/evaluate-exam` va `/exams/:id/entry-submit` uchun `45_000 ms` timeout oldi (default `8_000 ms` o'zgarmadi); Gunicorn `--workers 3 --threads 4 --timeout 90` (`mem_limit: 1536m`) ga ko'tarildi (`45s < 90s <= 600s` Nginx).
+  - `localStorage` draft `examId + userId` bo'yicha ajratildi; `502`/network xato chiqqanda draft o'chirilmaydi, `Retry Submit` banneri chiqadi va draft faqat `200` javobdan keyin tozalanadi.
+
 ### 98-BLOK: Closed PIN-Only Live Exam Room Access for Draft General English & Entry Exams (branch `fix/live-room-draft-exam-access`)
 - **Backend — Room-Verified Draft Exam Access (`live_exam_service.py`, `general_english_checker.py`, `assessment_views.py`, `entry_exam_grading.py`)**:
   - `GET /v1/general-english/exams/<exam_id>?room=<room_id>` endpointi qo‘shildi (`PATCH`/`DELETE` qat’iy staff RBAC bilan saqlangan): nashr qilinmagan (`Draft`) General English va IELTS Entry Exam imtihonlari `/mock` ro‘yxatidan hamda xonasiz/boshqa xonadagi/yopilgan xonadagi talabalardan `404` bilan yashirin qoladi, lekin faol yopilmagan Live Exam Room ga autentifikatsiyalangan ishtirokchi sifatida qo‘shilgan talabaga (`LiveExamParticipant` + `LiveExamSession` tekshiruvi, faqat `pin` ga ishonmaydi, javob/izohlarni to‘liq olib tashlaydi) `200` bilan beriladi va `roomId` orqali topshirishga ruxsat beriladi; yopilgan xona uchun aniq `404 LIVE_ROOM_CLOSED` qaytariladi (**0 ta DB migratsiya**, VULN-5 minimal pre-join PIN metama’lumotlari saqlangan).

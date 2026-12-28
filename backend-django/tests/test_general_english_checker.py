@@ -109,3 +109,186 @@ class GeneralEnglishCheckerTests(SimpleTestCase):
         self.assertEqual(res["source"], "openrouter_ai")
         self.assertEqual(res["corrected"], "Although it was raining, we enjoyed the walk.")
         self.assertIn("Although", res["explanation"])
+
+    def test_evaluate_exam_batches_30_translations_skips_blank_short_and_exact(self):
+        from apps.core.general_english_checker import (
+            GE_TRANSLATION_BATCH_SIZE,
+            evaluate_general_english_exam,
+        )
+
+        writing = []
+        answers = {}
+        # 4 blank, 2 ultra-short/non-alpha, 4 exact matches, 20 paraphrased
+        for i in range(1, 31):
+            qid = f"wr-{i}"
+            ref = f"The library closes at nine o'clock on day {i}."
+            writing.append(
+                {
+                    "id": qid,
+                    "direction": "uz_to_en",
+                    "sourceText": f"Kutubxona {i}-kuni soat to'qqizda yopiladi.",
+                    "referenceAnswers": [ref],
+                }
+            )
+            if i <= 4:
+                answers[qid] = "   "
+            elif i == 5:
+                answers[qid] = "a"
+            elif i == 6:
+                answers[qid] = "???"
+            elif i <= 10:
+                answers[qid] = ref
+            else:
+                answers[qid] = f"On day number {i}, reading room shuts down around 9pm."
+
+        spec = {
+            "title": "30 Translation Batch Test",
+            "parts": {"grammar": [], "reading": {"questions": []}, "writing": writing},
+        }
+        batch_calls = []
+
+        def fake_batch(chunk):
+            batch_calls.append([item["id"] for item in chunk])
+            return {
+                item["id"]: {
+                    "isCorrect": True,
+                    "score": 1.0,
+                    "corrected": item["references"][0],
+                    "explanation": "Semantically accurate paraphrase.",
+                    "source": "openrouter_ai",
+                }
+                for item in chunk
+            }
+
+        res = evaluate_general_english_exam(
+            spec,
+            answers,
+            use_ai_fallback=True,
+            ai_batch_caller=fake_batch,
+            ai_budget_seconds=10.0,
+            batch_size=12,
+        )
+
+        # 20 non-exact answers -> 2 batches (12 + 8), never 30 individual calls
+        self.assertEqual(len(batch_calls), 2)
+        self.assertLessEqual(max(len(c) for c in batch_calls), GE_TRANSLATION_BATCH_SIZE)
+        sent_ids = {qid for c in batch_calls for qid in c}
+        self.assertEqual(sent_ids, {f"wr-{i}" for i in range(11, 31)})
+        for skipped in range(1, 11):
+            self.assertNotIn(f"wr-{skipped}", sent_ids)
+
+        items = {it["id"]: it for it in res["parts"]["writing"]["items"]}
+        self.assertEqual(len(items), 30)
+        self.assertEqual(items["wr-1"]["status"], "unanswered")
+        self.assertEqual(items["wr-5"]["status"], "incorrect")
+        self.assertEqual(items["wr-6"]["status"], "incorrect")
+        self.assertEqual(items["wr-7"]["status"], "correct")
+        self.assertEqual(items["wr-7"]["source"], "reference_match")
+        self.assertEqual(items["wr-25"]["status"], "correct")
+        self.assertEqual(items["wr-25"]["source"], "openrouter_ai")
+
+    def test_evaluate_exam_budget_and_batch_failure_fallback_deterministically(self):
+        from apps.core.general_english_checker import evaluate_general_english_exam
+
+        writing = [
+            {
+                "id": f"wr-{i}",
+                "direction": "uz_to_en",
+                "sourceText": f"Bu sinov jumlasi {i}.",
+                "referenceAnswers": [f"This is test sentence number {i}."],
+            }
+            for i in range(1, 16)
+        ]
+        answers = {f"wr-{i}": f"Different wording for sentence {i}." for i in range(1, 16)}
+        spec = {
+            "title": "Budget Fallback Test",
+            "parts": {"grammar": [], "reading": {"questions": []}, "writing": writing},
+        }
+
+        called = []
+
+        def exploding_batch(chunk):
+            called.append(len(chunk))
+            raise TimeoutError("simulated timeout")
+
+        res = evaluate_general_english_exam(
+            spec,
+            answers,
+            use_ai_fallback=True,
+            ai_batch_caller=exploding_batch,
+            ai_budget_seconds=5.0,
+        )
+        self.assertEqual(len(res["parts"]["writing"]["items"]), 15)
+        self.assertTrue(all(it["source"] == "deterministic" for it in res["parts"]["writing"]["items"]))
+        self.assertTrue(called)
+
+        called.clear()
+        res_zero = evaluate_general_english_exam(
+            spec,
+            answers,
+            use_ai_fallback=True,
+            ai_batch_caller=exploding_batch,
+            ai_budget_seconds=0.0,
+        )
+        self.assertEqual(called, [])
+        self.assertEqual(len(res_zero["parts"]["writing"]["items"]), 15)
+
+    def test_assessment_worker_skips_threadpool_when_queue_empty(self):
+        from unittest.mock import patch
+        from apps.core import assessment_worker
+
+        with patch.object(assessment_worker, "_has_due_assessment_jobs", return_value=False), \
+                patch.object(assessment_worker, "_process_one") as proc:
+            worked = assessment_worker.tick()
+            self.assertFalse(worked)
+            proc.assert_not_called()
+
+    def test_ge_evaluate_view_idempotency_cache_prevents_duplicate_ai_eval(self):
+        from unittest.mock import MagicMock, patch
+        from django.core.cache import cache
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from apps.core import assessment_views
+
+        cache.clear()
+        rf = APIRequestFactory()
+        fake_user = MagicMock(id="u-1", role="student")
+        payload = {
+            "answers": {"wr-1": "Hello world"},
+            "violations": [],
+            "useAiFallback": True,
+            "examSpec": {
+                "title": "Demo",
+                "parts": {
+                    "grammar": [],
+                    "reading": {"questions": []},
+                    "writing": [{"id": "wr-1", "direction": "uz_to_en", "sourceText": "Salom", "referenceAnswers": ["Hello world"]}],
+                },
+            },
+        }
+        fake_result = {
+            "examTitle": "Demo",
+            "totalScore": 1.0,
+            "maxScore": 1.0,
+            "percentage": 100,
+            "cefrLevel": "C1",
+            "ieltsReadiness": {"ready": True, "verdictCode": "ready_for_ielts", "label": "Ready", "weakestPart": "grammar", "summary": "ok"},
+            "violationsCount": 0,
+            "parts": {
+                "grammar": {"score": 0, "maxScore": 0, "accuracy": 0, "items": []},
+                "reading": {"score": 0, "maxScore": 0, "accuracy": 0, "items": []},
+                "writing": {"score": 1, "maxScore": 1, "accuracy": 100, "items": []},
+            },
+        }
+
+        with patch("apps.core.general_english_checker.evaluate_general_english_exam", return_value=fake_result) as eval_mock:
+            req1 = rf.post("/v1/general-english/evaluate-exam", payload, format="json")
+            force_authenticate(req1, user=fake_user)
+            resp1 = assessment_views.general_english_evaluate_exam_view(req1)
+
+            req2 = rf.post("/v1/general-english/evaluate-exam", payload, format="json")
+            force_authenticate(req2, user=fake_user)
+            resp2 = assessment_views.general_english_evaluate_exam_view(req2)
+
+        self.assertEqual(resp1.status_code, 200)
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(eval_mock.call_count, 1)

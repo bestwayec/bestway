@@ -232,7 +232,23 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   const isHandIn =
     req.method === "POST" &&
     /\/(mock\/)?attempts\/[^/]+\/(submit|answers|advance)\/?$/.test(req.nextUrl.pathname);
-  const timeoutMs = isUpload || isStream ? 600_000 : isExamImport ? 60_000 : isHandIn ? 30_000 : 8_000;
+  // General English evaluate-exam (batched AI translations with ~18s backend budget)
+  // and Entry Exam submit need extra headroom above the 8 s default while staying
+  // well below Gunicorn (90 s) and Nginx (600 s).
+  const isExamEvalSubmit =
+    req.method === "POST" &&
+    (/\/general-english\/evaluate-exam\/?$/.test(req.nextUrl.pathname) ||
+      /\/exams\/[^/]+\/entry-submit\/?$/.test(req.nextUrl.pathname));
+  const timeoutMs =
+    isUpload || isStream
+      ? 600_000
+      : isExamImport
+        ? 60_000
+        : isExamEvalSubmit
+          ? 45_000
+          : isHandIn
+            ? 30_000
+            : 8_000;
 
   const prepared = await prepareRequestBody(req, isUpload);
   const startedAt = Date.now();
