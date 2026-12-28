@@ -2287,7 +2287,10 @@
       "examTracksLabel": "Exam categories",
       "satFamily": "Digital SAT",
       "startEntryExam": "Start Entry Exam",
-      "strictProctoring": "Strict Proctoring"
+      "strictProctoring": "Strict Proctoring",
+      "createLiveRoom": "Create Live Room (PIN)",
+      "results": "Results",
+      "preview": "Preview"
     },
     "deviceCheck": {
       "intro": "Check your sign-in, connection, sound and (for Speaking) microphone on this device before you start. The check never starts the exam or plays exam audio.",
@@ -3508,6 +3511,8 @@
     "entryExamBadge": "IELTS Entry Exam",
     "entryPassShort": "Pass",
     "entryResultsBtn": "Results",
+    "liveRoomPin": "Live Room (PIN)",
+    "downloadJson": "Download JSON",
     "entryPassingScoreSaved": "Passing score updated."
   },
   "teacherAiRanking": {
@@ -4212,7 +4217,22 @@
     "working": "Working…",
     "emptyTitle": "No live exam room is open",
     "emptyBody": "Press “Open a live exam (PIN)” above to create a 6-digit PIN.",
-    "belowB1": "below B1"
+    "belowB1": "below B1",
+    "simulatorProctored": "General English / Entry (Proctored)",
+    "examGroupMock": "IELTS / Multi-Level / Digital SAT",
+    "examGroupGeneralEnglish": "General English / Entry Exams",
+    "lockRoom": "Lock room",
+    "unlockRoom": "Unlock room",
+    "startExam": "Start exam",
+    "roomLocked": "Room locked",
+    "roomLockedToast": "Room locked — new students cannot join",
+    "roomUnlockedToast": "Room unlocked — students can join",
+    "examStartedToast": "Exam started for all participants",
+    "actionError": "Could not update room state",
+    "antiCheatAlerts": "Alerts:",
+    "statusWarning": "Warning",
+    "statusDisqualified": "Disqualified",
+    "statusNotJoined": "Not joined"
   },
   "uiText": {
     "cd": {
@@ -5740,6 +5760,9 @@
     "partGrammar": "Part 1: Grammar",
     "partReading": "Part 2: Reading",
     "partWriting": "Part 3: Writing (UZ ↔ EN)",
+    "partWritingShort": "Part 3: Writing",
+    "staffPreviewBadge": "Staff Preview",
+    "staffPreviewBanner": "Preview mode — anti-cheat lockdown is disabled so staff can inspect every section freely.",
     "partQuestionsCount": "{count} questions",
     "examProctorNotice": "Strict Exam Lock is active: fullscreen, tab-switch & blur detection, and copy/paste blocking are enforced during this exam.",
     "startProctoredExam": "Start Proctored Exam",
@@ -5799,11 +5822,17 @@
     "resultsReviewHeading": "Detailed Answer Review",
     "filterAll": "All ({count})",
     "filterIncorrect": "Incorrect ({count})",
+    "filterUnanswered": "Unanswered ({count})",
     "filterCorrect": "Correct ({count})",
     "noItemsForFilter": "No questions match this filter.",
     "allAnswersCorrect": "No incorrect answers — great job!",
     "yourAnswer": "Your answer",
     "modelAnswer": "Model answer",
+    "correctAnswer": "Correct answer",
+    "unanswered": "Unanswered",
+    "topicBreakdownHeading": "Grammar Topic Accuracy",
+    "topicBreakdownHint": "Click a topic to filter review items",
+    "clearTopicFilter": "All topics",
     "partialCredit": "Partial",
     "reviewPartGrammar": "Part 1: Grammar",
     "reviewPartReading": "Part 2: Reading",

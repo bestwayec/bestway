@@ -972,12 +972,32 @@ export function useCreateLiveExamRoom() {
     mutationFn: (body: {
       examId: string;
       groupId?: string;
-      simulatorMode: import("@/lib/types").ExamSimulatorMode;
+      simulatorMode: import("@/lib/types").LiveRoomSimulatorMode;
       title?: string;
       durationMinutes?: number;
+      startLocked?: boolean;
     }) => api.post<import("@/lib/types").LiveExamRoom>("/mock/live-rooms", body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["mock-live-rooms"] });
+    },
+  });
+}
+
+export function useLiveExamRoomAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: {
+      roomIdOrPin: string;
+      action: "start_exam" | "lock_room" | "unlock_room" | "warn_student" | "disqualify_student" | "end_room";
+      studentId?: string;
+    }) =>
+      api.post<{ success: boolean; action: string; session?: import("@/lib/types").LiveExamRoom }>(
+        `/mock/live-rooms/${encodeURIComponent(v.roomIdOrPin)}/action`,
+        { action: v.action, ...(v.studentId ? { studentId: v.studentId } : {}) },
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["mock-live-rooms"] });
+      qc.invalidateQueries({ queryKey: ["mock-live-room-monitor"] });
     },
   });
 }
@@ -1010,6 +1030,9 @@ export function useReportLiveRoomProgress(roomId: string | null) {
       currentQuestionNumber?: number;
       answeredCount?: number;
       flaggedCount?: number;
+      antiCheatCount?: number;
+      rawScore?: number;
+      cefrLevel?: string;
       status?: string;
     }) => {
       if (!roomId) return Promise.resolve(null);

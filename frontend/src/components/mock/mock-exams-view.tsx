@@ -4,12 +4,14 @@ import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Award,
+  BarChart3,
   BookOpenCheck,
   BookOpenText,
   Calculator,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Eye,
   FileQuestion,
   GraduationCap,
   Headphones,
@@ -19,6 +21,7 @@ import {
   PenLine,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -186,6 +189,8 @@ export function MockExamsView() {
   const tc = useTranslations("common");
   const searchParams = useSearchParams();
   const urlTrack = parseTrackParam(searchParams?.get("track"));
+  const urlTab = searchParams?.get("tab");
+  const urlLiveExamId = searchParams?.get("examId");
 
   const { data: me } = useMe();
   const role = me?.user.role;
@@ -225,7 +230,32 @@ export function MockExamsView() {
     sat: "all",
     general_english: "all",
   });
-  const [staffTab, setStaffTab] = React.useState<StaffTab>("exams");
+  const [staffTab, setStaffTab] = React.useState<StaffTab>(() =>
+    urlTab === "live" || urlTab === "grading" || urlTab === "purchases" ? urlTab : "exams",
+  );
+  const [livePreselectExamId, setLivePreselectExamId] = React.useState<string | null>(() =>
+    urlLiveExamId ? urlLiveExamId.trim() || null : null,
+  );
+  const [liveOpenSignal, setLiveOpenSignal] = React.useState<number>(() =>
+    urlTab === "live" && urlLiveExamId ? 1 : 0,
+  );
+
+  React.useEffect(() => {
+    if (!isStaff) return;
+    if (urlTab === "live") {
+      setStaffTab("live");
+      if (urlLiveExamId && urlLiveExamId.trim()) {
+        setLivePreselectExamId(urlLiveExamId.trim());
+        setLiveOpenSignal((n) => n + 1);
+      }
+    }
+  }, [isStaff, urlTab, urlLiveExamId]);
+
+  const handleCreateLiveRoom = React.useCallback((examId: string) => {
+    setLivePreselectExamId(examId);
+    setLiveOpenSignal((n) => n + 1);
+    setStaffTab("live");
+  }, []);
 
   const handleSelectTrack = React.useCallback((next: MockTrack) => {
     userPickedTrackRef.current = true;
@@ -566,7 +596,10 @@ export function MockExamsView() {
       )}
 
       {staffTab === "live" && isStaff ? (
-        <LiveExamRoomPanel />
+        <LiveExamRoomPanel
+          preselectExamId={livePreselectExamId}
+          openCreateSignal={liveOpenSignal}
+        />
       ) : staffTab === "grading" && isStaff ? (
         <GradingPanel />
       ) : staffTab === "purchases" && isOffice ? (
@@ -615,7 +648,12 @@ export function MockExamsView() {
             className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
           >
             {displayedGeExams.map((ge) => (
-              <GeneralEnglishExamCard key={ge.id} exam={ge} isStaff={isStaff} />
+              <GeneralEnglishExamCard
+                key={ge.id}
+                exam={ge}
+                isStaff={isStaff}
+                onCreateLiveRoom={handleCreateLiveRoom}
+              />
             ))}
           </div>
         )
@@ -689,9 +727,11 @@ function ExamCardSkeleton() {
 const GeneralEnglishExamCard = React.memo(function GeneralEnglishExamCard({
   exam,
   isStaff,
+  onCreateLiveRoom,
 }: {
   exam: GeStoredExam;
   isStaff: boolean;
+  onCreateLiveRoom?: (examId: string) => void;
 }) {
   const t = useTranslations("mock");
   const tCat = useTranslations("mock.catalog");
@@ -709,7 +749,7 @@ const GeneralEnglishExamCard = React.memo(function GeneralEnglishExamCard({
         tGe("entryPartD"),
       ];
     }
-    return [tGe("partGrammar"), tGe("partReading"), tGe("partWriting")];
+    return [tGe("partGrammar"), tGe("partReading"), tGe("partWritingShort")];
   }, [isEntry, tGe]);
 
   return (
@@ -744,7 +784,7 @@ const GeneralEnglishExamCard = React.memo(function GeneralEnglishExamCard({
 
         {/* Title + concise description */}
         <div className="space-y-1.5">
-          <h3 className="line-clamp-2 text-lg font-semibold tracking-tight text-fg">
+          <h3 className="line-clamp-2 text-lg font-semibold tracking-tight text-fg" title={exam.title}>
             {exam.title}
           </h3>
           {exam.description && (
@@ -784,6 +824,7 @@ const GeneralEnglishExamCard = React.memo(function GeneralEnglishExamCard({
             {partLabels.map((label) => (
               <span
                 key={label}
+                title={label}
                 className="inline-flex min-w-0 items-center gap-1.5 rounded-chip border border-border bg-bg-subtle px-2.5 py-1.5 text-xs font-medium text-fg-muted"
               >
                 <span className="truncate">{label}</span>
@@ -793,19 +834,58 @@ const GeneralEnglishExamCard = React.memo(function GeneralEnglishExamCard({
         </div>
       </div>
 
-      {/* Unified bottom CTA */}
+      {/* Role-aware bottom CTA: staff host/control Live Rooms & inspect Results/Preview; students take exams */}
       <div className="mt-5">
-        <Link
-          href={`/mock/general-english/${encodeURIComponent(exam.id)}`}
-          data-testid={`mock-ge-start-${exam.id}`}
-          className={cn(
-            buttonVariants({ variant: "primary" }),
-            "min-h-11 w-full justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
-          )}
-        >
-          <Play className="size-4 fill-current" aria-hidden />
-          {isEntry ? tCat("startEntryExam") : tGe("startProctoredExam")}
-        </Link>
+        {isStaff ? (
+          <div className="space-y-2">
+            <Button
+              type="button"
+              variant="primary"
+              data-testid={`mock-ge-live-room-${exam.id}`}
+              onClick={() => onCreateLiveRoom?.(exam.id)}
+              className="min-h-11 w-full justify-center gap-2"
+            >
+              <Radio className="size-4" aria-hidden />
+              {tCat("createLiveRoom")}
+            </Button>
+            <div className="grid grid-cols-2 gap-2">
+              <Link
+                href={`/exam-builder/${encodeURIComponent(exam.id)}/entry-results`}
+                data-testid={`mock-ge-results-${exam.id}`}
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                  "min-h-10 justify-center gap-1.5 text-xs",
+                )}
+              >
+                <BarChart3 className="size-3.5 shrink-0" aria-hidden />
+                {tCat("results")}
+              </Link>
+              <Link
+                href={`/mock/general-english/${encodeURIComponent(exam.id)}?preview=1`}
+                data-testid={`mock-ge-preview-${exam.id}`}
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                  "min-h-10 justify-center gap-1.5 text-xs",
+                )}
+              >
+                <Eye className="size-3.5 shrink-0" aria-hidden />
+                {tCat("preview")}
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <Link
+            href={`/mock/general-english/${encodeURIComponent(exam.id)}`}
+            data-testid={`mock-ge-start-${exam.id}`}
+            className={cn(
+              buttonVariants({ variant: "primary" }),
+              "min-h-11 w-full justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
+            )}
+          >
+            <Play className="size-4 fill-current" aria-hidden />
+            {isEntry ? tCat("startEntryExam") : tGe("startProctoredExam")}
+          </Link>
+        )}
       </div>
     </Card>
   );

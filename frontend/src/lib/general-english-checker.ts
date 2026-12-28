@@ -656,7 +656,7 @@ export interface GeStoredExam {
 export interface GeTranslationResult {
   isCorrect: boolean;
   score: number;
-  status: "correct" | "partial" | "incorrect";
+  status: "correct" | "partial" | "incorrect" | "unanswered";
   direction: GeTranslationDirection;
   sourceText: string;
   userAnswer: string;
@@ -691,6 +691,7 @@ export interface GeExamEvaluationResult {
         prompt: string;
         userAnswer: string;
         correctAnswer: string;
+        acceptedAnswers?: string[];
         isCorrect: boolean;
         score: number;
         maxScore: number;
@@ -707,6 +708,7 @@ export interface GeExamEvaluationResult {
         prompt: string;
         userAnswer: string;
         correctAnswer: string;
+        acceptedAnswers?: string[];
         isCorrect: boolean;
         score: number;
         maxScore: number;
@@ -724,7 +726,7 @@ export interface GeExamEvaluationResult {
         userAnswer: string;
         correctAnswer: string;
         isCorrect: boolean;
-        status: "correct" | "partial" | "incorrect";
+        status: "correct" | "partial" | "incorrect" | "unanswered";
         score: number;
         maxScore: number;
         explanation: string;
@@ -781,13 +783,13 @@ export function checkTranslationLocal(
     return {
       isCorrect: false,
       score: 0,
-      status: "incorrect",
+      status: "unanswered",
       direction,
       sourceText,
       userAnswer: "",
       corrected: canonical,
       referenceAnswers: refs,
-      explanation: canonical ? `No translation entered. Model answer: '${canonical}'.` : "No translation entered.",
+      explanation: "No translation entered.",
       source: "deterministic",
     };
   }
@@ -840,8 +842,8 @@ export function checkTranslationLocal(
     referenceAnswers: refs,
     explanation:
       partialScore >= 0.5
-        ? `Close meaning, but check grammar and wording against: '${canonical}'.`
-        : `Model translation: '${canonical}'.`,
+        ? "Close meaning — review grammar and wording carefully."
+        : "",
     source: "deterministic",
   };
 }
@@ -906,6 +908,7 @@ export function evaluateGeneralEnglishExamLocal(
       prompt: q.prompt,
       userAnswer,
       correctAnswer: canonical,
+      acceptedAnswers: splitAcceptedAnswers(refs),
       isCorrect,
       score: isCorrect ? 1 : 0,
       maxScore: 1,
@@ -930,6 +933,7 @@ export function evaluateGeneralEnglishExamLocal(
       prompt: q.prompt,
       userAnswer,
       correctAnswer: refs[0] ?? "",
+      acceptedAnswers: splitAcceptedAnswers(refs),
       isCorrect,
       score: isCorrect ? 1 : 0,
       maxScore: 1,

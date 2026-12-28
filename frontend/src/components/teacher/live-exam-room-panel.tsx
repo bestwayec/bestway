@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Check,
   CheckCircle2,
@@ -8,7 +9,10 @@ import {
   Download,
   Flag,
   KeyRound,
+  Lock,
+  LockOpen,
   Monitor,
+  Play,
   Plus,
   Radio,
   RefreshCw,
@@ -28,6 +32,7 @@ import { Skeleton } from "@/components/ui/feedback";
 import {
   useCloseLiveExamRoom,
   useCreateLiveExamRoom,
+  useLiveExamRoomAction,
   useLiveExamRoomMonitor,
   useLiveExamRooms,
   useMockExams,
@@ -35,13 +40,15 @@ import {
 import { useGroups } from "@/hooks/use-groups";
 import { api, ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-import type { ExamSimulatorMode } from "@/lib/types";
+import type { LiveRoomSimulatorMode } from "@/lib/types";
+import type { GeStoredExam } from "@/lib/general-english-checker";
 
 export function LiveExamRoomPanel({
   defaultGroupId,
   className,
   compact = false,
   openCreateSignal = 0,
+  preselectExamId = null,
 }: {
   defaultGroupId?: string;
   className?: string;
@@ -49,18 +56,29 @@ export function LiveExamRoomPanel({
   compact?: boolean;
   /** Qiymat o'zgarganda yaratish formasi ochiladi (tezkor harakatlar uchun) */
   openCreateSignal?: number;
+  /** Pre-selected exam ID (Mock, General English, or IELTS Entry Exam) for Create Live Room */
+  preselectExamId?: string | null;
 }) {
   const t = useTranslations("liveRoom");
   const roomsQ = useLiveExamRooms(defaultGroupId);
-  const examsQ = useMockExams();
+  const examsQ = useMockExams(undefined, undefined, { acrossPrograms: true });
+  const geExamsQ = useQuery({
+    queryKey: ["general-english", "exams", "live-room"],
+    queryFn: async () => {
+      const res = await api.get<{ exams: GeStoredExam[] }>("/general-english/exams");
+      return Array.isArray(res?.exams) ? res.exams : [];
+    },
+    staleTime: 60_000,
+  });
   const groupsQ = useGroups();
   const createRoom = useCreateLiveExamRoom();
   const closeRoom = useCloseLiveExamRoom();
+  const roomAction = useLiveExamRoomAction();
 
-  const [showCreateForm, setShowCreateForm] = React.useState(false);
-  const [selectedExamId, setSelectedExamId] = React.useState("");
+  const [showCreateForm, setShowCreateForm] = React.useState(Boolean(preselectExamId));
+  const [selectedExamId, setSelectedExamId] = React.useState(preselectExamId ?? "");
   const [selectedGroupId, setSelectedGroupId] = React.useState(defaultGroupId ?? "");
-  const [simulatorMode, setSimulatorMode] = React.useState<ExamSimulatorMode>("cdi");
+  const [simulatorMode, setSimulatorMode] = React.useState<LiveRoomSimulatorMode>("cdi");
   const [roomTitle, setRoomTitle] = React.useState("");
   const [durationMinutes, setDurationMinutes] = React.useState("60");
   const [selectedRoomId, setSelectedRoomId] = React.useState<string | null>(null);
@@ -68,9 +86,38 @@ export function LiveExamRoomPanel({
   const [copiedLink, setCopiedLink] = React.useState(false);
   const [downloadingExcel, setDownloadingExcel] = React.useState(false);
 
+  const mockExams = React.useMemo(() => examsQ.data ?? [], [examsQ.data]);
+  const geExams = React.useMemo(() => geExamsQ.data ?? [], [geExamsQ.data]);
+
+  const applyExamDefaults = React.useCallback(
+    (examId: string) => {
+      const mockMatch = mockExams.find((x) => x.id === examId);
+      if (mockMatch) {
+        setSimulatorMode(mockMatch.type === "multilevel" ? "dtm" : "cdi");
+        if (mockMatch.durationMinutes && mockMatch.durationMinutes > 0) {
+          setDurationMinutes(String(mockMatch.durationMinutes));
+        }
+        return;
+      }
+      const geMatch = geExams.find((x) => x.id === examId);
+      if (geMatch) {
+        setSimulatorMode("proctored");
+        setDurationMinutes(String(geMatch.durationMinutes || (geMatch.examSubtype === "ielts_entry_exam" ? 60 : 45)));
+      }
+    },
+    [mockExams, geExams],
+  );
+
   React.useEffect(() => {
     if (openCreateSignal > 0) setShowCreateForm(true);
   }, [openCreateSignal]);
+
+  React.useEffect(() => {
+    if (!preselectExamId) return;
+    setSelectedExamId(preselectExamId);
+    setShowCreateForm(true);
+    applyExamDefaults(preselectExamId);
+  }, [preselectExamId, openCreateSignal, applyExamDefaults]);
 
   const rooms = roomsQ.data ?? [];
   const activeRooms = rooms.filter((r) => r.status === "active");
@@ -83,19 +130,30 @@ export function LiveExamRoomPanel({
   }, [rooms, selectedRoomId]);
 
   React.useEffect(() => {
-    if (!selectedExamId && examsQ.data && examsQ.data.length > 0) {
-      setSelectedExamId(examsQ.data[0].id);
-      if (examsQ.data[0].type === "multilevel") {
+    if (selectedExamId) return;
+    if (mockExams.length > 0) {
+      setSelectedExamId(mockExams[0].id);
+      if (mockExams[0].type === "multilevel") {
         setSimulatorMode("dtm");
       }
+    } else if (geExams.length > 0) {
+      setSelectedExamId(geExams[0].id);
+      setSimulatorMode("proctored");
+      setDurationMinutes(String(geExams[0].durationMinutes || 45));
     }
-  }, [examsQ.data, selectedExamId]);
+  }, [mockExams, geExams, selectedExamId]);
 
   const monitorQ = useLiveExamRoomMonitor(selectedRoomId, !!selectedRoomId);
   const currentRoom =
     monitorQ.data?.session ?? rooms.find((r) => r.id === selectedRoomId) ?? null;
   const participants = monitorQ.data?.participants ?? [];
   const summary = monitorQ.data?.summary;
+  const totalAntiCheatAlerts =
+    summary?.totalAntiCheatAlerts ??
+    participants.reduce((acc, p) => acc + (p.antiCheatCount ?? 0), 0);
+  const isCurrentRoomLocked =
+    currentRoom?.isLocked === true || currentRoom?.examState === "locked";
+  const isCurrentRoomWaiting = currentRoom?.examState === "waiting";
 
   async function handleCreateRoom(e: React.FormEvent) {
     e.preventDefault();
@@ -165,6 +223,20 @@ export function LiveExamRoomPanel({
     }
   }
 
+  async function handleRoomControlAction(
+    roomId: string,
+    action: "start_exam" | "lock_room" | "unlock_room",
+  ) {
+    try {
+      await roomAction.mutateAsync({ roomIdOrPin: roomId, action });
+      if (action === "lock_room") toast.success(t("roomLockedToast"));
+      else if (action === "unlock_room") toast.success(t("roomUnlockedToast"));
+      else toast.success(t("examStartedToast"));
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t("actionError"));
+    }
+  }
+
   async function handleCloseRoom(roomId: string) {
     try {
       await closeRoom.mutateAsync(roomId);
@@ -172,6 +244,12 @@ export function LiveExamRoomPanel({
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t("closeError"));
     }
+  }
+
+  function simulatorBadgeLabel(mode?: string) {
+    if (mode === "proctored") return t("simulatorProctored");
+    if (mode === "dtm") return t("simulatorDtm");
+    return t("simulatorCdi");
   }
 
   return (
@@ -232,6 +310,7 @@ export function LiveExamRoomPanel({
         {showCreateForm && (
           <form
             onSubmit={(e) => void handleCreateRoom(e)}
+            data-testid="live-room-create-form"
             className="rounded-xl border-2 border-brand/40 bg-bg-subtle/60 p-4 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -248,22 +327,34 @@ export function LiveExamRoomPanel({
                   {t("examLabel")}
                 </label>
                 <select
+                  data-testid="live-room-exam-select"
                   value={selectedExamId}
                   onChange={(e) => {
                     const id = e.target.value;
                     setSelectedExamId(id);
-                    const ex = examsQ.data?.find((x) => x.id === id);
-                    if (ex?.type === "multilevel") setSimulatorMode("dtm");
-                    else if (ex) setSimulatorMode("cdi");
+                    applyExamDefaults(id);
                   }}
                   className="h-9 w-full rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-fg"
                 >
                   <option value="">{t("examPlaceholder")}</option>
-                  {(examsQ.data ?? []).map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.title} ({ex.type === "multilevel" ? "Multi-Level" : "IELTS"})
-                    </option>
-                  ))}
+                  {geExams.length > 0 && (
+                    <optgroup label={t("examGroupGeneralEnglish")}>
+                      {geExams.map((ge) => (
+                        <option key={ge.id} value={ge.id}>
+                          {ge.title} ({ge.examSubtype === "ielts_entry_exam" ? "Entry Exam" : "General English"})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {mockExams.length > 0 && (
+                    <optgroup label={t("examGroupMock")}>
+                      {mockExams.map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          {ex.title} ({ex.type === "multilevel" ? "Multi-Level" : ex.type === "sat" ? "Digital SAT" : "IELTS"})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
 
@@ -291,9 +382,10 @@ export function LiveExamRoomPanel({
                 </label>
                 <select
                   value={simulatorMode}
-                  onChange={(e) => setSimulatorMode(e.target.value as ExamSimulatorMode)}
+                  onChange={(e) => setSimulatorMode(e.target.value as LiveRoomSimulatorMode)}
                   className="h-9 w-full rounded-lg border border-border bg-surface px-2.5 text-xs font-bold text-fg"
                 >
+                  <option value="proctored">{t("simulatorProctored")}</option>
                   <option value="cdi">{t("simulatorCdi")}</option>
                   <option value="dtm">{t("simulatorDtm")}</option>
                 </select>
@@ -374,8 +466,14 @@ export function LiveExamRoomPanel({
                   <Badge variant={currentRoom.status === "active" ? "success" : "neutral"}>
                     {currentRoom.status === "active" ? t("roomLive") : t("statusClosed")}
                   </Badge>
+                  {currentRoom.status === "active" && isCurrentRoomLocked && (
+                    <Badge variant="warning" className="gap-1">
+                      <Lock className="size-3" aria-hidden />
+                      {t("roomLocked")}
+                    </Badge>
+                  )}
                   <Badge variant="info">
-                    {currentRoom.simulatorMode === "dtm" ? t("simulatorDtm") : t("simulatorCdi")}
+                    {simulatorBadgeLabel(currentRoom.simulatorMode)}
                   </Badge>
                   {currentRoom.groupName && (
                     <Badge variant="neutral">{currentRoom.groupName}</Badge>
@@ -425,18 +523,22 @@ export function LiveExamRoomPanel({
               </div>
             </div>
 
-            {/* Summary Metrics + Excel Export */}
+            {/* Summary Metrics + Room Controls + Excel Export */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="neutral" className="gap-1 py-1 px-2.5">
                   <Users className="size-3.5 text-brand" />
-                  {t("joined")} <strong>{summary?.totalParticipants ?? participants.length}</strong>
+                  {t("joined")} <strong>{summary?.totalParticipants ?? summary?.totalStudents ?? participants.length}</strong>
                 </Badge>
                 <Badge variant="info" className="gap-1 py-1 px-2.5">
-                  {t("inProgress")} <strong>{summary?.inProgressCount ?? participants.filter((p) => p.status === "in_progress").length}</strong>
+                  {t("inProgress")} <strong>{summary?.inProgressCount ?? participants.filter((p) => p.status === "in_progress" || p.status === "warning").length}</strong>
                 </Badge>
                 <Badge variant="success" className="gap-1 py-1 px-2.5">
                   {t("finished")} <strong>{summary?.completedCount ?? participants.filter((p) => p.status === "completed").length}</strong>
+                </Badge>
+                <Badge variant={totalAntiCheatAlerts > 0 ? "warning" : "neutral"} className="gap-1 py-1 px-2.5">
+                  <ShieldAlert className="size-3.5" aria-hidden />
+                  {t("antiCheatAlerts")} <strong>{totalAntiCheatAlerts}</strong>
                 </Badge>
                 {summary?.averageBand != null && (
                   <Badge variant="brand" className="gap-1 py-1 px-2.5">
@@ -446,6 +548,41 @@ export function LiveExamRoomPanel({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {currentRoom.status === "active" && isCurrentRoomWaiting && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    loading={roomAction.isPending}
+                    onClick={() => void handleRoomControlAction(currentRoom.id, "start_exam")}
+                  >
+                    <Play className="size-3.5 mr-1.5" />
+                    {t("startExam")}
+                  </Button>
+                )}
+
+                {currentRoom.status === "active" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    loading={roomAction.isPending}
+                    onClick={() =>
+                      void handleRoomControlAction(
+                        currentRoom.id,
+                        isCurrentRoomLocked ? "unlock_room" : "lock_room",
+                      )
+                    }
+                  >
+                    {isCurrentRoomLocked ? (
+                      <LockOpen className="size-3.5 mr-1.5" />
+                    ) : (
+                      <Lock className="size-3.5 mr-1.5" />
+                    )}
+                    {isCurrentRoomLocked ? t("unlockRoom") : t("lockRoom")}
+                  </Button>
+                )}
+
                 <Button
                   type="button"
                   size="sm"
@@ -501,7 +638,7 @@ export function LiveExamRoomPanel({
                   </thead>
                   <tbody className="divide-y divide-border">
                     {participants.map((p) => {
-                      // Only what the server reports: no assumed 40 questions, section or question number.
+                      const displayName = p.name || p.studentName || "—";
                       const totalQ = p.totalQuestions && p.totalQuestions > 0 ? p.totalQuestions : null;
                       const pct = totalQ ? Math.min(100, Math.round(((p.answeredCount || 0) / totalQ) * 100)) : null;
                       const isDone = p.status === "completed" || p.status === "grading";
@@ -510,9 +647,9 @@ export function LiveExamRoomPanel({
                         <tr key={p.attemptId || p.studentId} className="hover:bg-surface-hover/60">
                           <td className="px-3.5 py-3">
                             <div className="flex items-center gap-2.5">
-                              <Avatar name={p.name} size="sm" />
+                              <Avatar name={displayName} size="sm" />
                               <div>
-                                <p className="font-bold text-fg">{p.name}</p>
+                                <p className="font-bold text-fg">{displayName}</p>
                                 {p.phone && <p className="text-[11px] text-fg-muted">{p.phone}</p>}
                               </div>
                             </div>
@@ -580,7 +717,18 @@ export function LiveExamRoomPanel({
                                     {Math.round(p.multilevelScore)}/75{p.cefrLevel ? ` (${p.cefrLevel === "BELOW_B1" ? t("belowB1") : p.cefrLevel})` : ""}
                                   </Badge>
                                 )}
+                                {p.bandScore == null && p.multilevelScore == null && p.rawScore != null && (
+                                  <Badge variant="brand">
+                                    {p.rawScore}{p.cefrLevel ? ` · ${p.cefrLevel}` : ""}
+                                  </Badge>
+                                )}
                               </div>
+                            ) : p.status === "disqualified" ? (
+                              <Badge variant="danger">{t("statusDisqualified")}</Badge>
+                            ) : p.status === "warning" ? (
+                              <Badge variant="warning">{t("statusWarning")}</Badge>
+                            ) : p.status === "not_joined" ? (
+                              <Badge variant="neutral">{t("statusNotJoined")}</Badge>
                             ) : (
                               <Badge variant="info">{t("working")}</Badge>
                             )}

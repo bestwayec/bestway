@@ -1373,20 +1373,26 @@ export interface ScorePredictionResponse {
   sectionAttemptsAnalyzed?: number;
 }
 
+export type LiveRoomSimulatorMode = ExamSimulatorMode | "proctored";
+
 export interface LiveExamRoom {
   id: string;
   pin: string;
   examId: string;
   examTitle?: string;
   examType?: string;
+  examKind?: "mock" | "general_english" | string;
   groupId?: string | null;
   groupName?: string | null;
-  simulatorMode: ExamSimulatorMode;
+  simulatorMode: LiveRoomSimulatorMode;
   title?: string | null;
   durationMinutes?: number | null;
-  status: "active" | "closed" | string;
+  status: "active" | "closed" | "completed" | string;
+  examState?: "waiting" | "in_progress" | "locked" | "completed" | string;
+  isLocked?: boolean;
   joinUrl?: string;
   participantCount?: number;
+  participantsCount?: number;
   createdAt?: string;
 }
 
@@ -1396,15 +1402,19 @@ export interface LiveRoomJoinResult {
   attemptToken?: string;
   sessionSignature?: string;
   examId: string;
-  simulatorMode: ExamSimulatorMode;
+  examType?: string;
+  examKind?: "mock" | "general_english" | string;
+  redirectUrl?: string;
+  simulatorMode: LiveRoomSimulatorMode;
 }
 
 export interface LiveRoomParticipant {
   studentId: string;
-  name: string;
+  name?: string;
+  studentName?: string;
   phone?: string;
-  attemptId: string;
-  status: "in_progress" | "grading" | "completed" | string;
+  attemptId: string | null;
+  status: "in_progress" | "grading" | "completed" | "warning" | "disqualified" | "not_joined" | string;
   currentSkill?: string | null;
   currentQuestionNumber?: number | null;
   answeredCount: number;
@@ -1415,18 +1425,21 @@ export interface LiveRoomParticipant {
   bandScore?: number | null;
   multilevelScore?: number | null;
   cefrLevel?: string | null;
-  joinedAt?: string;
+  joinedAt?: string | null;
   finishedAt?: string | null;
 }
 
 export interface LiveRoomMonitorResponse {
   session: LiveExamRoom;
   summary: {
-    totalParticipants: number;
+    totalParticipants?: number;
+    totalStudents?: number;
     inProgressCount: number;
     completedCount: number;
-    averageScore: number | null;
-    averageBand: number | null;
+    notJoinedCount?: number;
+    totalAntiCheatAlerts?: number;
+    averageScore?: number | null;
+    averageBand?: number | null;
   };
   participants: LiveRoomParticipant[];
 }

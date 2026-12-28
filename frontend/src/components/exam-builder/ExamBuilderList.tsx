@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Archive, ArchiveRestore, BarChart3, Copy, Download, Eye, FilePlus2, FileUp, Globe, Pencil, Plus, Search, Trash2, X, Zap } from "lucide-react";
+import { Archive, ArchiveRestore, BarChart3, Copy, Download, Eye, FilePlus2, FileUp, Globe, Pencil, Plus, Radio, Search, Trash2, X, Zap } from "lucide-react";
 import { LIFECYCLE_BADGE, inLifecycleTab, lifecycleActions, lifecycleOf, type LifecycleTab } from "./lifecycle";
 import { downloadJsonText, exportFileName } from "./import-json";
 import { useTranslations } from "next-intl";
@@ -533,18 +533,18 @@ export function ExamBuilderList() {
               <article key={`ge-${ge.id}`} className="min-w-0 rounded-card border border-border bg-surface p-3" data-testid={`ge-builder-card-${ge.id}`}>
                 <div className="flex min-w-0 items-start gap-2">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-fg" title={ge.title}>
+                    <p className="line-clamp-2 font-medium text-fg" title={ge.title}>
                       {ge.title}
                     </p>
                     <p className="mt-0.5 truncate text-xs text-fg-muted">
-                      {isEntry ? "IELTS Entry Exam" : "General English"} · {ge.targetLevel || "A1–C1"}
+                      {isEntry ? tx(t, "entryExamBadge", "IELTS Entry Exam") : "General English"} · {ge.targetLevel || "A1–C1"}
                     </p>
                   </div>
                   <span className="flex shrink-0 flex-col items-end gap-1">
                     <Badge variant={ge.isPublished ? "success" : "warning"}>
-                      {ge.isPublished ? tx(t, "tabPublished", "Published") : tx(t, "tabDrafts", "Draft")}
+                      {ge.isPublished ? tx(t, "published", "Published") : tx(t, "draft", "Draft")}
                     </Badge>
-                    <Badge variant="brand">{isEntry ? "Entry Exam" : "General English"}</Badge>
+                    <Badge variant="brand">{isEntry ? tx(t, "entryExamBadge", "IELTS Entry Exam") : "General English"}</Badge>
                   </span>
                 </div>
                 <p className="mt-2 text-xs text-fg-muted tabular-nums">
@@ -561,15 +561,27 @@ export function ExamBuilderList() {
                     <Globe className="size-3.5 shrink-0" aria-hidden />
                     <span className="truncate">{ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
                   </Button>
-                  {isEntry && (
-                    <Link
-                      href={`/exam-builder/${ge.id}/entry-results`}
-                      className={cn(buttonVariants({ variant: "outline", size: "sm" }), "min-h-9 w-full justify-center text-xs")}
-                    >
-                      <BarChart3 className="size-3.5 shrink-0" aria-hidden />
-                      <span className="truncate">{tx(t, "entryResults", "Results")}</span>
-                    </Link>
-                  )}
+                  <Link
+                    href={`/exam-builder/${encodeURIComponent(ge.id)}/entry-results`}
+                    className={cn(buttonVariants({ variant: "outline", size: "sm" }), "min-h-9 w-full justify-center text-xs")}
+                  >
+                    <BarChart3 className="size-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{tx(t, "entryResultsBtn", "Results")}</span>
+                  </Link>
+                  <Link
+                    href={`/mock?tab=live&examId=${encodeURIComponent(ge.id)}`}
+                    className={cn(buttonVariants({ variant: "outline", size: "sm" }), "min-h-9 w-full justify-center text-xs")}
+                  >
+                    <Radio className="size-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{tx(t, "liveRoomPin", "Live Room (PIN)")}</span>
+                  </Link>
+                  <Link
+                    href={`/mock/general-english/${encodeURIComponent(ge.id)}?preview=1`}
+                    className={cn(buttonVariants({ variant: "outline", size: "sm" }), "min-h-9 w-full justify-center text-xs")}
+                  >
+                    <Eye className="size-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{tx(t, "preview", "Preview")}</span>
+                  </Link>
                   <Button
                     size="sm"
                     variant="ghost"
@@ -577,7 +589,7 @@ export function ExamBuilderList() {
                     onClick={() => handleExportGe(ge)}
                   >
                     <Download className="size-4 shrink-0" aria-hidden />
-                    <span className="truncate">{tx(t, "exportJson", "Export JSON")}</span>
+                    <span className="truncate">{tx(t, "downloadJson", "Download JSON")}</span>
                   </Button>
                   {canDelete && (
                     <Button
@@ -764,7 +776,7 @@ export function ExamBuilderList() {
                     className="group transition-colors hover:bg-surface-hover"
                   >
                     <td className="sticky left-0 z-10 min-w-[200px] max-w-[280px] border-b border-border/60 bg-surface py-3 pl-5 pr-3 transition-colors group-hover:bg-surface-hover group-last:border-b-0">
-                      <span className="block truncate font-medium text-fg" title={ge.title}>
+                      <span className="line-clamp-2 font-medium text-fg" title={ge.title}>
                         {ge.title}
                       </span>
                       <span className="mt-0.5 block truncate text-[11px] font-mono text-fg-subtle">
@@ -780,8 +792,8 @@ export function ExamBuilderList() {
                       {ge.targetLevel || "A1–C1"}
                     </td>
                     <td className="border-b border-border/60 px-3 py-3 group-last:border-b-0">
-                      <Badge variant={ge.isPublished ? "success" : "warning"}>
-                        {ge.isPublished ? tx(t, "tabPublished", "Published") : tx(t, "tabDrafts", "Draft")}
+                      <Badge variant={ge.isPublished ? "success" : "warning"} data-testid="exam-lifecycle">
+                        {ge.isPublished ? tx(t, "published", "Published") : tx(t, "draft", "Draft")}
                       </Badge>
                     </td>
                     <td className="max-w-[240px] border-b border-border/60 px-3 py-3 text-xs text-fg-muted tabular-nums group-last:border-b-0">
@@ -817,48 +829,65 @@ export function ExamBuilderList() {
                       )}
                     </td>
                     <td className="border-b border-border/60 py-3 pl-3 pr-4 group-last:border-b-0">
-                      <span className="ml-auto flex max-w-[17rem] flex-wrap items-center justify-end gap-1.5 xl:max-w-[21rem]">
-                        {isEntry && (
-                          <Link href={`/exam-builder/${ge.id}/entry-results`}>
+                      <div className="ml-auto flex max-w-[21rem] flex-col items-end gap-1.5 xl:max-w-[24rem]">
+                        <span className="flex flex-wrap items-center justify-end gap-1.5">
+                          <Button
+                            size="sm"
+                            variant={ge.isPublished ? "outline" : "primary"}
+                            className={ge.isPublished ? "text-xs" : "text-xs bg-brand hover:bg-brand-hover text-brand-fg"}
+                            loading={geBusyId === ge.id}
+                            onClick={() => void handleToggleGePublish(ge)}
+                            title={ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}
+                            data-testid={`ge-publish-btn-${ge.id}`}
+                          >
+                            <Globe className="size-3.5 shrink-0" aria-hidden />
+                            <span>{ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
+                          </Button>
+                          <Link href={`/exam-builder/${encodeURIComponent(ge.id)}/entry-results`}>
                             <Button size="sm" variant="outline" className="text-xs" data-testid={`entry-results-link-${ge.id}`}>
                               <BarChart3 className="size-3.5 shrink-0" aria-hidden />
                               <span>{tx(t, "entryResultsBtn", "Results")}</span>
                             </Button>
                           </Link>
-                        )}
-                        <Button
-                          size="sm"
-                          variant={ge.isPublished ? "outline" : "primary"}
-                          className={ge.isPublished ? "text-xs" : "text-xs bg-brand hover:bg-brand-hover text-brand-fg"}
-                          loading={geBusyId === ge.id}
-                          onClick={() => void handleToggleGePublish(ge)}
-                          title={ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}
-                        >
-                          <Globe className="size-3.5 shrink-0" aria-hidden />
-                          <span>{ge.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          title={`${tx(t, "exportJson", "Export JSON")} — ${ge.title}`}
-                          aria-label={`${tx(t, "exportJson", "Export JSON")} — ${ge.title}`}
-                          onClick={() => handleExportGe(ge)}
-                        >
-                          <Download className="size-4" aria-hidden />
-                        </Button>
-                        {canDelete && (
+                          <Link href={`/mock?tab=live&examId=${encodeURIComponent(ge.id)}`}>
+                            <Button size="sm" variant="outline" className="text-xs" data-testid={`ge-live-room-link-${ge.id}`}>
+                              <Radio className="size-3.5 shrink-0 text-brand" aria-hidden />
+                              <span>{tx(t, "liveRoomPin", "Live Room (PIN)")}</span>
+                            </Button>
+                          </Link>
+                          <Link href={`/mock/general-english/${encodeURIComponent(ge.id)}?preview=1`}>
+                            <Button size="sm" variant="outline" className="text-xs" data-testid={`ge-preview-link-${ge.id}`}>
+                              <Eye className="size-3.5 shrink-0" aria-hidden />
+                              <span>{tx(t, "preview", "Preview")}</span>
+                            </Button>
+                          </Link>
+                        </span>
+                        <span className="inline-flex flex-nowrap items-center justify-end gap-1">
                           <Button
                             size="sm"
                             variant="ghost"
-                            title={`${tc("delete")} — ${ge.title}`}
-                            aria-label={`${tc("delete")} — ${ge.title}`}
-                            loading={geBusyId === ge.id}
-                            onClick={() => setDeleteGeTarget(ge)}
+                            title={`${tx(t, "downloadJson", "Download JSON")} — ${ge.title}`}
+                            aria-label={`${tx(t, "downloadJson", "Download JSON")} — ${ge.title}`}
+                            data-testid={`ge-export-btn-${ge.id}`}
+                            onClick={() => handleExportGe(ge)}
                           >
-                            <Trash2 className="size-4 text-danger" aria-hidden />
+                            <Download className="size-4" aria-hidden />
                           </Button>
-                        )}
-                      </span>
+                          {canDelete && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              title={`${tc("delete")} — ${ge.title}`}
+                              aria-label={`${tc("delete")} — ${ge.title}`}
+                              data-testid={`ge-delete-btn-${ge.id}`}
+                              loading={geBusyId === ge.id}
+                              onClick={() => setDeleteGeTarget(ge)}
+                            >
+                              <Trash2 className="size-4 text-danger" aria-hidden />
+                            </Button>
+                          )}
+                        </span>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -866,10 +895,11 @@ export function ExamBuilderList() {
               {items.map((e) => (
                 <tr
                   key={e.id}
+                  data-testid={`mock-builder-row-${e.id}`}
                   className="group transition-colors hover:bg-surface-hover"
                 >
                   <td className="sticky left-0 z-10 min-w-[200px] max-w-[280px] border-b border-border/60 bg-surface py-3 pl-5 pr-3 transition-colors group-hover:bg-surface-hover group-last:border-b-0">
-                    <span className="block truncate font-medium text-fg" title={e.title}>
+                    <span className="line-clamp-2 font-medium text-fg" title={e.title}>
                       {e.title}
                     </span>
                     <span className="mt-0.5 block truncate text-[11px] font-mono text-fg-subtle">
@@ -909,94 +939,99 @@ export function ExamBuilderList() {
                     <span> · {e.price > 0 ? formatMoney(e.price) : tx(t, "free", "Free")}</span>
                   </td>
                   <td className="border-b border-border/60 py-3 pl-3 pr-4 group-last:border-b-0">
-                    {/* Wraps instead of pushing the last buttons out of the table on laptop screens. */}
-                    <span className="ml-auto flex max-w-[17rem] flex-wrap items-center justify-end gap-1.5 xl:max-w-[21rem]">
-                      {lifecycleActions(lifecycleOf(e)).canTogglePublish && <Button
-                        size="sm"
-                        variant={e.isPublished ? "outline" : "primary"}
-                        className={e.isPublished ? "text-xs" : "text-xs bg-brand hover:bg-brand-hover text-brand-fg"}
-                        loading={updateExam.isPending && updateExam.variables?.id === e.id}
-                        onClick={() => handleTogglePublish(e)}
-                        title={e.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}
-                      >
-                        <Globe className="size-3.5 shrink-0" aria-hidden />
-                        <span>{e.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
-                      </Button>}
-                      <Button
-                        size="sm"
-                        variant="subtle"
-                        className="text-xs border border-brand/40 bg-brand-subtle/30 text-brand hover:bg-brand-subtle/50"
-                        onClick={() => setQuickEditTarget(e)}
-                        title={tx(t, "questionsTitle", "Questions")}
-                      >
-                        <Sparkles className="size-3.5 shrink-0 text-brand" aria-hidden />
-                        <span>{tx(t, "questionsTitle", "Questions")}</span>
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="subtle"
-                        className="text-xs border border-brand/30 bg-brand-subtle/20 text-brand hover:bg-brand-subtle/40"
-                        onClick={() => setBulkImportTarget(e)}
-                        title={tx(t, "bulkImportTitle", "⚡️ Tezkor Kiritish (Bulk Paste)")}
-                      >
-                        <Zap className="size-3.5 shrink-0 text-brand" aria-hidden />
-                        <span>Bulk</span>
-                      </Button>
-                      <Link href={`/exam-builder/${e.id}`}>
+                    {/* Grouped into primary action row + non-wrapping icon utility row so Delete never orphans below. */}
+                    <div className="ml-auto flex max-w-[21rem] flex-col items-end gap-1.5 xl:max-w-[24rem]">
+                      <span className="flex flex-wrap items-center justify-end gap-1.5">
+                        {lifecycleActions(lifecycleOf(e)).canTogglePublish && <Button
+                          size="sm"
+                          variant={e.isPublished ? "outline" : "primary"}
+                          className={e.isPublished ? "text-xs" : "text-xs bg-brand hover:bg-brand-hover text-brand-fg"}
+                          loading={updateExam.isPending && updateExam.variables?.id === e.id}
+                          onClick={() => handleTogglePublish(e)}
+                          title={e.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}
+                        >
+                          <Globe className="size-3.5 shrink-0" aria-hidden />
+                          <span>{e.isPublished ? tx(t, "unpublish", "Unpublish") : tx(t, "publish", "Publish")}</span>
+                        </Button>}
                         <Button
                           size="sm"
-                          aria-label={`${tx(t, "edit", "Edit")} — ${e.title}`}
-                          className="bg-brand/10 text-brand-subtle-fg border border-brand/30 hover:bg-brand-hover/20"
+                          variant="subtle"
+                          className="text-xs border border-brand/40 bg-brand-subtle/30 text-brand hover:bg-brand-subtle/50"
+                          onClick={() => setQuickEditTarget(e)}
+                          title={tx(t, "questionsTitle", "Questions")}
                         >
-                          <Pencil className="size-3.5" aria-hidden />
-                          {tx(t, "edit", "Edit")}
+                          <Sparkles className="size-3.5 shrink-0 text-brand" aria-hidden />
+                          <span>{tx(t, "questionsTitle", "Questions")}</span>
                         </Button>
-                      </Link>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setPreviewId(e.id)}
-                        aria-label={`${tx(t, "preview", "Preview")} — ${e.title}`}
-                      >
-                        <Eye className="size-3.5" aria-hidden />
-                        {tx(t, "preview", "Preview")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        title={`${tx(t, "duplicate", "Duplicate")} — ${e.title}`}
-                        aria-label={`${tx(t, "duplicate", "Duplicate")} — ${e.title}`}
-                        loading={clone.isPending && clone.variables === e.id}
-                        onClick={() => handleDuplicate(e.id)}
-                      >
-                        <Copy className="size-4" aria-hidden />
-                      </Button>
-                      {e.canEdit && (
+                        <Button
+                          size="sm"
+                          variant="subtle"
+                          className="text-xs border border-brand/30 bg-brand-subtle/20 text-brand hover:bg-brand-subtle/40"
+                          onClick={() => setBulkImportTarget(e)}
+                          title={tx(t, "bulkImportTitle", "⚡️ Tezkor Kiritish (Bulk Paste)")}
+                        >
+                          <Zap className="size-3.5 shrink-0 text-brand" aria-hidden />
+                          <span>Bulk</span>
+                        </Button>
+                        <Link href={`/exam-builder/${e.id}`}>
+                          <Button
+                            size="sm"
+                            aria-label={`${tx(t, "edit", "Edit")} — ${e.title}`}
+                            className="bg-brand/10 text-brand-subtle-fg border border-brand/30 hover:bg-brand-hover/20"
+                          >
+                            <Pencil className="size-3.5" aria-hidden />
+                            {tx(t, "edit", "Edit")}
+                          </Button>
+                        </Link>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setPreviewId(e.id)}
+                          aria-label={`${tx(t, "preview", "Preview")} — ${e.title}`}
+                        >
+                          <Eye className="size-3.5" aria-hidden />
+                          {tx(t, "preview", "Preview")}
+                        </Button>
+                      </span>
+                      <span className="inline-flex flex-nowrap items-center justify-end gap-1">
                         <Button
                           size="sm"
                           variant="ghost"
-                          title={`${tx(t, "exportJson", "Export JSON")} — ${e.title}`}
-                          aria-label={`${tx(t, "exportJson", "Export JSON")} — ${e.title}`}
-                          loading={exportExam.isPending && exportExam.variables?.examId === e.id}
-                          onClick={() => handleExport(e)}
+                          title={`${tx(t, "duplicate", "Duplicate")} — ${e.title}`}
+                          aria-label={`${tx(t, "duplicate", "Duplicate")} — ${e.title}`}
+                          loading={clone.isPending && clone.variables === e.id}
+                          onClick={() => handleDuplicate(e.id)}
                         >
-                          <Download className="size-4" aria-hidden />
+                          <Copy className="size-4" aria-hidden />
                         </Button>
-                      )}
-                      {e.canEdit && <ArchiveToggle exam={e} compact />}
-                      {canDeleteMock && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          title={`${tc("delete")} — ${e.title}`}
-                          aria-label={`${tc("delete")} — ${e.title}`}
-                          loading={del.isPending && del.variables === e.id}
-                          onClick={() => setDeleteTarget(e)}
-                        >
-                          <Trash2 className="size-4 text-danger" aria-hidden />
-                        </Button>
-                      )}
-                    </span>
+                        {e.canEdit && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            title={`${tx(t, "downloadJson", "Download JSON")} — ${e.title}`}
+                            aria-label={`${tx(t, "downloadJson", "Download JSON")} — ${e.title}`}
+                            loading={exportExam.isPending && exportExam.variables?.examId === e.id}
+                            onClick={() => handleExport(e)}
+                          >
+                            <Download className="size-4" aria-hidden />
+                          </Button>
+                        )}
+                        {e.canEdit && <ArchiveToggle exam={e} compact />}
+                        {canDeleteMock && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            title={`${tc("delete")} — ${e.title}`}
+                            aria-label={`${tc("delete")} — ${e.title}`}
+                            data-testid={`mock-delete-btn-${e.id}`}
+                            loading={del.isPending && del.variables === e.id}
+                            onClick={() => setDeleteTarget(e)}
+                          >
+                            <Trash2 className="size-4 text-danger" aria-hidden />
+                          </Button>
+                        )}
+                      </span>
+                    </div>
                   </td>
                 </tr>
               ))}

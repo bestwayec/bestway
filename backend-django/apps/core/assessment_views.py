@@ -186,12 +186,24 @@ def general_english_check_translation_view(request):
 @permission_classes([Authenticated])
 def general_english_evaluate_exam_view(request):
     """Evaluate a 3-part General English exam and compute CEFR level (A1–C1) + IELTS Readiness."""
-    from . import general_english_checker
+    from apps.legacy_schema.models import Test
+    from . import general_english_checker, live_exam_service
+
     data = request.data or {}
     exam_id = str(data.get('examId') or '').strip()
+    is_staff = getattr(request.user, 'role', None) in ('teacher', 'admin', 'super_admin')
     exam_spec = None
     if exam_id:
-        exam_spec = general_english_checker.get_general_english_exam_spec(exam_id)
+        test = Test.objects.filter(id=exam_id).first()
+        if (
+            test is None
+            or not isinstance(test.section_question_counts, dict)
+            or test.section_question_counts.get('format') != general_english_checker.GE_EXAM_FORMAT_TAG
+        ):
+            assessment.fail("TEST_NOT_FOUND", "General English exam not found", 404)
+        if not test.is_active and not is_staff and not live_exam_service.has_active_live_room_access(getattr(request.user, 'id', None), exam_id):
+            assessment.fail("TEST_NOT_FOUND", "General English exam not found", 404)
+        exam_spec = test.section_question_counts.get('examSpec')
     if exam_spec is None:
         raw_spec = data.get('examSpec')
         if isinstance(raw_spec, dict) and isinstance(raw_spec.get('parts'), dict):
@@ -206,26 +218,43 @@ def general_english_evaluate_exam_view(request):
         invalid('answers must be an object')
     violations = data.get('violations') if isinstance(data.get('violations'), list) else []
     use_ai = bool(data.get('useAiFallback', True))
-    return success(
-        general_english_checker.evaluate_general_english_exam(
-            exam_spec,
-            answers,
-            violations=violations,
-            use_ai_fallback=use_ai,
-        )
+    result = general_english_checker.evaluate_general_english_exam(
+        exam_spec,
+        answers,
+        violations=violations,
+        use_ai_fallback=use_ai,
     )
+    room_ref = str(data.get('roomId') or data.get('roomPin') or '').strip()
+    if room_ref:
+        try:
+            answered_cnt = len([v for v in answers.values() if isinstance(v, str) and v.strip()])
+            live_exam_service.update_progress(
+                request.user,
+                room_ref,
+                {
+                    "status": "completed",
+                    "answeredCount": answered_cnt,
+                    "antiCheatCount": len(violations),
+                    "rawScore": result.get("totalScore"),
+                    "cefrLevel": result.get("cefrLevel"),
+                },
+            )
+        except Exception:
+            pass
+    return success(result)
 
 
 @api_view(['POST'])
 @permission_classes([Authenticated])
 def general_english_violation_view(request):
     """Record an anti-cheat violation during a proctored General English exam and notify the teacher."""
+    from apps.legacy_schema.models import Test
     from .anticheat_notifications import (
         humanize_violation_type,
         notify_teacher_anticheat_violation,
         resolve_teacher_for_student,
     )
-    from . import general_english_checker
+    from . import general_english_checker, live_exam_service
 
     data = request.data or {}
     raw_event = str(data.get('event') or data.get('eventType') or '').strip()
@@ -235,10 +264,13 @@ def general_english_violation_view(request):
 
     exam_id = str(data.get('examId') or '').strip()
     exam_title = str(data.get('examTitle') or '').strip()
+    is_staff = getattr(request.user, 'role', None) in ('teacher', 'admin', 'super_admin')
     if not exam_title and exam_id:
-        spec = general_english_checker.get_general_english_exam_spec(exam_id)
-        if spec:
-            exam_title = str(spec.get('title') or '').strip()
+        test = Test.objects.filter(id=exam_id).first()
+        if test is not None and (test.is_active or is_staff or live_exam_service.has_active_live_room_access(getattr(request.user, 'id', None), exam_id)):
+            spec = general_english_checker.get_general_english_exam_spec(exam_id)
+            if spec:
+                exam_title = str(spec.get('title') or '').strip()
     if not exam_title:
         exam_title = "General English Exam"
 
@@ -251,6 +283,17 @@ def general_english_violation_view(request):
         "max_violations_exceeded",
         "auto_submit_violations",
     }
+
+    room_id = str(data.get("roomId") or "").strip() or None
+    room_pin = str(data.get("roomPin") or "").strip() or None
+    live_room_recorded = live_exam_service.record_ge_violation_for_live_room(
+        getattr(request.user, "id", None),
+        exam_id or None,
+        total_count,
+        room_id=room_id,
+        room_pin=room_pin,
+        auto_submitted=auto_submitted,
+    )
 
     group_id, teacher_id = resolve_teacher_for_student(request.user.id)
     notif = notify_teacher_anticheat_violation(
@@ -273,6 +316,7 @@ def general_english_violation_view(request):
             "autoSubmitted": auto_submitted,
             "teacherNotified": notif["notified"],
             "throttled": notif["throttled"],
+            "liveRoomUpdated": live_room_recorded,
         },
         201,
     )

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, FileText } from "lucide-react";
+import { ArrowLeft, Eye, FileText } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
@@ -13,10 +13,16 @@ import type { GeStoredExam } from "@/lib/general-english-checker";
 
 export interface GeneralEnglishExamPageViewProps {
   examId: string;
-  /** Start directly in active proctored exam mode once the exam spec loads. */
+  /** Start directly in active exam mode once the exam spec loads. */
   autoStart?: boolean;
   /** Disable network evaluation (useful for deterministic unit tests). */
   disableRemoteEval?: boolean;
+  /** Request non-proctored staff preview (enforced strictly for teacher/admin/super_admin). */
+  previewRequested?: boolean;
+  /** Optional Live Exam Room ID when launched via 6-digit PIN. */
+  liveRoomId?: string | null;
+  /** Optional Live Exam Room 6-digit PIN. */
+  liveRoomPin?: string | null;
 }
 
 /**
@@ -27,9 +33,36 @@ export function GeneralEnglishExamPageView({
   examId,
   autoStart = true,
   disableRemoteEval = false,
+  previewRequested = false,
+  liveRoomId = null,
+  liveRoomPin = null,
 }: GeneralEnglishExamPageViewProps) {
   const tGe = useTranslations("generalEnglish");
   const tc = useTranslations("common");
+
+  const urlParams = React.useMemo(() => {
+    if (typeof window === "undefined") {
+      return { preview: previewRequested, room: liveRoomId, pin: liveRoomPin };
+    }
+    const sp = new URLSearchParams(window.location.search);
+    const p = sp.get("preview");
+    return {
+      preview: previewRequested || p === "1" || p === "true",
+      room: liveRoomId || sp.get("room"),
+      pin: liveRoomPin || sp.get("pin"),
+    };
+  }, [previewRequested, liveRoomId, liveRoomPin]);
+
+  const meQ = useQuery({
+    queryKey: ["me", "ge-preview-role"],
+    queryFn: () => api.get<{ user?: { role?: string } }>("/auth/me"),
+    enabled: urlParams.preview,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const role = meQ.data?.user?.role;
+  const isStaff = role === "teacher" || role === "admin" || role === "super_admin";
+  const previewMode = urlParams.preview && isStaff;
 
   const examsQ = useQuery({
     queryKey: ["general-english", "exams"],
@@ -48,12 +81,12 @@ export function GeneralEnglishExamPageView({
   const [isExamActive, setIsExamActive] = React.useState(autoStart);
 
   const backHref = "/mock?track=general_english";
-  const showBackLink = !exam || !isExamActive;
+  const showBackLink = previewMode || !exam || !isExamActive;
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 py-3" data-testid="ge-exam-page">
       {showBackLink && (
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             href={backHref}
             data-testid="ge-back-to-exams"
@@ -65,7 +98,17 @@ export function GeneralEnglishExamPageView({
         </div>
       )}
 
-      {examsQ.isPending ? (
+      {previewMode && exam && (
+        <div
+          data-testid="ge-staff-preview-banner"
+          className="flex items-center gap-2 rounded-field border border-info-border bg-info-bg px-3.5 py-2 text-xs font-medium text-info"
+        >
+          <Eye className="size-4 shrink-0" aria-hidden />
+          <span>{tGe("staffPreviewBanner")}</span>
+        </div>
+      )}
+
+      {examsQ.isPending || (urlParams.preview && meQ.isPending) ? (
         <div className="space-y-3" data-testid="ge-exam-loading">
           <Skeleton className="h-14 w-full rounded-card" />
           <Skeleton className="h-96 w-full rounded-card" />
@@ -101,6 +144,9 @@ export function GeneralEnglishExamPageView({
           examSpec={exam.examSpec}
           autoStart={autoStart}
           disableRemoteEval={disableRemoteEval}
+          previewMode={previewMode}
+          liveRoomId={urlParams.room}
+          liveRoomPin={urlParams.pin}
           onExamActiveChange={setIsExamActive}
         />
       )}

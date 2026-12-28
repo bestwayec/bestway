@@ -240,6 +240,7 @@ def grade_entry_part_c(items: list[dict[str, Any]], answers: dict[str, Any]) -> 
                 "prompt": prompt,
                 "userAnswer": user_val,
                 "correctAnswer": canonical,
+                "acceptedAnswers": accepted,
                 "isCorrect": ok,
                 "score": item_score,
                 "maxScore": item_max,
@@ -275,9 +276,11 @@ def grade_entry_part_d(part_d: dict[str, Any], answers: dict[str, Any]) -> dict[
             canonical = norm_accepted[0] if norm_accepted else canonical
             ok = bool(norm_user) and norm_user in norm_accepted
             display_user = norm_user
+            accepted_out = norm_accepted
         else:
             ok = _is_grammar_answer_correct(raw_user, accepted)
             display_user = raw_user
+            accepted_out = accepted
 
         item_score = 1.0 if ok else 0.0
         score_sum += item_score
@@ -288,6 +291,7 @@ def grade_entry_part_d(part_d: dict[str, Any], answers: dict[str, Any]) -> dict[
                 "prompt": prompt,
                 "userAnswer": display_user,
                 "correctAnswer": canonical,
+                "acceptedAnswers": accepted_out,
                 "isCorrect": ok,
                 "score": item_score,
                 "maxScore": 1.0,
@@ -305,7 +309,7 @@ def grade_entry_part_d(part_d: dict[str, Any], answers: dict[str, Any]) -> dict[
 def _looks_untranslated_or_gibberish(student_text: str, source_text: str) -> tuple[bool, str]:
     cleaned = _WS_RE.sub(" ", (student_text or "").strip())
     if not cleaned:
-        return True, "No translation provided."
+        return True, "No translation entered."
     if len(cleaned) < 2 or _GIBBERISH_RE.search(cleaned):
         return True, "Answer is gibberish or contains no valid English words."
     norm_student = general_english_checker._normalize_translation_text(cleaned, "uz_to_en")
@@ -343,7 +347,7 @@ def _offline_grade_translation_item(
             "userAnswer": cleaned,
             "score": 0.0,
             "maxScore": max_score,
-            "verdict": "incorrect",
+            "verdict": "unanswered" if not cleaned else "incorrect",
             "modelTranslation": model_translation,
             "feedback": invalid_reason,
             "errorHighlights": [],
@@ -507,7 +511,7 @@ def grade_translation_batch(
                 "userAnswer": cleaned,
                 "score": 0.0,
                 "maxScore": max_score,
-                "verdict": "incorrect",
+                "verdict": "unanswered" if not cleaned else "incorrect",
                 "modelTranslation": refs[0] if refs else "",
                 "feedback": invalid_reason,
                 "errorHighlights": [],
@@ -592,9 +596,10 @@ def grade_translation_batch(
                     if isinstance(h, dict) and (h.get("original") or h.get("corrected"))
                 ]
                 model_tr = str(raw_entry.get("modelTranslation") or (c["referenceAnswers"][0] if c["referenceAnswers"] else "")).strip()
-                feedback = str(raw_entry.get("feedback") or "").strip() or (
-                    "Accurate translation." if verdict == "correct" else f"Model translation: {model_tr}"
-                )
+                raw_feedback = str(raw_entry.get("feedback") or "").strip()
+                feedback = general_english_checker._clean_translation_feedback(raw_feedback, model_tr)
+                if not feedback and verdict == "correct":
+                    feedback = "Accurate translation."
                 results_by_id[qid] = {
                     "id": qid,
                     "part": part_key,
@@ -748,6 +753,12 @@ def submit_entry_exam_attempt(
     - When sync=True, grades Part A & Part B immediately in-process.
     """
     test, spec = _load_entry_exam_spec(exam_id)
+    is_staff = getattr(actor, "role", None) in ("teacher", "admin", "super_admin")
+    if not test.is_active and not is_staff:
+        from . import live_exam_service
+
+        if not live_exam_service.has_active_live_room_access(getattr(actor, "id", None), test.id):
+            raise ContractAPIException("TEST_NOT_FOUND", "Entry exam not found.", 404)
     answers = payload.get("answers")
     if not isinstance(answers, dict):
         raise ContractAPIException("VALIDATION_ERROR", "answers must be an object.", 400)
@@ -840,6 +851,25 @@ def submit_entry_exam_attempt(
 
     if sync:
         attempt = grade_entry_exam_attempt(attempt.id, transport=transport, models=models)
+
+    room_ref = str(payload.get("roomId") or payload.get("roomPin") or "").strip()
+    if room_ref:
+        try:
+            from . import live_exam_service
+
+            answered_cnt = len([v for v in answers.values() if isinstance(v, str) and v.strip()])
+            live_exam_service.update_progress(
+                actor,
+                room_ref,
+                {
+                    "status": "completed" if attempt.status == "completed" else "grading",
+                    "answeredCount": answered_cnt,
+                    "antiCheatCount": len(violations),
+                    "rawScore": attempt.total_score,
+                },
+            )
+        except Exception:
+            pass
 
     return serialize_entry_exam_attempt(attempt, exam_title=test.title)
 

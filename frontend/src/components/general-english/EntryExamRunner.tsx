@@ -51,6 +51,12 @@ export interface EntryExamRunnerProps {
   autoStart?: boolean;
   /** Max anti-cheat violations before automatic exam submission (default 5). */
   maxViolations?: number;
+  /** Non-proctored staff preview: disables ExamLocker, fullscreen, and violation alerts. */
+  previewMode?: boolean;
+  /** Optional Live Exam Room ID when launched via 6-digit PIN. */
+  liveRoomId?: string | null;
+  /** Optional Live Exam Room 6-digit PIN. */
+  liveRoomPin?: string | null;
   /** Reports whether the exam is currently active (started and not yet submitted). */
   onExamActiveChange?: (isActive: boolean) => void;
 }
@@ -115,6 +121,9 @@ export function EntryExamRunner({
   disableRemoteEval = false,
   autoStart = false,
   maxViolations = 5,
+  previewMode = false,
+  liveRoomId = null,
+  liveRoomPin = null,
   onExamActiveChange,
 }: EntryExamRunnerProps) {
   const t = useTranslations("generalEnglish");
@@ -312,6 +321,8 @@ export function EntryExamRunner({
             {
               answers: latestAnswers,
               violations: latestViolations.map((v) => v.event),
+              ...(liveRoomId ? { roomId: liveRoomId } : {}),
+              ...(liveRoomPin ? { roomPin: liveRoomPin } : {}),
             },
           );
           if (submitted) {
@@ -356,11 +367,23 @@ export function EntryExamRunner({
         setSubmitting(false);
       }
     },
-    [disableRemoteEval, draftSync, examId, maxScores, spec.passingScorePercent, spec.title, t, tSync],
+    [disableRemoteEval, draftSync, examId, liveRoomId, liveRoomPin, maxScores, spec.passingScorePercent, spec.title, t, tSync],
   );
+
+  React.useEffect(() => {
+    if (previewMode || disableRemoteEval || !isExamActive || !liveRoomId) return;
+    void api
+      .post(`/mock/live-rooms/${encodeURIComponent(liveRoomId)}/progress`, {
+        currentSkill: activePart,
+        answeredCount,
+        status: "in_progress",
+      })
+      .catch(() => {});
+  }, [previewMode, disableRemoteEval, isExamActive, liveRoomId, activePart, answeredCount]);
 
   const handleViolation = React.useCallback(
     (event: string) => {
+      if (previewMode) return;
       const nextEntry = { event, at: new Date().toISOString() };
       const nextList = [...violationsRef.current, nextEntry];
       violationsRef.current = nextList;
@@ -369,6 +392,9 @@ export function EntryExamRunner({
 
       const exceeded = maxViolations > 0 && nextCount >= maxViolations;
       if (exceeded) {
+        if (typeof window !== "undefined") {
+          window.getSelection?.()?.removeAllRanges?.();
+        }
         setAutoSubmittedByViolations(true);
       }
 
@@ -389,6 +415,8 @@ export function EntryExamRunner({
               count: nextCount,
               maxViolations,
               autoSubmitted: exceeded,
+              ...(liveRoomId ? { roomId: liveRoomId } : {}),
+              ...(liveRoomPin ? { roomPin: liveRoomPin } : {}),
             },
             { keepalive: true },
           )
@@ -399,7 +427,7 @@ export function EntryExamRunner({
         void handleSubmit(true);
       }
     },
-    [disableRemoteEval, examId, spec.title, maxViolations, handleSubmit, t],
+    [previewMode, disableRemoteEval, examId, spec.title, maxViolations, liveRoomId, liveRoomPin, handleSubmit, t],
   );
 
   const handleNavigationBlocked = React.useCallback(() => {
@@ -411,7 +439,7 @@ export function EntryExamRunner({
   }, [tLocker]);
 
   const handleStart = () => {
-    requestDocumentFullscreenSafe();
+    if (!previewMode) requestDocumentFullscreenSafe();
     draftSync.clearDraft();
     setSessionId(`entry-exam-${Date.now()}`);
     violationsRef.current = [];
@@ -506,7 +534,12 @@ export function EntryExamRunner({
         prompt: item.sourceText,
         userAnswer: item.userAnswer,
         modelAnswer: item.modelTranslation,
-        status: item.verdict,
+        status:
+          item.verdict === "pending"
+            ? ("pending" as const)
+            : item.verdict === "unanswered" || !(item.userAnswer ?? "").trim()
+              ? ("unanswered" as const)
+              : item.verdict,
         scoreText: item.verdict === "pending" ? t("entryPendingShort") : `${item.score}/${item.maxScore}`,
         explanation: item.feedback,
         isTranslation: true,
@@ -521,29 +554,41 @@ export function EntryExamRunner({
         prompt: item.sourceText,
         userAnswer: item.userAnswer,
         modelAnswer: item.modelTranslation,
-        status: item.verdict,
+        status:
+          item.verdict === "pending"
+            ? ("pending" as const)
+            : item.verdict === "unanswered" || !(item.userAnswer ?? "").trim()
+              ? ("unanswered" as const)
+              : item.verdict,
         scoreText: item.verdict === "pending" ? t("entryPendingShort") : `${item.score}/${item.maxScore}`,
         explanation: item.feedback,
         isTranslation: true,
         errorHighlights: item.errorHighlights,
       })),
-      ...(result.parts.partC?.items ?? []).map((item) => ({
-        id: item.id,
-        number: reviewNum++,
-        partKey: "partC",
-        partLabel: t("entryPartC"),
-        badgeText: item.subsectionLabel || item.kind.replace("_", " "),
-        prompt: item.prompt,
-        userAnswer: formatAnswerValue(item.userAnswer),
-        modelAnswer: formatAnswerValue(item.correctAnswer),
-        status: item.isCorrect
-          ? ("correct" as const)
-          : item.score > 0
-            ? ("partial" as const)
-            : ("incorrect" as const),
-        scoreText: `${item.score}/${item.maxScore}`,
-        explanation: item.explanation,
-      })),
+      ...(result.parts.partC?.items ?? []).map((item) => {
+        const formattedUser = formatAnswerValue(item.userAnswer);
+        return {
+          id: item.id,
+          number: reviewNum++,
+          partKey: "partC",
+          partLabel: t("entryPartC"),
+          badgeText: item.kind.replace("_", " ").toUpperCase(),
+          topicTag: item.subsectionLabel,
+          prompt: item.prompt,
+          userAnswer: formattedUser,
+          modelAnswer: formatAnswerValue(item.correctAnswer),
+          acceptedAnswers: item.acceptedAnswers,
+          status: item.isCorrect
+            ? ("correct" as const)
+            : !formattedUser.trim()
+              ? ("unanswered" as const)
+              : item.score > 0
+                ? ("partial" as const)
+                : ("incorrect" as const),
+          scoreText: `${item.score}/${item.maxScore}`,
+          explanation: item.explanation,
+        };
+      }),
       ...(result.parts.partD?.items ?? []).map((item) => ({
         id: item.id,
         number: reviewNum++,
@@ -553,7 +598,12 @@ export function EntryExamRunner({
         prompt: item.prompt,
         userAnswer: item.userAnswer,
         modelAnswer: item.correctAnswer,
-        status: (item.isCorrect ? "correct" : "incorrect") as "correct" | "incorrect",
+        acceptedAnswers: item.acceptedAnswers,
+        status: item.isCorrect
+          ? ("correct" as const)
+          : !(item.userAnswer ?? "").trim()
+            ? ("unanswered" as const)
+            : ("incorrect" as const),
         scoreText: `${item.score}/${item.maxScore}`,
         explanation: item.explanation,
       })),
@@ -572,10 +622,10 @@ export function EntryExamRunner({
           <div
             role="alert"
             data-testid="entry-auto-submitted-banner"
-            className="flex items-start gap-2.5 rounded-card border border-danger-border bg-danger-bg p-4 text-sm font-medium text-danger"
+            className="flex select-none items-start gap-2.5 rounded-card border border-danger-border bg-danger-bg p-4 text-sm font-medium text-danger selection:bg-danger/15 selection:text-danger"
           >
             <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <span>
+            <span className="bg-transparent text-danger">
               {t("autoSubmittedByViolations", { count: Math.max(result.violationsCount, maxViolations), max: maxViolations })}
             </span>
           </div>
@@ -671,11 +721,15 @@ export function EntryExamRunner({
 
   return (
     <ExamLocker
-      active={isExamActive}
-      clientLockdown
+      active={isExamActive && !previewMode}
+      clientLockdown={!previewMode}
       maxViolations={maxViolations}
       violationCount={violations.length}
       onMaxViolations={() => {
+        if (previewMode) return;
+        if (typeof window !== "undefined") {
+          window.getSelection?.()?.removeAllRanges?.();
+        }
         setAutoSubmittedByViolations(true);
         void handleSubmit(true);
       }}
@@ -692,34 +746,42 @@ export function EntryExamRunner({
         <div className="sticky top-0 z-30 rounded-t-card bg-surface/95 shadow-xs backdrop-blur-sm">
           <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
-              <Badge variant="brand" size="sm">{t("entryExamBadge")}</Badge>
+              <Badge variant={previewMode ? "info" : "brand"} size="sm">
+                {previewMode ? t("staffPreviewBadge") : t("entryExamBadge")}
+              </Badge>
               <h2 className="truncate text-sm font-bold text-fg">{spec.title}</h2>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <ExamSyncPill
-                status={draftSync.status}
-                onRetry={() => void draftSync.flushPending()}
-              />
-              <span
-                data-testid="entry-violation-count"
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums",
-                  highViolationRisk
-                    ? "border-danger-border bg-danger-bg text-danger"
-                    : violations.length > 0
-                      ? "border-warning-border bg-warning-bg text-warning"
-                      : "border-border bg-bg-subtle text-fg-muted",
-                )}
-              >
-                <ShieldAlert className="size-3.5" aria-hidden />
-                {t("violationsFraction", { count: violations.length, max: maxViolations })}
-              </span>
+              {!previewMode && (
+                <>
+                  <ExamSyncPill
+                    status={draftSync.status}
+                    onRetry={() => void draftSync.flushPending()}
+                  />
+                  <span
+                    data-testid="entry-violation-count"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums",
+                      highViolationRisk
+                        ? "border-danger-border bg-danger-bg text-danger"
+                        : violations.length > 0
+                          ? "border-warning-border bg-warning-bg text-warning"
+                          : "border-border bg-bg-subtle text-fg-muted",
+                    )}
+                  >
+                    <ShieldAlert className="size-3.5" aria-hidden />
+                    {t("violationsFraction", { count: violations.length, max: maxViolations })}
+                  </span>
+                </>
+              )}
               <IsolatedCountdownTimer
                 key={timerKey}
-                active={isExamActive}
+                active={isExamActive && !previewMode}
                 initialSeconds={timerInitialSeconds}
                 testId="entry-exam-timer"
-                onExpire={() => void handleSubmit(true)}
+                onExpire={() => {
+                  if (!previewMode) void handleSubmit(true);
+                }}
                 onSnapshot={draftSync.persistTimerSnapshot}
               />
               <Button
