@@ -718,6 +718,7 @@ export interface GeExamEvaluationResult {
           correctAnswer: string;
           acceptedAnswers?: string[];
           isCorrect: boolean;
+          status?: "correct" | "partial" | "incorrect" | "unanswered";
           score: number;
           maxScore: number;
           explanation: string;
@@ -737,6 +738,7 @@ export interface GeExamEvaluationResult {
           correctAnswer: string;
           acceptedAnswers?: string[];
           isCorrect: boolean;
+          status?: "correct" | "partial" | "incorrect" | "unanswered";
           score: number;
           maxScore: number;
           explanation: string;

@@ -308,4 +308,247 @@ describe("EntryExamResultsView — Review Filters, GE Columns, Override, Finaliz
     });
     expect(apiMocks.post).toHaveBeenCalledWith("/exams/ge-exam-1/results/finalize", {});
   });
+
+  it("auto-saves unsaved dirty override edits before Finish & Finalize and opens Results Ready modal with score delta & export links", async () => {
+    apiMocks.get.mockImplementation(async (url: string) => {
+      if (url === "/exams/ge-exam-1/results") return makeGeResults();
+      if (url === "/exams/ge-exam-1/attempts/att-1") {
+        return {
+          id: "att-1",
+          totalScore: 20,
+          originalTotalScore: 20,
+          maxScore: 25,
+          percent: 80,
+          passed: true,
+          reviewStatus: "appeal_pending",
+          parts: {
+            writing: {
+              items: [
+                {
+                  id: "wr-1",
+                  sourceText: "Men har kuni ingliz tilini o'rganaman.",
+                  userAnswer: "I learn English every day.",
+                  correctAnswer: "I study English every day.",
+                  status: "partial",
+                  score: 0.5,
+                  maxScore: 1,
+                  scorePercent: 50,
+                  gradedBy: "fallback",
+                  appealStatus: "pending",
+                  appealNote: "Synonym check",
+                },
+              ],
+            },
+          },
+        };
+      }
+      return {};
+    });
+
+    const callOrder: string[] = [];
+    apiMocks.patch.mockImplementation(async (url: string) => {
+      callOrder.push(`PATCH:${url}`);
+      return { totalScore: 22, maxScore: 25, percent: 88 };
+    });
+    apiMocks.post.mockImplementation(async (url: string) => {
+      callOrder.push(`POST:${url}`);
+      return {
+        attemptId: "att-1",
+        studentName: "Aziza Karimova",
+        totalScore: 22,
+        originalTotalScore: 20,
+        maxScore: 25,
+        percent: 88,
+        reviewStatus: "finalized",
+        finalizedAt: "2026-12-28T12:30:00Z",
+      };
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        React.createElement(
+          QueryClientProvider,
+          { client: qc },
+          React.createElement(EntryExamResultsView, { examId: "ge-exam-1" }),
+        ),
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    // Open review panel and edit without clicking Save Override
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="entry-review-btn-att-1"]')!.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    const pctInput = host.querySelector<HTMLInputElement>('[data-testid="entry-override-percent-wr-1"]')!;
+    const commentInput = host.querySelector<HTMLInputElement>('[data-testid="entry-override-comment-wr-1"]')!;
+    await act(async () => {
+      setInputValue(pctInput, "100");
+      setInputValue(commentInput, "Accepted on review.");
+    });
+
+    expect(host.querySelector('[data-testid="entry-unsaved-edits-badge"]')).not.toBeNull();
+
+    // Click Finish & Finalize directly -> must PATCH override first, then POST finalize, then open Results Ready modal
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="entry-panel-finalize-btn"]')!.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    expect(callOrder).toEqual([
+      "PATCH:/exams/ge-exam-1/attempts/att-1/override",
+      "POST:/exams/ge-exam-1/attempts/att-1/finalize",
+    ]);
+    expect(apiMocks.patch).toHaveBeenCalledWith(
+      "/exams/ge-exam-1/attempts/att-1/override",
+      expect.objectContaining({ itemId: "wr-1", part: "writing", scorePercent: 100, teacherComment: "Accepted on review." }),
+    );
+
+    // Results Ready modal appears with delta and authenticated download links
+    const modal = host.querySelector('[data-testid="results-ready-modal"]');
+    expect(modal).not.toBeNull();
+    expect(host.querySelector('[data-testid="results-ready-delta"]')?.textContent).toContain("80% → 88%");
+    expect(host.querySelector('[data-testid="results-ready-download-xlsx"]')?.getAttribute("href")).toBe(
+      "/api/backend/exams/ge-exam-1/attempts/att-1/export?format=xlsx",
+    );
+    expect(host.querySelector('[data-testid="results-ready-download-pdf"]')?.getAttribute("href")).toBe(
+      "/api/backend/exams/ge-exam-1/attempts/att-1/export?format=pdf",
+    );
+  });
+
+  it("aborts Finish & Finalize and displays an inline alert if saving dirty overrides fails", async () => {
+    apiMocks.get.mockImplementation(async (url: string) => {
+      if (url === "/exams/ge-exam-1/results") return makeGeResults();
+      if (url === "/exams/ge-exam-1/attempts/att-1") {
+        return {
+          id: "att-1",
+          totalScore: 20,
+          maxScore: 25,
+          percent: 80,
+          passed: true,
+          reviewStatus: "appeal_pending",
+          parts: {
+            writing: {
+              items: [
+                {
+                  id: "wr-1",
+                  sourceText: "Prompt",
+                  userAnswer: "Answer",
+                  correctAnswer: "Model",
+                  status: "partial",
+                  score: 0.5,
+                  maxScore: 1,
+                  scorePercent: 50,
+                  gradedBy: "fallback",
+                },
+              ],
+            },
+          },
+        };
+      }
+      return {};
+    });
+    apiMocks.patch.mockRejectedValueOnce(new Error("Network error"));
+    apiMocks.post.mockResolvedValue({});
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        React.createElement(
+          QueryClientProvider,
+          { client: qc },
+          React.createElement(EntryExamResultsView, { examId: "ge-exam-1" }),
+        ),
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="entry-review-btn-att-1"]')!.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    const pctInput = host.querySelector<HTMLInputElement>('[data-testid="entry-override-percent-wr-1"]')!;
+    await act(async () => {
+      setInputValue(pctInput, "90");
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="entry-panel-finalize-btn"]')!.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    // Finalize MUST be aborted, inline alert shown, modal NOT opened, draft preserved
+    expect(apiMocks.post).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="entry-finalize-error"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="results-ready-modal"]')).toBeNull();
+    expect(host.querySelector('[data-testid="entry-unsaved-edits-badge"]')).not.toBeNull();
+  });
+
+  it("supports room-scoped ?room=<roomId> filtering and opens Results Ready modal on bulk Finish & Finalize", async () => {
+    const roomData = makeGeResults();
+    roomData.filters = {
+      ...roomData.filters,
+      roomId: "room-42",
+      roomPin: "654321",
+      roomTitle: "Friday Live",
+    } as typeof roomData.filters;
+    apiMocks.get.mockResolvedValue(roomData);
+    apiMocks.post.mockResolvedValue({
+      examId: "ge-exam-1",
+      roomId: "room-42",
+      finalizedCount: 2,
+      finalizedAt: "2026-12-28T13:00:00Z",
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        React.createElement(
+          QueryClientProvider,
+          { client: qc },
+          React.createElement(EntryExamResultsView, { examId: "ge-exam-1", initialRoomId: "room-42" }),
+        ),
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    expect(apiMocks.get).toHaveBeenCalledWith(
+      "/exams/ge-exam-1/results",
+      expect.objectContaining({ room: "room-42" }),
+    );
+    expect(host.querySelector('[data-testid="entry-room-filter-banner"]')?.textContent).toContain("654321");
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="bulk-finalize-btn"]')!.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    expect(apiMocks.post).toHaveBeenCalledWith("/exams/ge-exam-1/results/finalize", { roomId: "room-42" });
+    expect(host.querySelector('[data-testid="results-ready-modal"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="results-ready-download-xlsx"]')?.getAttribute("href")).toBe(
+      "/api/backend/exams/ge-exam-1/results/export?format=xlsx&room=room-42&attempt_scope=first",
+    );
+    expect(host.querySelector('[data-testid="results-ready-download-pdf"]')?.getAttribute("href")).toBe(
+      "/api/backend/exams/ge-exam-1/results/export?format=pdf&room=room-42&attempt_scope=first",
+    );
+  });
 });

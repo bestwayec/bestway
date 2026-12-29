@@ -63,12 +63,15 @@ def get_entry_exam_results_data(
     exam_id: str,
     *,
     group_id: str | None = None,
+    room_id: str | None = None,
     status_filter: str | None = None,
     attempt_scope: str = "first",
     review_filter: str | None = None,
     include_details: bool = False,
 ) -> dict[str, Any]:
-    """Fetch GE & Entry Exam results with zero N+1 queries, teacher/admin RBAC, review filters, and summary aggregates."""
+    """Fetch GE & Entry Exam results with zero N+1 queries, teacher/admin RBAC, room/review filters, and summary aggregates."""
+    from . import live_exam_service
+
     role = getattr(actor, "role", None)
     if role not in ("teacher", "admin", "super_admin"):
         raise ContractAPIException("FORBIDDEN", "Teacher or admin access required.", 403)
@@ -106,14 +109,19 @@ def get_entry_exam_results_data(
         passing_pct = float(spec.get("passingScorePercent") or meta.get("passingScorePercent") or 68.0)
 
     clean_group_id = (group_id or "").strip() or None
-    selected_group_name = "All Groups"
+    clean_room_id = (room_id or "").strip() or None
+    resolved_room = None
+    if clean_room_id:
+        resolved_room = live_exam_service.resolve_authorized_room_for_exam(actor, test.id, clean_room_id)
+
+    selected_group_name = f"Room PIN {resolved_room['pin']}" if resolved_room else "All Groups"
     if clean_group_id:
         grp = Group.objects.filter(id=clean_group_id).first()
         if grp is None:
             raise ContractAPIException("GROUP_NOT_FOUND", "Group not found.", 404)
         if role == "teacher" and grp.teacher_id != actor.id:
             raise ContractAPIException("FORBIDDEN", "You do not have access to this group.", 403)
-        selected_group_name = grp.name
+        selected_group_name = f"{grp.name} (PIN {resolved_room['pin']})" if resolved_room else grp.name
 
     # Single query with select_related("student", "group") — zero N+1!
     qs = (
@@ -121,19 +129,26 @@ def get_entry_exam_results_data(
         .select_related("student", "group")
         .order_by("submitted_at", "id")
     )
+    if resolved_room is not None:
+        qs = qs.filter(room_pin=resolved_room["pin"])
     if clean_group_id:
         qs = qs.filter(group_id=clean_group_id)
-    elif role == "teacher":
+    elif role == "teacher" and resolved_room is None:
         owned_group_ids = list(Group.objects.filter(teacher_id=actor.id).values_list("id", flat=True))
         owns_exam = entry_exam_grading._teacher_owns_exam_or_room(actor.id, test.id)
-        if owned_group_ids and owns_exam:
-            qs = qs.filter(Q(group_id__in=owned_group_ids) | Q(group_id__isnull=True))
-        elif owned_group_ids:
-            qs = qs.filter(group_id__in=owned_group_ids)
-        elif owns_exam:
-            qs = qs.filter(group_id__isnull=True)
-        else:
-            qs = qs.none()
+        hosted_pins = live_exam_service.hosted_live_room_pins(actor.id, test.id)
+        q_filter = Q()
+        has_scope = False
+        if owned_group_ids:
+            q_filter |= Q(group_id__in=owned_group_ids)
+            has_scope = True
+        if owns_exam:
+            q_filter |= Q(group_id__isnull=True)
+            has_scope = True
+        if hosted_pins:
+            q_filter |= Q(room_pin__in=hosted_pins)
+            has_scope = True
+        qs = qs.filter(q_filter) if has_scope else qs.none()
 
     all_attempts = list(qs)
     scoped = _select_scoped_attempts(all_attempts, attempt_scope)
@@ -149,7 +164,8 @@ def get_entry_exam_results_data(
     elif norm_status == "pending":
         scoped = [a for a in scoped if _is_pending(a)]
 
-    # Compute review-filter badge counts before applying review_filter
+    # Compute unfiltered review-filter badge counts before applying review_filter
+    unfiltered_total = len(scoped)
     pending_appeals_submissions = 0
     fallback_submissions = 0
     finalized_submissions = 0
@@ -284,6 +300,9 @@ def get_entry_exam_results_data(
         "filters": {
             "groupId": clean_group_id,
             "groupName": selected_group_name,
+            "roomId": resolved_room["id"] if resolved_room else None,
+            "roomPin": resolved_room["pin"] if resolved_room else None,
+            "roomTitle": resolved_room["title"] if resolved_room else None,
             "status": norm_status,
             "reviewFilter": norm_review,
             "attemptScope": attempt_scope,
@@ -291,6 +310,7 @@ def get_entry_exam_results_data(
         "groups": groups_list,
         "summary": {
             "total": total_students,
+            "unfilteredTotal": unfiltered_total,
             "passed": passed_count,
             "failed": failed_count,
             "pending": pending_count,

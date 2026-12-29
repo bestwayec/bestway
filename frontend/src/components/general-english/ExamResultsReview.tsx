@@ -108,6 +108,7 @@ export function parsePromptPrefixes(rawText: string): ParsedPromptPrefixes {
 
 export function resolveEffectiveStatus(item: ReviewItemViewModel): ReviewItemStatus {
   if (item.status === "pending") return "pending";
+  if (item.gradedBy === "teacher" && item.status !== "unanswered") return item.status;
   if (item.status === "unanswered") return "unanswered";
   if (!(item.userAnswer ?? "").trim()) return "unanswered";
   return item.status;
@@ -554,16 +555,15 @@ export function ExamResultsReview({
           <span>{t("fallbackBanner", { count: fallbackCount })}</span>
         </div>
       )}
-      {(finalized || pdfUrl) && (
+      {finalized && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-field border border-success-border bg-success-bg/30 px-3 py-2 text-xs">
-          {finalized && (
-            <span data-testid={`${testIdPrefix}-finalized-note`} className="font-semibold text-success">
-              {t("reviewFinalized")}
-            </span>
-          )}
-          {finalized && pdfUrl && (
+          <span data-testid={`${testIdPrefix}-finalized-note`} className="font-semibold text-success">
+            {t("reviewFinalized")}
+          </span>
+          {pdfUrl && (
             <a
               href={pdfUrl}
+              download
               data-testid={`${testIdPrefix}-download-pdf`}
               className="inline-flex min-h-8 items-center gap-1 rounded-field border border-border bg-surface px-3 font-semibold text-fg hover:border-brand/60"
             >

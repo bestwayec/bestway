@@ -422,6 +422,42 @@ export function GeneralEnglishExamRunner({
     [result?.attemptId, result?.examId, selectedExamId],
   );
 
+  // Sync student final view automatically once a teacher overrides scores or clicks Finish & Finalize.
+  React.useEffect(() => {
+    const targetExamId = result?.examId || selectedExamId;
+    const targetAttemptId = result?.attemptId;
+    if (disableRemoteEval || !targetExamId || !targetAttemptId) return;
+    if (result?.reviewStatus === "finalized") return;
+
+    const syncAttempt = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void api
+        .get<Partial<GeExamEvaluationResult>>(
+          `/exams/${encodeURIComponent(targetExamId)}/attempts/${encodeURIComponent(targetAttemptId)}`,
+        )
+        .then((fresh) => {
+          if (!fresh || !fresh.attemptId) return;
+          setResult((prev) => {
+            if (!prev || prev.attemptId !== fresh.attemptId) return prev;
+            return {
+              ...prev,
+              ...fresh,
+              ieltsReadiness: fresh.ieltsReadiness ?? prev.ieltsReadiness,
+              parts: fresh.parts ?? prev.parts,
+            };
+          });
+        })
+        .catch(() => {});
+    };
+
+    const intervalId = window.setInterval(syncAttempt, 12_000);
+    window.addEventListener("focus", syncAttempt);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", syncAttempt);
+    };
+  }, [disableRemoteEval, result?.attemptId, result?.examId, result?.reviewStatus, selectedExamId]);
+
   const handleStartExam = () => {
     if (!previewMode) requestDocumentFullscreenSafe();
     draftClearedRef.current = false;
@@ -582,9 +618,11 @@ export function GeneralEnglishExamRunner({
         acceptedAnswers: item.acceptedAnswers,
         status: item.isCorrect
           ? ("correct" as const)
-          : !(item.userAnswer ?? "").trim()
-            ? ("unanswered" as const)
-            : ("incorrect" as const),
+          : item.status === "partial"
+            ? ("partial" as const)
+            : !(item.userAnswer ?? "").trim()
+              ? ("unanswered" as const)
+              : ("incorrect" as const),
         explanation: item.explanation,
         gradedBy: item.gradedBy,
         score: item.score,
@@ -607,9 +645,11 @@ export function GeneralEnglishExamRunner({
         acceptedAnswers: item.acceptedAnswers,
         status: item.isCorrect
           ? ("correct" as const)
-          : !(item.userAnswer ?? "").trim()
-            ? ("unanswered" as const)
-            : ("incorrect" as const),
+          : item.status === "partial"
+            ? ("partial" as const)
+            : !(item.userAnswer ?? "").trim()
+              ? ("unanswered" as const)
+              : ("incorrect" as const),
         explanation: item.explanation,
         gradedBy: item.gradedBy,
         score: item.score,

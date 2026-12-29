@@ -7,6 +7,20 @@ BestWay / GRAND EDUCATION platformasining asosiy yo'nalishlari — Faqat Writing
 
 ## Bajarildi
 
+### 101-BLOK: Post-PR #280 Full Audit, Teacher Finish-to-Export Flow, Live Room Handoff & Bug Closure (branch `fix/post-pr280-full-audit-and-bug-closure`)
+- **Backend Bug Closure & Room-Scoped RBAC (`live_exam_service.py`, `entry_exam_grading.py`, `assessment_views.py`, `entry_exam_export.py`, 0 new migrations)**:
+  - Replaced broken `from apps.core.models import LiveExamRoom` imports (non-existent model) with real `"LiveExamSession"` SQL helpers (`get_live_room_pin_for_id`, `teacher_hosts_live_room`, `hosted_live_room_pins`, `resolve_authorized_room_for_exam`), fixing `room_pin` persistence on both GE `evaluate-exam` and Entry Exam `entry-submit` as well as host-teacher RBAC for admin-imported exams.
+  - Added full `?room=<roomId>` filtering across `GET /exams/:id/results`, `GET /exams/:id/results/export`, and `POST /exams/:id/results/finalize` with strict staff RBAC (403 for other teachers and students; 0 new migrations via existing `EntryExamAttempt.room_pin` + `LiveExamSession.pin`).
+  - Added `summary.unfilteredTotal` so the `All (N)` review tab never drifts when filters change, and ensured `finalize_exam_attempt` + `bulk_finalize_exam_attempts` persist all recalculated score fields in `update_fields`.
+- **Teacher Finish-to-Export Flow, Live Room Handoff & Frontend Fixes (`EntryExamResultsView.tsx`, `live-exam-room-panel.tsx`, `ExamResultsReview.tsx`, `GeneralEnglishExamRunner.tsx`, `EntryExamRunner.tsx`, `route.ts`, `entry-results/page.tsx`, `en.json`, `uz.json`)**:
+  - Tracked dirty item overrides per attempt in `EntryExamResultsView.tsx` so `Finish & Finalize` (single-row, in-panel, or bulk) automatically saves pending edits atomically first and aborts with an inline `role="alert"` error if validation or save fails (zero silent edit drops).
+  - Added instant **`Results Ready` / `Natijalar tayyor`** modal right after single-row or bulk `Finish & Finalize` with final score, original->final delta, timestamp, lock confirmation, and 1-click authenticated `.xlsx`/`.pdf` download buttons.
+  - Added closed-room **`Review Grades & Export Results`** (`Baholarni ko‘rib yakunlash`) handoff banner in `LiveExamRoomPanel` linking to `/exam-builder/<examId>/entry-results?room=<roomId>` without auto-finalizing student grades.
+  - Fixed empty finalized green box before finalization in `ExamResultsReview.tsx`, multi-gap array formatting and status->percent sync in `EntryExamResultsView.tsx`, binary export proxy `Content-Length` + 30s timeout in `route.ts`, and visibility-aware student final-view sync in `GeneralEnglishExamRunner.tsx` and `EntryExamRunner.tsx`.
+- **Verification**:
+  - Backend: `manage.py check --settings=config.settings.test` (0 issues), `makemigrations --check --dry-run` (0 new migrations), `pytest` (targeted suites + new Live Room RBAC & room-scope test) — **36 passed**.
+  - Frontend: `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), `npm test` — **213/213** test files, **1,412/1,412** tests passed (including EN/UZ parity, hardcoded-text, design-system, SEO, Finish-to-Export, and Live Room handoff tests), `npm run build` — **104/104** static pages built cleanly.
+
 ### 100-BLOK: GE Grading Fixes #1–#5, Appeals, Teacher Override, Finalize & Excel/PDF Exports (PR #280, branch `feat/ge-grading-fixes-appeals-override-and-export`)
 - **M1 — Grading Fixes #1–#5 (`general_english_checker.py`, `entry_exam_grading.py`, `fix_exam_item_53.py`)**:
   - Added `gradedBy` (`ai` | `fallback` | `auto` | `teacher`), numeric `score`/`scorePercent`, strict numeric/percentage/fraction/year verification (capping contradictions even if AI scores high), upgraded fallback matcher (boilerplate, curated synonyms, omissions, future tense), and #53 dangling comparison fix + `fix_exam_item_53` management command (dry-run default). Merged cleanly with `#279` JSON mode & non-blocking 18s batch deadline.
