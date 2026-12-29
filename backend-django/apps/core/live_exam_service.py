@@ -314,6 +314,104 @@ def is_participant_in_closed_room(
         return cursor.fetchone() is not None
 
 
+def get_live_room_pin_for_id(room_id: str | None) -> str:
+    """Resolve the 6-digit PIN for a LiveExamSession ID (returns '' if missing)."""
+    clean_room = (room_id or "").strip()
+    if not clean_room or not _live_tables_exist():
+        return ""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT "pin" FROM "LiveExamSession" WHERE "id"=%s LIMIT 1',
+            [clean_room],
+        )
+        row = cursor.fetchone()
+        return str(row[0]).strip() if row and row[0] else ""
+
+
+def teacher_hosts_live_room(
+    teacher_id: str | None,
+    exam_id: str | None,
+    room_pin: str = "",
+) -> bool:
+    """Return True if teacher_id hosted a LiveExamSession for exam_id (and matching room_pin if provided)."""
+    if not teacher_id or not exam_id or not _live_tables_exist():
+        return False
+    clean_pin = (room_pin or "").strip()
+    with connection.cursor() as cursor:
+        if clean_pin:
+            cursor.execute(
+                """
+                SELECT 1
+                FROM "LiveExamSession"
+                WHERE "teacher_id"=%s AND "exam_id"=%s AND "pin"=%s
+                LIMIT 1
+                """,
+                [str(teacher_id), str(exam_id), clean_pin],
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT 1
+                FROM "LiveExamSession"
+                WHERE "teacher_id"=%s AND "exam_id"=%s
+                LIMIT 1
+                """,
+                [str(teacher_id), str(exam_id)],
+            )
+        return cursor.fetchone() is not None
+
+
+def hosted_live_room_pins(teacher_id: str | None, exam_id: str | None) -> list[str]:
+    """Return all distinct non-empty LiveExamSession PINs hosted by teacher_id for exam_id."""
+    if not teacher_id or not exam_id or not _live_tables_exist():
+        return []
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT DISTINCT "pin"
+            FROM "LiveExamSession"
+            WHERE "teacher_id"=%s AND "exam_id"=%s AND "pin" IS NOT NULL AND "pin" <> ''
+            """,
+            [str(teacher_id), str(exam_id)],
+        )
+        return [str(r[0]).strip() for r in cursor.fetchall() if r and r[0]]
+
+
+def resolve_authorized_room_for_exam(actor, exam_id: str, room_id: str) -> dict:
+    """Resolve a LiveExamSession scoped to exam_id and enforce staff RBAC (admin/super_admin or room host)."""
+    role = getattr(actor, "role", None)
+    if role not in ("teacher", "admin", "super_admin"):
+        raise ContractAPIException("FORBIDDEN", "Teacher or admin access required.", 403)
+    clean_room = (room_id or "").strip()
+    if not clean_room or not _live_tables_exist():
+        raise ContractAPIException("LIVE_ROOM_NOT_FOUND", "Live exam room not found.", 404)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT "id", "pin", "exam_id", "teacher_id", "title", "status"
+            FROM "LiveExamSession"
+            WHERE ("id"=%s OR "pin"=%s) AND "exam_id"=%s
+            ORDER BY "created_at" DESC
+            LIMIT 1
+            """,
+            [clean_room, clean_room, str(exam_id)],
+        )
+        row = cursor.fetchone()
+    if not row:
+        raise ContractAPIException("LIVE_ROOM_NOT_FOUND", "Live exam room not found for this exam.", 404)
+    sess_id, pin, sess_exam_id, teacher_id, title, status = row
+    if role == "teacher" and str(teacher_id) != str(getattr(actor, "id", "")):
+        raise ContractAPIException("FORBIDDEN", "You do not have access to this live exam room.", 403)
+    return {
+        "id": str(sess_id),
+        "pin": str(pin or "").strip(),
+        "examId": str(sess_exam_id),
+        "teacherId": str(teacher_id),
+        "title": str(title or "").strip(),
+        "status": str(status or ""),
+    }
+
+
 def record_ge_violation_for_live_room(
     student_id: str | None,
     exam_id: str | None,

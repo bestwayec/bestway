@@ -4,14 +4,17 @@ import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import {
+  AlertCircle,
   ArrowLeft,
   CheckCircle2,
   Eye,
   Lock,
   FileSpreadsheet,
   FileText,
+  Radio,
   Save,
   ShieldAlert,
+  X,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -32,6 +35,7 @@ export interface EntryExamResultRow {
   studentName: string;
   groupId: string | null;
   groupName: string;
+  roomPin?: string;
   partAScore: number;
   partAMax: number;
   partBScore: number;
@@ -40,6 +44,8 @@ export interface EntryExamResultRow {
   partCMax: number;
   partDScore: number;
   partDMax: number;
+  originalTotalScore?: number;
+  scoreDelta?: number;
   totalScore: number;
   maxScore: number;
   percent: number;
@@ -48,6 +54,8 @@ export interface EntryExamResultRow {
   gradingStatus: string;
   violations: number;
   submittedAt: string;
+  finalizedAt?: string | null;
+  finalizedAtIso?: string | null;
   grammarScore?: number;
   readingScore?: number;
   writingScore?: number;
@@ -78,12 +86,16 @@ export interface EntryExamResultsResponse {
   filters: {
     groupId: string | null;
     groupName: string;
+    roomId?: string | null;
+    roomPin?: string | null;
+    roomTitle?: string | null;
     status: string;
     attemptScope: string;
   };
   groups: Array<{ id: string; name: string }>;
   summary: {
     total: number;
+    unfilteredTotal?: number;
     passed: number;
     failed: number;
     passRate: number;
@@ -102,11 +114,12 @@ export interface EntryExamResultsResponse {
 export function buildEntryExportUrl(
   examId: string,
   format: "xlsx" | "pdf",
-  filters: { groupId?: string; status?: string; attemptScope?: string; reviewFilter?: string },
+  filters: { groupId?: string; roomId?: string | null; status?: string; attemptScope?: string; reviewFilter?: string },
 ): string {
   const params = new URLSearchParams();
   params.set("format", format);
   if (filters.groupId) params.set("group_id", filters.groupId);
+  if (filters.roomId) params.set("room", filters.roomId);
   if (filters.status && filters.status !== "all") params.set("status", filters.status);
   params.set("attempt_scope", filters.attemptScope || "first");
   if (filters.reviewFilter && filters.reviewFilter !== "all") params.set("review_filter", filters.reviewFilter);
@@ -121,8 +134,8 @@ interface ReviewItem {
   id: string;
   prompt?: string;
   sourceText?: string;
-  userAnswer?: string;
-  correctAnswer?: string;
+  userAnswer?: string | string[];
+  correctAnswer?: string | string[];
   modelTranslation?: string;
   status?: string;
   score?: number;
@@ -138,15 +151,61 @@ interface ReviewItem {
 
 interface AttemptDetail {
   id?: string;
+  attemptId?: string;
+  studentName?: string;
   totalScore: number;
+  originalTotalScore?: number;
+  scoreDelta?: number;
   maxScore: number;
   percent: number;
   passed: boolean;
   reviewStatus?: string;
+  finalizedAt?: string | null;
+  finalizedBy?: string | null;
   parts: Record<string, { items?: ReviewItem[] } | undefined>;
 }
 
-type OverrideDraft = { status?: string; percent?: string; comment?: string; resolution?: string };
+interface BulkFinalizeResponse {
+  examId?: string;
+  roomId?: string | null;
+  roomPin?: string | null;
+  finalizedCount?: number;
+  attemptIds?: string[];
+  finalizedAt?: string | null;
+  finalizedBy?: string | null;
+}
+
+interface OverrideDraft {
+  part: string;
+  item: ReviewItem;
+  status?: string;
+  percent?: string;
+  comment?: string;
+  resolution?: string;
+}
+
+type ResultsReadyState =
+  | {
+      mode: "single";
+      attemptId: string;
+      studentName: string;
+      totalScore: number;
+      maxScore: number;
+      finalPercent: number;
+      originalPercent: number;
+      finalizedAt: string;
+      xlsxUrl: string;
+      pdfUrl: string;
+      examXlsxUrl: string;
+      examPdfUrl: string;
+    }
+  | {
+      mode: "bulk";
+      finalizedCount: number;
+      finalizedAt: string;
+      xlsxUrl: string;
+      pdfUrl: string;
+    };
 
 const PART_KEYS = ["grammar", "reading", "writing", "partA", "partB", "partC", "partD"] as const;
 
@@ -156,27 +215,82 @@ function itemPercent(item: ReviewItem): number {
   return Math.round(((item.score ?? 0) / max) * 100);
 }
 
-export function EntryExamResultsView({ examId }: { examId: string }) {
+function formatItemAnswer(val: string | string[] | undefined): string {
+  if (Array.isArray(val)) {
+    return val.map((v) => String(v ?? "").trim()).filter(Boolean).join(" / ");
+  }
+  return String(val ?? "").trim();
+}
+
+function formatDisplayTimestamp(raw: string | null | undefined): string {
+  if (!raw) return new Date().toISOString().slice(0, 16).replace("T", " ");
+  return raw.replace("T", " ").slice(0, 16);
+}
+
+function buildOverridePayloadEntry(draft: OverrideDraft): { ok: true; entry: Record<string, unknown> } | { ok: false } {
+  const { item, part } = draft;
+  if (draft.percent !== undefined && draft.percent.trim() === "") {
+    return { ok: false };
+  }
+  const percent = draft.percent !== undefined ? Number(draft.percent) : itemPercent(item);
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+    return { ok: false };
+  }
+  const entry: Record<string, unknown> = {
+    itemId: item.id,
+    part,
+    scorePercent: percent,
+    overrideStatus: draft.status ?? (percent >= 90 ? "correct" : percent >= 40 ? "partial" : "incorrect"),
+    teacherComment: draft.comment ?? item.teacherComment ?? "",
+  };
+  if (draft.resolution) entry.appealResolution = draft.resolution;
+  return { ok: true, entry };
+}
+
+export function EntryExamResultsView({
+  examId,
+  initialRoomId = null,
+}: {
+  examId: string;
+  initialRoomId?: string | null;
+}) {
   const t = useTranslations("entryExamResults");
   const queryClient = useQueryClient();
 
+  const [roomId, setRoomId] = React.useState<string | null>(initialRoomId);
   const [groupId, setGroupId] = React.useState("");
   const [status, setStatus] = React.useState<"all" | "passed" | "failed">("all");
   const [attemptScope, setAttemptScope] = React.useState<"first" | "latest" | "best">("first");
   const [selectedAttemptId, setSelectedAttemptId] = React.useState<string | null>(null);
   const [reviewFilter, setReviewFilter] = React.useState<ReviewFilter>("all");
   const [showAllItems, setShowAllItems] = React.useState(false);
-  const [drafts, setDrafts] = React.useState<Record<string, OverrideDraft>>({});
+  const [draftsByAttempt, setDraftsByAttempt] = React.useState<Record<string, Record<string, OverrideDraft>>>({});
   const [savingItemId, setSavingItemId] = React.useState<string | null>(null);
   const [finalizingId, setFinalizingId] = React.useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = React.useState(false);
+  const [finalizeError, setFinalizeError] = React.useState<string | null>(null);
+  const [resultsReady, setResultsReady] = React.useState<ResultsReadyState | null>(null);
   const [knownTotalCount, setKnownTotalCount] = React.useState<number | null>(null);
 
+  React.useEffect(() => {
+    setRoomId(initialRoomId);
+  }, [initialRoomId]);
+
+  React.useEffect(() => {
+    if (!resultsReady) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setResultsReady(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [resultsReady]);
+
   const resultsQ = useQuery({
-    queryKey: ["entry-exam-results", examId, groupId, status, attemptScope, reviewFilter],
+    queryKey: ["entry-exam-results", examId, groupId, roomId, status, attemptScope, reviewFilter],
     queryFn: () =>
       api.get<EntryExamResultsResponse>(`/exams/${encodeURIComponent(examId)}/results`, {
         ...(groupId ? { group_id: groupId } : {}),
+        ...(roomId ? { room: roomId } : {}),
         ...(status !== "all" ? { status } : {}),
         ...(reviewFilter !== "all" ? { review_filter: reviewFilter } : {}),
         attempt_scope: attemptScope,
@@ -185,7 +299,7 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
 
   React.useEffect(() => {
     if (reviewFilter === "all" && resultsQ.data) {
-      setKnownTotalCount(resultsQ.data.summary.total);
+      setKnownTotalCount(resultsQ.data.summary.unfilteredTotal ?? resultsQ.data.summary.total);
     }
   }, [reviewFilter, resultsQ.data]);
 
@@ -198,47 +312,102 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
       ),
   });
 
-  const exportFilters = { groupId, status, attemptScope, reviewFilter };
+  const exportFilters = { groupId, roomId, status, attemptScope, reviewFilter };
   const xlsxUrl = buildEntryExportUrl(examId, "xlsx", exportFilters);
   const pdfUrl = buildEntryExportUrl(examId, "pdf", exportFilters);
+
+  const activeDrafts = React.useMemo(
+    () => (selectedAttemptId ? (draftsByAttempt[selectedAttemptId] ?? {}) : {}),
+    [draftsByAttempt, selectedAttemptId],
+  );
+  const activeDirtyCount = Object.keys(activeDrafts).length;
+
+  function updateItemDraft(attemptId: string, part: string, item: ReviewItem, patch: Partial<Omit<OverrideDraft, "part" | "item">>) {
+    setFinalizeError(null);
+    setDraftsByAttempt((prev) => {
+      const attemptDrafts = prev[attemptId] ?? {};
+      const existing = attemptDrafts[item.id] ?? { part, item };
+      return {
+        ...prev,
+        [attemptId]: {
+          ...attemptDrafts,
+          [item.id]: { ...existing, part, item, ...patch },
+        },
+      };
+    });
+  }
+
+  function clearAttemptDrafts(attemptId: string, itemId?: string) {
+    setDraftsByAttempt((prev) => {
+      const next = { ...prev };
+      if (!next[attemptId]) return prev;
+      if (itemId) {
+        const copy = { ...next[attemptId] };
+        delete copy[itemId];
+        if (Object.keys(copy).length === 0) delete next[attemptId];
+        else next[attemptId] = copy;
+      } else {
+        delete next[attemptId];
+      }
+      return next;
+    });
+  }
 
   function refreshAll() {
     void queryClient.invalidateQueries({ queryKey: ["entry-exam-attempt-detail", examId] });
     void queryClient.invalidateQueries({ queryKey: ["entry-exam-results", examId] });
   }
 
+  async function saveDirtyOverridesForAttempt(targetAttemptId: string): Promise<boolean> {
+    const attemptDrafts = draftsByAttempt[targetAttemptId];
+    if (!attemptDrafts) return true;
+    const entries = Object.values(attemptDrafts);
+    if (entries.length === 0) return true;
+
+    const overrides: Record<string, unknown>[] = [];
+    for (const draft of entries) {
+      const built = buildOverridePayloadEntry(draft);
+      if (!built.ok) {
+        const msg = t("overrideInvalidAbortFinalize");
+        setFinalizeError(msg);
+        toast.error(msg);
+        return false;
+      }
+      overrides.push(built.entry);
+    }
+
+    try {
+      await api.patch(
+        `/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(targetAttemptId)}/override`,
+        overrides.length === 1 ? overrides[0] : { overrides },
+      );
+      clearAttemptDrafts(targetAttemptId);
+      return true;
+    } catch (e) {
+      const msg = e instanceof ApiError && e.message ? `${t("overrideSaveAbortFinalize")} (${e.message})` : t("overrideSaveAbortFinalize");
+      setFinalizeError(msg);
+      toast.error(msg);
+      return false;
+    }
+  }
+
   async function handleSaveOverride(part: string, item: ReviewItem) {
     if (!selectedAttemptId) return;
-    const draft = drafts[item.id] ?? {};
-    const percent = draft.percent !== undefined ? Number(draft.percent) : itemPercent(item);
-    if (draft.percent !== undefined && draft.percent.trim() === "") {
+    setFinalizeError(null);
+    const draft: OverrideDraft = activeDrafts[item.id] ?? { part, item };
+    const built = buildOverridePayloadEntry(draft);
+    if (!built.ok) {
       toast.error(t("invalidScore"));
       return;
     }
-    if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
-      toast.error(t("invalidScore"));
-      return;
-    }
-    const payload: Record<string, unknown> = {
-      itemId: item.id,
-      part,
-      scorePercent: percent,
-      overrideStatus: draft.status ?? (percent >= 90 ? "correct" : percent >= 40 ? "partial" : "incorrect"),
-      teacherComment: draft.comment ?? item.teacherComment ?? "",
-    };
-    if (draft.resolution) payload.appealResolution = draft.resolution;
     setSavingItemId(item.id);
     try {
       await api.patch(
         `/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(selectedAttemptId)}/override`,
-        payload,
+        built.entry,
       );
       toast.success(t("overrideSaved"));
-      setDrafts((prev) => {
-        const next = { ...prev };
-        delete next[item.id];
-        return next;
-      });
+      clearAttemptDrafts(selectedAttemptId, item.id);
       refreshAll();
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : t("overrideFailed"));
@@ -248,31 +417,95 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
   }
 
   async function handleFinalize(attemptId: string, reopen = false) {
+    setFinalizeError(null);
     setFinalizingId(attemptId);
     try {
-      await api.post(
+      if (!reopen) {
+        const savedOk = await saveDirtyOverridesForAttempt(attemptId);
+        if (!savedOk) return;
+      }
+      const finalizedResp = await api.post<Partial<AttemptDetail> | undefined>(
         `/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/finalize`,
         reopen ? { reopen: true } : {},
       );
       toast.success(reopen ? t("reopened") : t("finalized"));
       refreshAll();
+
+      if (!reopen) {
+        const row = resultsQ.data?.rows.find((r) => r.attemptId === attemptId);
+        const maxScore = Number(finalizedResp?.maxScore ?? row?.maxScore ?? resultsQ.data?.exam.maxScores.total ?? 100);
+        const totalScore = Number(finalizedResp?.totalScore ?? row?.totalScore ?? 0);
+        const origScore = Number(finalizedResp?.originalTotalScore ?? row?.originalTotalScore ?? totalScore);
+        const finalPercent =
+          typeof finalizedResp?.percent === "number"
+            ? Math.round(finalizedResp.percent)
+            : maxScore > 0
+              ? Math.round((totalScore / maxScore) * 100)
+              : Math.round(row?.percent ?? 0);
+        const originalPercent = maxScore > 0 ? Math.round((origScore / maxScore) * 100) : finalPercent;
+        const examExportFilters = { groupId, roomId, status, attemptScope };
+        setResultsReady({
+          mode: "single",
+          attemptId,
+          studentName: String(finalizedResp?.studentName ?? row?.studentName ?? attemptId),
+          totalScore,
+          maxScore,
+          finalPercent,
+          originalPercent,
+          finalizedAt: formatDisplayTimestamp(finalizedResp?.finalizedAt ?? undefined),
+          xlsxUrl: buildAttemptExportUrl(examId, attemptId, "xlsx"),
+          pdfUrl: buildAttemptExportUrl(examId, attemptId, "pdf"),
+          examXlsxUrl: buildEntryExportUrl(examId, "xlsx", examExportFilters),
+          examPdfUrl: buildEntryExportUrl(examId, "pdf", examExportFilters),
+        });
+      }
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : t("finalizeFailed"));
+      const msg = e instanceof ApiError ? e.message : t("finalizeFailed");
+      setFinalizeError(msg);
+      toast.error(msg);
     } finally {
       setFinalizingId(null);
     }
   }
 
   async function handleBulkFinalize() {
+    setFinalizeError(null);
     setBulkBusy(true);
     try {
-      await api.post(`/exams/${encodeURIComponent(examId)}/results/finalize`, {
-        ...(groupId ? { groupId } : {}),
-      });
+      const dirtyAttemptIds = Object.keys(draftsByAttempt).filter(
+        (aid) => Object.keys(draftsByAttempt[aid] ?? {}).length > 0,
+      );
+      for (const aid of dirtyAttemptIds) {
+        const savedOk = await saveDirtyOverridesForAttempt(aid);
+        if (!savedOk) return;
+      }
+
+      const bulkResp = await api.post<BulkFinalizeResponse | undefined>(
+        `/exams/${encodeURIComponent(examId)}/results/finalize`,
+        {
+          ...(groupId ? { groupId } : {}),
+          ...(roomId ? { roomId } : {}),
+        },
+      );
       toast.success(t("bulkFinalized"));
       refreshAll();
+
+      const bulkExportFilters = { groupId, roomId, status, attemptScope };
+      const count =
+        typeof bulkResp?.finalizedCount === "number"
+          ? bulkResp.finalizedCount
+          : (resultsQ.data?.rows.length ?? 0);
+      setResultsReady({
+        mode: "bulk",
+        finalizedCount: count,
+        finalizedAt: formatDisplayTimestamp(bulkResp?.finalizedAt ?? undefined),
+        xlsxUrl: buildEntryExportUrl(examId, "xlsx", bulkExportFilters),
+        pdfUrl: buildEntryExportUrl(examId, "pdf", bulkExportFilters),
+      });
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : t("finalizeFailed"));
+      const msg = e instanceof ApiError ? e.message : t("finalizeFailed");
+      setFinalizeError(msg);
+      toast.error(msg);
     } finally {
       setBulkBusy(false);
     }
@@ -300,7 +533,7 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
   const { summary, exam } = data;
   const maxS = exam.maxScores;
   const isGe = exam.examSubtype === "general_english";
-  const allCount = reviewFilter === "all" ? summary.total : (knownTotalCount ?? summary.total);
+  const allCount = summary.unfilteredTotal ?? (reviewFilter === "all" ? summary.total : (knownTotalCount ?? summary.total));
   const pendingAppealsTotal = summary.pendingAppeals ?? 0;
   const fallbackTotal = summary.fallbackGraded ?? 0;
   const finalizedTotal = summary.finalizedCount ?? 0;
@@ -410,6 +643,48 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
           </div>
         </div>
       </header>
+
+      {roomId && (
+        <div
+          data-testid="entry-room-filter-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-field border border-brand/35 bg-brand-subtle/25 px-3.5 py-2.5 text-xs"
+        >
+          <span className="inline-flex items-center gap-2 font-semibold text-fg">
+            <Radio className="size-3.5 text-brand" aria-hidden />
+            {t("roomFilterBanner", { pin: data.filters.roomPin || roomId })}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid="entry-clear-room-filter"
+            onClick={() => setRoomId(null)}
+          >
+            {t("clearRoomFilter")}
+          </Button>
+        </div>
+      )}
+
+      {finalizeError && (
+        <div
+          role="alert"
+          data-testid="entry-finalize-error"
+          className="flex items-start justify-between gap-2 rounded-field border border-danger-border bg-danger-bg px-3.5 py-2.5 text-xs font-medium text-danger"
+        >
+          <span className="inline-flex items-start gap-2">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>{finalizeError}</span>
+          </span>
+          <button
+            type="button"
+            aria-label={t("close")}
+            onClick={() => setFinalizeError(null)}
+            className="rounded p-0.5 text-danger hover:bg-danger/10"
+          >
+            <X className="size-3.5" aria-hidden />
+          </button>
+        </div>
+      )}
 
       <section aria-label={t("summaryHeading")} className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <StatTile label={t("statTotal")} value={summary.total} />
@@ -622,7 +897,6 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
                             data-testid={`entry-review-btn-${row.attemptId}`}
                             onClick={() => {
                               setSelectedAttemptId(selectedAttemptId === row.attemptId ? null : row.attemptId);
-                              setDrafts({});
                               setShowAllItems(false);
                             }}
                           >
@@ -695,12 +969,20 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base font-semibold text-fg">{t("overrideTitle")}</h2>
                     {reviewStatusBadge(detailQ.data.reviewStatus ?? selectedRow?.reviewStatus)}
+                    {activeDirtyCount > 0 && (
+                      <Badge variant="warning" size="sm" data-testid="entry-unsaved-edits-badge">
+                        {t("unsavedEditsBadge", { count: activeDirtyCount })}
+                      </Badge>
+                    )}
                   </div>
                   <p className="mt-0.5 text-xs text-fg-muted tabular-nums">
                     {selectedRow ? `${selectedRow.studentName} · ` : ""}
                     {detailQ.data.totalScore}/{detailQ.data.maxScore} ({detailQ.data.percent}%) ·{" "}
                     {detailQ.data.passed ? t("passedBadge") : t("failedBadge")}
                   </p>
+                  {activeDirtyCount > 0 && (
+                    <p className="mt-0.5 text-[11px] text-warning">{t("unsavedEditsAutoSaveNote")}</p>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {hasFlaggedItems && (
@@ -765,9 +1047,9 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
                         {partLabelForKey(pk)}
                       </h3>
                       {visibleItems.map((item) => {
-                        const draft = drafts[item.id] ?? {};
+                        const draft = activeDrafts[item.id];
                         const defaultPct = String(itemPercent(item));
-                        const pctVal = draft.percent ?? defaultPct;
+                        const pctVal = draft?.percent ?? defaultPct;
                         const defaultStatus =
                           item.status === "correct" || item.status === "partial" || item.status === "incorrect"
                             ? item.status
@@ -776,11 +1058,12 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
                               : Number(pctVal) >= 40
                                 ? "partial"
                                 : "incorrect";
-                        const statusVal = draft.status ?? defaultStatus;
-                        const commentVal = draft.comment ?? item.teacherComment ?? "";
-                        const resolutionVal = draft.resolution ?? "";
+                        const statusVal = draft?.status ?? defaultStatus;
+                        const commentVal = draft?.comment ?? item.teacherComment ?? "";
+                        const resolutionVal = draft?.resolution ?? "";
                         const promptText = item.sourceText || item.prompt || item.id;
-                        const targetText = item.modelTranslation || item.correctAnswer || "";
+                        const formattedUserAnswer = formatItemAnswer(item.userAnswer);
+                        const targetText = item.modelTranslation || formatItemAnswer(item.correctAnswer);
 
                         return (
                           <div
@@ -814,7 +1097,7 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
                                 <p className="font-semibold text-fg">{promptText}</p>
                                 <p className="text-fg-muted">
                                   {t("studentAnswerLabel")}:{" "}
-                                  <span className="font-medium text-fg">{item.userAnswer || "—"}</span>
+                                  <span className="font-medium text-fg">{formattedUserAnswer || "—"}</span>
                                 </p>
                                 {targetText && (
                                   <p className="text-success">
@@ -843,14 +1126,10 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
                                       : nextStatus === "partial"
                                         ? "50"
                                         : "0";
-                                  setDrafts((prev) => ({
-                                    ...prev,
-                                    [item.id]: {
-                                      ...prev[item.id],
-                                      status: nextStatus,
-                                      percent: prev[item.id]?.percent ?? suggestedPct,
-                                    },
-                                  }));
+                                  updateItemDraft(selectedAttemptId, pk, item, {
+                                    status: nextStatus,
+                                    percent: suggestedPct,
+                                  });
                                 }}
                                 className="h-9 rounded-field border border-border bg-surface px-2.5 text-xs text-fg"
                               >
@@ -869,10 +1148,7 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
                                 placeholder={t("scorePercentLabel")}
                                 data-testid={`entry-override-percent-${item.id}`}
                                 onChange={(e) =>
-                                  setDrafts((prev) => ({
-                                    ...prev,
-                                    [item.id]: { ...prev[item.id], percent: e.target.value },
-                                  }))
+                                  updateItemDraft(selectedAttemptId, pk, item, { percent: e.target.value })
                                 }
                                 className="h-9 bg-surface text-xs tabular-nums"
                               />
@@ -883,10 +1159,7 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
                                 placeholder={t("feedbackInputLabel")}
                                 data-testid={`entry-override-comment-${item.id}`}
                                 onChange={(e) =>
-                                  setDrafts((prev) => ({
-                                    ...prev,
-                                    [item.id]: { ...prev[item.id], comment: e.target.value },
-                                  }))
+                                  updateItemDraft(selectedAttemptId, pk, item, { comment: e.target.value })
                                 }
                                 className="h-9 bg-surface text-xs"
                               />
@@ -897,10 +1170,7 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
                                   data-testid={`entry-override-resolution-${item.id}`}
                                   value={resolutionVal}
                                   onChange={(e) =>
-                                    setDrafts((prev) => ({
-                                      ...prev,
-                                      [item.id]: { ...prev[item.id], resolution: e.target.value },
-                                    }))
+                                    updateItemDraft(selectedAttemptId, pk, item, { resolution: e.target.value })
                                   }
                                   className="h-9 rounded-field border border-border bg-surface px-2.5 text-xs text-fg"
                                 >
@@ -935,6 +1205,128 @@ export function EntryExamResultsView({ examId }: { examId: string }) {
             </>
           )}
         </Card>
+      )}
+
+      {/* Instant Results Ready Export Modal right after single-row or bulk Finish & Finalize */}
+      {resultsReady && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80 p-4 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setResultsReady(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="results-ready-modal-title"
+            data-testid="results-ready-modal"
+            className="w-full max-w-lg space-y-4 rounded-card border border-brand/40 bg-surface p-5 shadow-e3 sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-success-bg text-success">
+                  <CheckCircle2 className="size-5" aria-hidden />
+                </span>
+                <div>
+                  <h2 id="results-ready-modal-title" className="text-lg font-bold text-fg">
+                    {t("resultsReadyTitle")}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-fg-muted">
+                    {resultsReady.mode === "single"
+                      ? t("resultsReadySingleSubtitle", { student: resultsReady.studentName })
+                      : t("resultsReadyBulkSubtitle", { count: resultsReady.finalizedCount })}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label={t("close")}
+                onClick={() => setResultsReady(null)}
+                className="rounded-field p-1 text-fg-muted hover:bg-surface-hover hover:text-fg"
+              >
+                <X className="size-4" aria-hidden />
+              </button>
+            </div>
+
+            <div className="space-y-1.5 rounded-field border border-success-border bg-success-bg/25 p-3.5 text-xs">
+              {resultsReady.mode === "single" && (
+                <>
+                  <p className="font-bold text-fg tabular-nums" data-testid="results-ready-score">
+                    {t("resultsReadyScoreSummary", {
+                      score: resultsReady.totalScore,
+                      max: resultsReady.maxScore,
+                      percent: resultsReady.finalPercent,
+                    })}
+                  </p>
+                  <p className="font-semibold text-success tabular-nums" data-testid="results-ready-delta">
+                    {resultsReady.originalPercent !== resultsReady.finalPercent
+                      ? t("resultsReadyDelta", {
+                          from: resultsReady.originalPercent,
+                          to: resultsReady.finalPercent,
+                        })
+                      : t("resultsReadyUnchanged", { percent: resultsReady.finalPercent })}
+                  </p>
+                </>
+              )}
+              <p className="text-fg-muted tabular-nums" data-testid="results-ready-timestamp">
+                {t("resultsReadyFinalizedAt", { time: resultsReady.finalizedAt })}
+              </p>
+              <p className="pt-1 text-fg-muted">{t("resultsReadyLockedNotice")}</p>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button asChild variant="primary" size="sm" className="min-h-10 justify-center">
+                <a href={resultsReady.xlsxUrl} download data-testid="results-ready-download-xlsx">
+                  <FileSpreadsheet className="size-4" aria-hidden />
+                  {t("resultsReadyDownloadExcel")}
+                </a>
+              </Button>
+              <Button asChild variant="outline" size="sm" className="min-h-10 justify-center">
+                <a href={resultsReady.pdfUrl} download data-testid="results-ready-download-pdf">
+                  <FileText className="size-4 text-danger" aria-hidden />
+                  {t("resultsReadyDownloadPdf")}
+                </a>
+              </Button>
+            </div>
+
+            {resultsReady.mode === "single" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-fg-muted">
+                <span>{t("resultsReadyExamReportHint")}</span>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={resultsReady.examXlsxUrl}
+                    download
+                    data-testid="results-ready-exam-xlsx"
+                    className="font-semibold text-brand hover:underline"
+                  >
+                    {t("exportExcel")}
+                  </a>
+                  <span>·</span>
+                  <a
+                    href={resultsReady.examPdfUrl}
+                    download
+                    data-testid="results-ready-exam-pdf"
+                    className="font-semibold text-brand hover:underline"
+                  >
+                    {t("exportPdf")}
+                  </a>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="results-ready-close"
+                onClick={() => setResultsReady(null)}
+              >
+                {t("resultsReadyDone")}
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

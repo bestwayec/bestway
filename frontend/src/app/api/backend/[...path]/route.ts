@@ -239,6 +239,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     req.method === "POST" &&
     (/\/general-english\/evaluate-exam\/?$/.test(req.nextUrl.pathname) ||
       /\/exams\/[^/]+\/entry-submit\/?$/.test(req.nextUrl.pathname));
+  const isBinaryExport = /\/export\/?$/.test(req.nextUrl.pathname);
   const timeoutMs =
     isUpload || isStream
       ? 600_000
@@ -246,7 +247,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
         ? 60_000
         : isExamEvalSubmit
           ? 45_000
-          : isHandIn
+          : isHandIn || isBinaryExport
             ? 30_000
             : 8_000;
 
@@ -343,10 +344,11 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   }
 
   const headers = new Headers();
+  const hasUpstreamContentEncoding = upstream.headers.has("content-encoding");
   upstream.headers.forEach((value, key) => {
     const lowerKey = key.toLowerCase();
-    // Do not strip content-length on video streams and range responses
-    if (isStream && lowerKey === "content-length") {
+    // Do not strip content-length on video streams, range responses, or uncompressed binary exports
+    if ((isStream || (isBinaryExport && !hasUpstreamContentEncoding)) && lowerKey === "content-length") {
       headers.set(key, value);
     } else if (!STRIPPED_RESPONSE_HEADERS.has(lowerKey)) {
       headers.set(key, value);

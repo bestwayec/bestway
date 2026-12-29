@@ -3,8 +3,10 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  ArrowRight,
   Check,
   CheckCircle2,
+  ClipboardCheck,
   Copy,
   Download,
   Flag,
@@ -23,6 +25,7 @@ import {
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
+import { Link } from "@/i18n/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -93,6 +96,7 @@ export function LiveExamRoomPanel({
   const [copiedPin, setCopiedPin] = React.useState(false);
   const [copiedLink, setCopiedLink] = React.useState(false);
   const [downloadingExcel, setDownloadingExcel] = React.useState(false);
+  const [closedRoomIds, setClosedRoomIds] = React.useState<string[]>([]);
 
   const mockExams = React.useMemo(() => examsQ.data ?? [], [examsQ.data]);
   const geExams = React.useMemo(() => geExamsQ.data ?? [], [geExamsQ.data]);
@@ -162,6 +166,22 @@ export function LiveExamRoomPanel({
   const isCurrentRoomLocked =
     currentRoom?.isLocked === true || currentRoom?.examState === "locked";
   const isCurrentRoomWaiting = currentRoom?.examState === "waiting";
+  const isGeOrEntryRoom = Boolean(
+    currentRoom &&
+      (currentRoom.examKind === "general_english" ||
+        currentRoom.examType === "general_english" ||
+        currentRoom.examType === "ielts_entry_exam" ||
+        geExams.some((ge) => ge.id === currentRoom.examId)),
+  );
+  const isCurrentRoomClosed = Boolean(
+    currentRoom &&
+      (currentRoom.status === "completed" ||
+        currentRoom.status === "closed" ||
+        closedRoomIds.includes(currentRoom.id)),
+  );
+  const reviewGradesHref = currentRoom
+    ? `/exam-builder/${encodeURIComponent(currentRoom.examId)}/entry-results?room=${encodeURIComponent(currentRoom.id)}`
+    : "";
   const isExamDraft = React.useCallback(
     (examId?: string | null) => {
       if (!examId) return false;
@@ -261,6 +281,7 @@ export function LiveExamRoomPanel({
   async function handleCloseRoom(roomId: string) {
     try {
       await closeRoom.mutateAsync(roomId);
+      setClosedRoomIds((prev) => (prev.includes(roomId) ? prev : [...prev, roomId]));
       toast.success(t("roomClosed"));
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t("closeError"));
@@ -657,12 +678,13 @@ export function LiveExamRoomPanel({
                   {t("downloadExcel")}
                 </Button>
 
-                {currentRoom.status === "active" && (
+                {currentRoom.status === "active" && !isCurrentRoomClosed && (
                   <Button
                     type="button"
                     size="sm"
                     variant="danger"
                     loading={closeRoom.isPending}
+                    data-testid="live-room-close-btn"
                     onClick={() => void handleCloseRoom(currentRoom.id)}
                     className="active:scale-[0.98]"
                   >
@@ -672,6 +694,27 @@ export function LiveExamRoomPanel({
                 )}
               </div>
             </div>
+
+            {isGeOrEntryRoom && isCurrentRoomClosed && (
+              <div
+                data-testid="live-room-review-handoff"
+                className="flex flex-col gap-3 rounded-card border-2 border-brand/45 bg-brand-subtle/25 p-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex items-start gap-3">
+                  <ClipboardCheck className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden />
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-bold text-fg">{t("reviewHandoffTitle")}</p>
+                    <p className="text-xs text-fg-muted">{t("reviewHandoffHint")}</p>
+                  </div>
+                </div>
+                <Button asChild size="sm" variant="primary" className="shrink-0 whitespace-nowrap">
+                  <Link href={reviewGradesHref} data-testid="live-room-review-handoff-link">
+                    <span>{t("reviewGradesAndExport")}</span>
+                    <ArrowRight className="size-4" aria-hidden />
+                  </Link>
+                </Button>
+              </div>
+            )}
 
             {/* Participants Live Monitor Table */}
             {monitorQ.isLoading ? (

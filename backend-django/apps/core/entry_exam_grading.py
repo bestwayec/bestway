@@ -834,9 +834,9 @@ def _teacher_owns_exam_or_room(teacher_id: str, exam_id: str, room_pin: str = ""
             return True
     if room_pin:
         try:
-            from apps.core.models import LiveExamRoom
+            from . import live_exam_service
 
-            if LiveExamRoom.objects.filter(pin=room_pin, exam_id=exam_id, host_id=teacher_id).exists():
+            if live_exam_service.teacher_hosts_live_room(teacher_id, exam_id, room_pin):
                 return True
         except Exception:
             pass
@@ -850,7 +850,14 @@ def _authorize_staff_for_attempt(actor: Any, attempt: EntryExamAttempt, *, actio
     if role == "teacher":
         if attempt.group is not None:
             if attempt.group.teacher_id != actor.id:
-                raise ContractAPIException("FORBIDDEN", f"Not allowed to {action_label} another teacher's group attempt.", 403)
+                # Still allow if this teacher hosted the exact Live Room where the student took the exam
+                from . import live_exam_service
+
+                if not (
+                    attempt.room_pin
+                    and live_exam_service.teacher_hosts_live_room(actor.id, attempt.exam_id, attempt.room_pin)
+                ):
+                    raise ContractAPIException("FORBIDDEN", f"Not allowed to {action_label} another teacher's group attempt.", 403)
         else:
             if not _teacher_owns_exam_or_room(actor.id, attempt.exam_id, attempt.room_pin or ""):
                 raise ContractAPIException("FORBIDDEN", f"Not allowed to {action_label} this attempt.", 403)
@@ -1027,6 +1034,13 @@ def submit_entry_exam_attempt(
 
     passing_pct = float(spec.get("passingScorePercent", entry_exam.DEFAULT_PASSING_SCORE_PERCENT) or 70.0)
     room_pin = str(payload.get("roomPin") or "").strip()[:32]
+    if not room_pin and room_id:
+        try:
+            from . import live_exam_service
+
+            room_pin = live_exam_service.get_live_room_pin_for_id(room_id)[:32]
+        except Exception:
+            pass
     now = timezone.now()
     attempt = EntryExamAttempt.objects.create(
         id=str(uuid4()),
@@ -1736,6 +1750,18 @@ def finalize_exam_attempt(
     attempt.save(
         update_fields=[
             "evaluation_json",
+            "part_a_score",
+            "part_a_max",
+            "part_b_score",
+            "part_b_max",
+            "part_c_score",
+            "part_c_max",
+            "part_d_score",
+            "part_d_max",
+            "total_score",
+            "max_score",
+            "percent",
+            "passed",
             "review_status",
             "finalized_at",
             "finalized_by_id",
@@ -1755,20 +1781,29 @@ def bulk_finalize_exam_attempts(
     exam_id: str,
     payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Finalize all reviewed/completed attempts for an exam (scoped by teacher RBAC & optional group/attemptIds)."""
+    """Finalize all reviewed/completed attempts for an exam (scoped by teacher RBAC & optional group/room/attemptIds)."""
+    from . import live_exam_service
+
     role = getattr(actor, "role", "")
     if role not in ("teacher", "admin", "super_admin"):
         raise ContractAPIException("FORBIDDEN", "Teacher or admin access required.", 403)
 
     data = payload if isinstance(payload, dict) else {}
     group_id = str(data.get("groupId") or data.get("group_id") or "").strip() or None
+    room_id = str(data.get("roomId") or data.get("room") or data.get("room_id") or "").strip() or None
     raw_ids = data.get("attemptIds")
     attempt_ids = [str(x).strip() for x in raw_ids if str(x).strip()] if isinstance(raw_ids, list) else []
+
+    resolved_room = None
+    if room_id:
+        resolved_room = live_exam_service.resolve_authorized_room_for_exam(actor, exam_id, room_id)
 
     qs = EntryExamAttempt.objects.select_for_update(of=("self",)).select_related("group").filter(
         exam_id=exam_id,
         submitted_at__isnull=False,
     )
+    if resolved_room is not None:
+        qs = qs.filter(room_pin=resolved_room["pin"])
     if group_id:
         grp = Group.objects.filter(id=group_id).first()
         if grp is None:
@@ -1776,17 +1811,22 @@ def bulk_finalize_exam_attempts(
         if role == "teacher" and grp.teacher_id != actor.id:
             raise ContractAPIException("FORBIDDEN", "You do not have access to this group.", 403)
         qs = qs.filter(group_id=group_id)
-    elif role == "teacher":
+    elif role == "teacher" and resolved_room is None:
         owned_group_ids = list(Group.objects.filter(teacher_id=actor.id).values_list("id", flat=True))
         owns_exam = _teacher_owns_exam_or_room(actor.id, exam_id)
-        if owned_group_ids and owns_exam:
-            qs = qs.filter(Q(group_id__in=owned_group_ids) | Q(group_id__isnull=True))
-        elif owned_group_ids:
-            qs = qs.filter(group_id__in=owned_group_ids)
-        elif owns_exam:
-            qs = qs.filter(group_id__isnull=True)
-        else:
-            qs = qs.none()
+        hosted_pins = live_exam_service.hosted_live_room_pins(actor.id, exam_id)
+        q_filter = Q()
+        has_scope = False
+        if owned_group_ids:
+            q_filter |= Q(group_id__in=owned_group_ids)
+            has_scope = True
+        if owns_exam:
+            q_filter |= Q(group_id__isnull=True)
+            has_scope = True
+        if hosted_pins:
+            q_filter |= Q(room_pin__in=hosted_pins)
+            has_scope = True
+        qs = qs.filter(q_filter) if has_scope else qs.none()
 
     if attempt_ids:
         qs = qs.filter(id__in=attempt_ids)
@@ -1807,6 +1847,18 @@ def bulk_finalize_exam_attempts(
         att.save(
             update_fields=[
                 "evaluation_json",
+                "part_a_score",
+                "part_a_max",
+                "part_b_score",
+                "part_b_max",
+                "part_c_score",
+                "part_c_max",
+                "part_d_score",
+                "part_d_max",
+                "total_score",
+                "max_score",
+                "percent",
+                "passed",
                 "review_status",
                 "finalized_at",
                 "finalized_by_id",
@@ -1821,6 +1873,8 @@ def bulk_finalize_exam_attempts(
 
     return {
         "examId": exam_id,
+        "roomId": resolved_room["id"] if resolved_room else None,
+        "roomPin": resolved_room["pin"] if resolved_room else None,
         "finalizedCount": len(finalized_ids),
         "attemptIds": finalized_ids,
         "finalizedAt": now.isoformat(),

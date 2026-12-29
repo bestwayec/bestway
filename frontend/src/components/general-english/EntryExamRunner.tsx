@@ -277,22 +277,33 @@ export function EntryExamRunner({
     [selectPart],
   );
 
-  // Poll while background AI translation grading is PENDING / PROCESSING
+  // Poll every 4s while background AI grading runs, then gently every 12s (+ focus) until teacher finalizes
   React.useEffect(() => {
-    if (disableRemoteEval || !result?.attemptId || !examId) return;
-    if (result.gradingStatus === "COMPLETED" || result.gradingStatus === "FAILED") return;
-    const id = window.setInterval(() => {
+    const targetExamId = result?.examId || examId;
+    const targetAttemptId = result?.attemptId;
+    if (disableRemoteEval || !targetAttemptId || !targetExamId) return;
+    const isPendingAi = result?.gradingStatus === "PENDING" || result?.gradingStatus === "PROCESSING";
+    if (!isPendingAi && result?.reviewStatus === "finalized") return;
+
+    const syncAttempt = () => {
+      if (!isPendingAi && typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void api
         .get<EntryExamAttemptResult>(
-          `/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(result.attemptId!)}`,
+          `/exams/${encodeURIComponent(targetExamId)}/attempts/${encodeURIComponent(targetAttemptId)}`,
         )
         .then((fresh) => {
           if (fresh && fresh.attemptId) setResult(fresh);
         })
         .catch(() => {});
-    }, 4000);
-    return () => window.clearInterval(id);
-  }, [disableRemoteEval, examId, result?.attemptId, result?.gradingStatus]);
+    };
+
+    const id = window.setInterval(syncAttempt, isPendingAi ? 4000 : 12_000);
+    window.addEventListener("focus", syncAttempt);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", syncAttempt);
+    };
+  }, [disableRemoteEval, examId, result?.attemptId, result?.examId, result?.gradingStatus, result?.reviewStatus]);
 
   const submittingRef = React.useRef(false);
   const handleSubmit = React.useCallback(

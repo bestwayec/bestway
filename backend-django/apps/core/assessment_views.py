@@ -309,10 +309,7 @@ def general_english_evaluate_exam_view(request):
             resolved_pin = room_pin
             if not resolved_pin and room_id:
                 try:
-                    from apps.core.models import LiveExamRoom
-                    room_obj = LiveExamRoom.objects.filter(id=room_id).only("pin").first()
-                    if room_obj and room_obj.pin:
-                        resolved_pin = room_obj.pin
+                    resolved_pin = live_exam_service.get_live_room_pin_for_id(room_id)
                 except Exception:
                     pass
             try:
@@ -564,6 +561,7 @@ def entry_exam_results_view(request, exam_id: str):
         request.user,
         exam_id,
         group_id=request.query_params.get('group_id'),
+        room_id=request.query_params.get('room') or request.query_params.get('room_id'),
         status_filter=request.query_params.get('status'),
         attempt_scope=request.query_params.get('attempt_scope') or 'first',
         review_filter=request.query_params.get('review_filter') or request.query_params.get('review_status'),
@@ -606,6 +604,7 @@ def entry_exam_results_export_view(request, exam_id: str):
         request.user,
         exam_id,
         group_id=request.query_params.get('group_id'),
+        room_id=request.query_params.get('room') or request.query_params.get('room_id'),
         status_filter=request.query_params.get('status'),
         attempt_scope=request.query_params.get('attempt_scope') or 'first',
         review_filter=request.query_params.get('review_filter') or request.query_params.get('review_status'),

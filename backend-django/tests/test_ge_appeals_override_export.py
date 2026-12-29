@@ -381,3 +381,144 @@ def test_finalized_excel_and_pdf_exports_with_formula_neutralization_uzbek_utf8_
     other_pdf = other_s_client.get(f"/api/v1/exams/{exam_id}/attempts/{attempt_id}/export?format=pdf")
     assert other_pdf.status_code == 403
 
+
+@pytest.mark.django_db
+def test_live_room_pin_resolution_room_scoped_results_rbac_and_close_does_not_auto_finalize():
+    """Verify Live Room PIN resolution from roomId, ?room= filtering RBAC, unfilteredTotal, and safe room close."""
+    from apps.core import live_exam_service
+
+    admin = _make_user("admin", "Admin Importer")
+    host_teacher = _make_user("teacher", "Host Teacher")
+    other_teacher = _make_user("teacher", "Other Teacher")
+    student_room_a = _make_user("student", "Student Room A")
+    student_room_b = _make_user("student", "Student Room B")
+
+    spec = _sample_ge_spec()
+    spec["publish"] = False  # Draft exam accessed via Live Room PIN
+    imported = general_english_checker.import_general_english_exam(spec, actor=admin)
+    exam_id = imported["id"]
+
+    host_client = _client_for(host_teacher)
+    other_t_client = _client_for(other_teacher)
+    admin_client = _client_for(admin)
+    s_a_client = _client_for(student_room_a)
+    s_b_client = _client_for(student_room_b)
+
+    # Host teacher creates Room A; other teacher creates Room B for the SAME admin-imported Draft exam
+    room_a = live_exam_service.create_session(
+        SimpleNamespace(id=host_teacher.id, role="teacher", name=host_teacher.name, is_authenticated=True),
+        {"examId": exam_id, "simulatorMode": "proctored", "durationMinutes": 45},
+    )
+    room_b = live_exam_service.create_session(
+        SimpleNamespace(id=other_teacher.id, role="teacher", name=other_teacher.name, is_authenticated=True),
+        {"examId": exam_id, "simulatorMode": "proctored", "durationMinutes": 45},
+    )
+
+    live_exam_service.join_by_pin(
+        SimpleNamespace(id=student_room_a.id, role="student", name=student_room_a.name, is_authenticated=True),
+        room_a["pin"],
+    )
+    live_exam_service.join_by_pin(
+        SimpleNamespace(id=student_room_b.id, role="student", name=student_room_b.name, is_authenticated=True),
+        room_b["pin"],
+    )
+
+    # Students submit passing ONLY roomId (no roomPin!) — backend must resolve room_pin from LiveExamSession
+    sub_a = s_a_client.post(
+        "/api/v1/general-english/evaluate-exam",
+        {
+            "examId": exam_id,
+            "roomId": room_a["id"],
+            "answers": {"gr-1": "has lived", "gr-2": "rains", "rd-1": "daily reading", "wr-1": "wrong", "wr-2": "wrong"},
+            "useAiFallback": False,
+        },
+        format="json",
+    )
+    assert sub_a.status_code == 200
+    att_a_id = sub_a.json()["data"]["attemptId"]
+    assert sub_a.json()["data"]["roomPin"] == room_a["pin"]
+
+    sub_b = s_b_client.post(
+        "/api/v1/general-english/evaluate-exam",
+        {
+            "examId": exam_id,
+            "roomId": room_b["id"],
+            "answers": {"gr-1": "has lived", "gr-2": "rains", "rd-1": "daily reading", "wr-1": "wrong", "wr-2": "wrong"},
+            "useAiFallback": False,
+        },
+        format="json",
+    )
+    assert sub_b.status_code == 200
+    att_b_id = sub_b.json()["data"]["attemptId"]
+    assert sub_b.json()["data"]["roomPin"] == room_b["pin"]
+
+    # Student A appeals an item so review_filter=appeal_pending differs from All
+    app_a = s_a_client.post(
+        f"/api/v1/exams/{exam_id}/attempts/{att_a_id}/appeals",
+        {"itemId": "wr-1", "note": "Please recheck", "part": "writing"},
+        format="json",
+    )
+    assert app_a.status_code == 200
+
+    # Closing Room A MUST NOT auto-finalize student attempts
+    closed = live_exam_service.close_session(
+        SimpleNamespace(id=host_teacher.id, role="teacher", name=host_teacher.name, is_authenticated=True),
+        room_a["id"],
+    )
+    assert closed["status"] == "completed"
+    att_a_obj = EntryExamAttempt.objects.get(id=att_a_id)
+    assert att_a_obj.review_status == "appeal_pending"
+    assert att_a_obj.finalized_at is None
+
+    # Host teacher sees ONLY Room A's attempt when filtering by ?room=<room_a.id>
+    res_host_a = host_client.get(f"/api/v1/exams/{exam_id}/results?room={room_a['id']}")
+    assert res_host_a.status_code == 200
+    d_a = res_host_a.json()["data"]
+    assert [r["attemptId"] for r in d_a["rows"]] == [att_a_id]
+    assert d_a["filters"]["roomId"] == room_a["id"]
+    assert d_a["filters"]["roomPin"] == room_a["pin"]
+    assert d_a["summary"]["unfilteredTotal"] == 1
+
+    # Even without ?room=, host teacher sees their hosted live room attempt (not other teacher's)
+    res_host_all = host_client.get(f"/api/v1/exams/{exam_id}/results")
+    assert res_host_all.status_code == 200
+    assert [r["attemptId"] for r in res_host_all.json()["data"]["rows"]] == [att_a_id]
+
+    # RBAC: Other teacher gets 403 on Room A results, export, and bulk finalize
+    assert other_t_client.get(f"/api/v1/exams/{exam_id}/results?room={room_a['id']}").status_code == 403
+    assert other_t_client.get(f"/api/v1/exams/{exam_id}/results/export?format=xlsx&room={room_a['id']}").status_code == 403
+    assert other_t_client.post(f"/api/v1/exams/{exam_id}/results/finalize", {"roomId": room_a["id"]}, format="json").status_code == 403
+    assert s_a_client.get(f"/api/v1/exams/{exam_id}/results?room={room_a['id']}").status_code == 403
+
+    # Admin sees both attempts unfiltered, and summary.unfilteredTotal stays 2 when filtered by appeal_pending
+    res_admin_appeals = admin_client.get(f"/api/v1/exams/{exam_id}/results?review_filter=appeal_pending")
+    assert res_admin_appeals.status_code == 200
+    d_adm = res_admin_appeals.json()["data"]
+    assert len(d_adm["rows"]) == 1
+    assert d_adm["summary"]["unfilteredTotal"] == 2
+    assert d_adm["summary"]["pendingAppeals"] == 1
+
+    # Host teacher bulk-finalizes Room A ONLY -> Room B attempt remains unfinalized
+    bulk_a = host_client.post(f"/api/v1/exams/{exam_id}/results/finalize", {"roomId": room_a["id"]}, format="json")
+    assert bulk_a.status_code == 200
+    assert bulk_a.json()["data"]["finalizedCount"] == 1
+    assert bulk_a.json()["data"]["attemptIds"] == [att_a_id]
+
+    att_a_obj.refresh_from_db()
+    att_b_obj = EntryExamAttempt.objects.get(id=att_b_id)
+    assert att_a_obj.review_status == "finalized"
+    assert att_b_obj.review_status != "finalized"
+
+    # Room-scoped export returns valid Excel containing ONLY Student Room A
+    import io
+    import openpyxl
+
+    exp_a = host_client.get(f"/api/v1/exams/{exam_id}/results/export?format=xlsx&room={room_a['id']}")
+    assert exp_a.status_code == 200
+    wb = openpyxl.load_workbook(io.BytesIO(exp_a.content))
+    ws = wb["Summary"]
+    names = [ws.cell(row=r, column=2).value for r in range(5, ws.max_row + 1) if ws.cell(row=r, column=2).value]
+    assert "Student Room A" in names
+    assert "Student Room B" not in names
+
+
